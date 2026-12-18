@@ -35,6 +35,10 @@ type Alert struct {
 // is still open. It returns the alert ID and whether it was newly created.
 func (s *Store) UpsertAlert(ctx context.Context, code, level, fingerprint string, targetType string, targetID *uuid.UUID, detail any) (uuid.UUID, bool, error) {
 	body, _ := json.Marshal(detail)
+	var raw json.RawMessage
+	if len(body) > 0 {
+		raw = json.RawMessage(body)
+	}
 	var id uuid.UUID
 	var created bool
 	err := s.DB.QueryRowContext(ctx, `
@@ -43,7 +47,7 @@ func (s *Store) UpsertAlert(ctx context.Context, code, level, fingerprint string
 		ON CONFLICT (fingerprint) WHERE state IN ('open', 'acknowledged', 'processing', 'reopened')
 		DO UPDATE SET last_seen_at = now(), count = alerts.count + 1, detail = EXCLUDED.detail
 		RETURNING id, (xmax = 0)`,
-		uuid.New(), code, level, fingerprint, targetType, targetID, body).Scan(&id, &created)
+		uuid.New(), code, level, fingerprint, targetType, targetID, raw).Scan(&id, &created)
 	if err != nil {
 		return uuid.Nil, false, err
 	}

@@ -88,11 +88,21 @@ func (c Client) command(ctx context.Context, command string) ([]string, error) {
 	if err := conn.SetDeadline(deadline); err != nil {
 		return nil, err
 	}
+	scanner := bufio.NewScanner(conn)
+	scanner.Buffer(make([]byte, 1024), 256*1024)
+	// Drain the management interface banner until its first END marker so the
+	// command is only sent once the interface is ready.
+	for scanner.Scan() {
+		if scanner.Text() == "END" {
+			break
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
 	if _, err := fmt.Fprintf(conn, "%s\\n", command); err != nil {
 		return nil, err
 	}
-	scanner := bufio.NewScanner(conn)
-	scanner.Buffer(make([]byte, 1024), 256*1024)
 	lines := make([]string, 0, 32)
 	for scanner.Scan() {
 		line := scanner.Text()
