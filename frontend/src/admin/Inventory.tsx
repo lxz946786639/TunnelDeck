@@ -101,15 +101,15 @@ function useInventoryState() {
     let alive = true;
     void Promise.all([listUsers(), listDevices()]).then(([userResult, deviceResult]) => {
       if (!alive) return;
-      setRemoteUsers(userResult.items.map(mapUser));
-      setRemoteDevices(deviceResult.items.map(mapDevice));
+      setRemoteUsers(Array.isArray(userResult?.items) ? userResult.items.map(mapUser) : []);
+      setRemoteDevices(Array.isArray(deviceResult?.items) ? deviceResult.items.map(mapDevice) : []);
     }).catch(() => {
       if (alive) { setRemoteUsers([]); setRemoteDevices([]); }
     });
     return () => { alive = false; };
   }, []);
-  const users = remoteUsers ?? localUsers;
-  const devices = remoteDevices ?? localDevices;
+  const users = Array.isArray(remoteUsers) ? remoteUsers : localUsers;
+  const devices = Array.isArray(remoteDevices) ? remoteDevices : localDevices;
   const setUsers = (next: SetStateAction<Account[]>) => {
     if (API_MODE) setRemoteUsers((current) => typeof next === "function" ? next(current ?? users) : next);
     else directory.set(next);
@@ -125,12 +125,18 @@ function useInventoryState() {
     let alive = true;
     void Promise.all([listSessions(), listSessionHistory()]).then(([active, history]) => {
       if (!alive) return;
-      const mapped = [...active.items, ...history.items].map((s) => mapSession(s, remoteDevices ?? []));
+      const activeItems = Array.isArray(active?.items) ? active.items : [];
+      const historyItems = Array.isArray(history?.items) ? history.items : [];
+      const mapped = [...activeItems, ...historyItems].map((s) => mapSession(s, devices));
       setRemoteSessions(mapped);
     }).catch(() => { if (alive) setRemoteSessions([]); });
     return () => { alive = false; };
   }, []);
-  const sessions = remoteSessions ?? localSessions;
+  const sessions = Array.isArray(remoteSessions)
+    ? remoteSessions
+    : Array.isArray(localSessions)
+      ? localSessions
+      : [];
   const setSessions = (next: SetStateAction<VpnRow[]>) => {
     if (API_MODE) setRemoteSessions((current) => typeof next === "function" ? next(current ?? sessions) : next);
     else traffic.set(next);

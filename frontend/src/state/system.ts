@@ -23,6 +23,8 @@ export function localList<T>(key: string, seed: T[]) {
   };
   function set(next: SetStateAction<T[]>) {
     const result = typeof next === "function" ? next(rows) : next;
+    // 本地状态只允许保存数组；上游返回异常结构时保留当前数据，避免后续 .map/.filter/.some 崩溃。
+    if (!Array.isArray(result)) return;
     if (result === rows) return;
     rows = result;
     try {
