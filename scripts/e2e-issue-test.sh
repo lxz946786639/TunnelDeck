@@ -1,12 +1,31 @@
 #!/bin/bash
 # TunnelDeck 227 production E2E verification: login -> device -> issue -> poll -> profile download.
-set -u
+# Fails loudly on any broken assertion so CI and manual runs never report false success.
+set -eu
 BASE=http://127.0.0.1:18084
 JAR=/tmp/td-e2e-cookies.txt
-rm -f "$JAR"
+PROFILE=/tmp/td-e2e-profile.ovpn
+FAILURES=0
+rm -f "$JAR" "$PROFILE"
+
+fail() {
+  echo "ASSERTION FAILED: $*"
+  FAILURES=$((FAILURES + 1))
+}
+
+E2E_PASSWORD="${TUNNELDECK_E2E_PASSWORD:-}"
+if [ -z "$E2E_PASSWORD" ]; then
+  for envfile in /opt/docker-data/TunnelDeck/.env ./.env; do
+    if [ -f "$envfile" ]; then
+      E2E_PASSWORD=$(sed -n 's/^TUNNELDECK_BOOTSTRAP_PASSWORD=//p' "$envfile" | head -1)
+      [ -n "$E2E_PASSWORD" ] && break
+    fi
+  done
+fi
+if [ -z "$E2E_PASSWORD" ]; then echo "NO_PASSWORD - set TUNNELDECK_E2E_PASSWORD or run on 227"; exit 1; fi
 
 echo "== 1. login as admin =="
-LOGIN=$(curl -s -c "$JAR" -H 'Content-Type: application/json' -d '{"username":"admin","password":"Td2026!Prod#227x"}' "$BASE/api/v1/auth/login")
+LOGIN=$(curl -s -c "$JAR" -H 'Content-Type: application/json' -d '{"username":"admin","password":"'"$E2E_PASSWORD"'"}' "$BASE/api/v1/auth/login")
 echo "$LOGIN" | head -c 300; echo
 CSRF=$(echo "$LOGIN" | sed -n 's/.*"csrf_token":"\([^"]*\)".*/\1/p')
 if [ -z "$CSRF" ]; then echo "NO_CSRF - abort"; exit 1; fi
@@ -21,15 +40,26 @@ DEV_ID=$(echo "$DEV" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p' | head -1)
 if [ -z "$DEV_ID" ]; then echo "NO_DEVICE_ID - abort"; exit 1; fi
 echo "device_id=$DEV_ID"
 
-echo "== 3. issue certificate (inherit defaults, full tunnel) =="
-ISSUE=$(curl -s -H "Cookie: tunneldeck_session=$COOKIE" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -H "Idempotency-Key: e2e-issue-$(date +%s)" -d "{\"device_id\":\"$DEV_ID\",\"policy\":{\"mode\":\"full_tunnel\",\"inherited\":true}}" "$BASE/api/v1/certificates/issue")
+echo "== 3. issue certificate (unique idempotency key per run) =="
+ISSUE_KEY="e2e-issue-$(date +%s)-$$"
+ISSUE=$(curl -s -H "Cookie: tunneldeck_session=$COOKIE" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -H "Idempotency-Key: $ISSUE_KEY" -d "{\"device_id\":\"$DEV_ID\",\"policy\":{\"mode\":\"full_tunnel\",\"inherited\":true}}" "$BASE/api/v1/certificates/issue")
 echo "$ISSUE" | head -c 400; echo
 OP_ID=$(echo "$ISSUE" | sed -n 's/.*"operation_id":"\([^"]*\)".*/\1/p' | head -1)
 if [ -z "$OP_ID" ]; then echo "NO_OPERATION - abort"; exit 1; fi
-echo "operation_id=$OP_ID"
+echo "operation_id=$OP_ID idempotency_key=$ISSUE_KEY"
+OP_TARGET=$(echo "$ISSUE" | sed -n 's/.*"operation":{"id":"[^"]*","type":"[^"]*","target_type":"[^"]*","target_id":"\([^"]*\)".*/\1/p' | head -1)
+if [ -z "$OP_TARGET" ]; then
+  OP_TARGET=$(echo "$ISSUE" | tr -d '\n' | sed -n 's/.*"target_id":"\([^"]*\)".*/\1/p')
+fi
+if [ "$OP_TARGET" != "$DEV_ID" ]; then
+  echo "TARGET_MISMATCH operation target=$OP_TARGET device=$DEV_ID (stale idempotency replay?)"
+  exit 1
+fi
+echo "operation target matches device"
 
 echo "== 4. poll operation =="
-for i in $(seq 1 30); do
+OP=""
+for i in $(seq 1 60); do
   sleep 2
   OP=$(curl -s -H "Cookie: tunneldeck_session=$COOKIE" "$BASE/api/v1/operations/$OP_ID")
   STATE=$(echo "$OP" | sed -n 's/.*"state":"\([^"]*\)".*/\1/p' | head -1)
@@ -39,12 +69,28 @@ for i in $(seq 1 30); do
   esac
 done
 echo "$OP" | head -c 2000; echo
+if [ "${STATE:-}" != "succeeded" ]; then fail "operation did not succeed (state=${STATE:-unknown})"; fi
 
 echo "== 5. device detail (config ready?) =="
-curl -s -H "Cookie: tunneldeck_session=$COOKIE" "$BASE/api/v1/devices/$DEV_ID" | head -c 700; echo
+DETAIL=$(curl -s -H "Cookie: tunneldeck_session=$COOKIE" "$BASE/api/v1/devices/$DEV_ID")
+echo "$DETAIL" | head -c 700; echo
+CONFIG_READY=$(echo "$DETAIL" | sed -n 's/.*"config_ready":\([a-z]*\).*/\1/p' | head -1)
+CURRENT_CN=$(echo "$DETAIL" | sed -n 's/.*"current_cn":"\([^"]*\)".*/\1/p' | head -1)
+if [ "$CONFIG_READY" != "true" ]; then fail "device config_ready != true"; fi
+if [ -z "$CURRENT_CN" ]; then fail "device current_cn is empty"; fi
 
 echo "== 6. profile download =="
-curl -s -X POST -H "Cookie: tunneldeck_session=$COOKIE" -H "X-CSRF-Token: $CSRF" -o /tmp/td-e2e-profile.ovpn -w 'http_code=%{http_code} size=%{size_download}\n' "$BASE/api/v1/devices/$DEV_ID/profile-download"
-head -12 /tmp/td-e2e-profile.ovpn 2>/dev/null
-echo "cert blocks: $(grep -c 'BEGIN CERTIFICATE' /tmp/td-e2e-profile.ovpn 2>/dev/null)"
+HTTP_CODE=$(curl -s -X POST -H "Cookie: tunneldeck_session=$COOKIE" -H "X-CSRF-Token: $CSRF" -o "$PROFILE" -w '%{http_code}' "$BASE/api/v1/devices/$DEV_ID/profile-download")
+SIZE=$(stat -c %s "$PROFILE" 2>/dev/null || echo 0)
+CERT_BLOCKS=$(grep -c 'BEGIN CERTIFICATE' "$PROFILE" 2>/dev/null || true)
+echo "http_code=$HTTP_CODE size=$SIZE cert_blocks=$CERT_BLOCKS"
+if [ "$HTTP_CODE" != "200" ]; then fail "profile download HTTP $HTTP_CODE"; fi
+if [ "$SIZE" = "0" ]; then fail "profile download is empty"; fi
+if [ "$CERT_BLOCKS" -lt 1 ]; then fail "profile contains no certificate blocks"; fi
+
 echo "== done =="
+if [ "$FAILURES" -gt 0 ]; then
+  echo "E2E RESULT: FAILED ($FAILURES assertion failure(s))"
+  exit 1
+fi
+echo "E2E RESULT: PASSED"
