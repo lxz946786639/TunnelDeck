@@ -8,6 +8,7 @@ ccd
 ccd_master
 ccd_slave
 frontend/node_modules
+.tools-go*/
 
 main-packr.go
 packrd/

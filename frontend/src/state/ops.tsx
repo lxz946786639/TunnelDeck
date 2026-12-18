@@ -350,7 +350,8 @@ export type SubmitSpec = {
 
 type Ctx = {
   ops: Operation[];
-  submit: (spec: SubmitSpec, initiator: string) => Operation;
+  submit: (spec: SubmitSpec, initiator: string, remote?: boolean) => Operation;
+  syncRemote: (id: string, patch: Partial<Operation>) => void;
   openOp: (id: string | null) => void;
   openedId: string | null;
   centerOpen: boolean;
@@ -373,7 +374,7 @@ export function OpsProvider({ children }: { children: ReactNode }) {
     return () => clearInterval(h);
   }, []);
 
-  const submit = (spec: SubmitSpec, initiator: string) => {
+  const submit = (spec: SubmitSpec, initiator: string, remote?: boolean) => {
     const t = now();
     const op: Operation = {
       id: nextId(),
@@ -389,22 +390,28 @@ export function OpsProvider({ children }: { children: ReactNode }) {
       status: "queued",
       steps: spec.steps.map((name) => ({ name, status: "pending" })),
       items: spec.items?.map((target) => ({ target, status: "pending" })),
-      sim: {
-        rollbackTarget: spec.rollbackTarget,
-        failDetail: spec.failDetail,
-        outcome: spec.outcome ?? "success",
-        failAt: spec.failAt,
-        itemsStep: spec.itemsStep,
-        itemFail: spec.itemFail,
-      },
+      sim: remote
+        ? undefined
+        : {
+            rollbackTarget: spec.rollbackTarget,
+            failDetail: spec.failDetail,
+            outcome: spec.outcome ?? "success",
+            failAt: spec.failAt,
+            itemsStep: spec.itemsStep,
+            itemFail: spec.itemFail,
+          },
     };
     setOps((xs) => [op, ...xs]);
     return op;
   };
 
+  const syncRemote = (id: string, patch: Partial<Operation>) => {
+    setOps((xs) => xs.map((o) => (o.id === id ? { ...o, ...patch, updatedAt: now() } : o)));
+  };
+
   return (
     <OpsCtx.Provider
-      value={{ ops, submit, openOp: setOpenedId, openedId, centerOpen, setCenterOpen }}
+      value={{ ops, submit, syncRemote, openOp: setOpenedId, openedId, centerOpen, setCenterOpen }}
     >
       {children}
     </OpsCtx.Provider>

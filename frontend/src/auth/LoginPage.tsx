@@ -30,7 +30,7 @@ export default function LoginPage({ review = false }: { review?: boolean }) {
     const timer = setTimeout(() => setRemaining(remaining - 1), 1000);
     return () => clearTimeout(timer);
   }, [remaining]);
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (disabled) return;
     if (!name.trim() || !pwd.trim())
@@ -40,8 +40,8 @@ export default function LoginPage({ review = false }: { review?: boolean }) {
       });
     setBusy(true);
     setErrors({});
-    setTimeout(() => {
-      const result = login(name, pwd);
+    setTimeout(async () => {
+      const result = await login(name, pwd);
       setBusy(false);
       setPwd("");
       if (result.ok) return;

@@ -36,6 +36,10 @@ import {
 } from "../Inventory";
 import { useAudit } from "../../state/system";
 import ImportUsers from "./ImportUsers";
+import { createUser, restoreUser, resetUserPassword, updateUser } from "../../api/admin";
+import { ApiClientError } from "../../api/client";
+
+const API_MODE = import.meta.env.VITE_API_MODE === "true" && import.meta.env.VITE_DEMO_MODE !== "true";
 
 const username = /^[A-Za-z][A-Za-z0-9._-]{1,31}$/;
 const future = (days = 7) => new Date(Date.now() + days * 86400000).toISOString();
@@ -67,7 +71,7 @@ export default function Users() {
     { state, setState } = useProtoState(),
     { openOp, openedId } = useOps();
   const query = new URLSearchParams(path.split("?")[1]);
-  const { users, setUsers, devices, online, stale, pending, last, me, run, stop } = useInventory();
+  const { users, setUsers, devices, setDevices, online, stale, pending, last, me, run, stop } = useInventory();
   const audit = useAudit();
   const [q, search] = useState(""),
     [role, setRole] = useState(""),
@@ -163,6 +167,30 @@ export default function Users() {
         select("");
         clear();
         if (expired) return stop(a, true);
+        if (API_MODE) {
+          const request = changing
+            ? updateUser(a.id, { display_name: a.displayName, role: a.role, valid_until: a.expiresAt ?? null, note: a.note })
+            : createUser({ username: a.login, display_name: a.displayName, password: "TunnelDeck#2026", role: a.role, temporary: a.accountType === "temp", valid_until: a.expiresAt ?? null, note: a.note });
+          void request
+            .then((result) => {
+              const mapped: Account = {
+                id: result.user.id,
+                login: result.user.username,
+                displayName: result.user.display_name,
+                role: result.user.role,
+                accountType: result.user.account_type,
+                expiresAt: result.user.valid_until,
+                status: result.user.state as Account["status"],
+                createdAt: result.user.created_at,
+                note: result.user.note,
+              };
+              setUsers((xs) => (changing ? xs.map((x) => (x.id === mapped.id ? mapped : x)) : [mapped, ...xs]));
+            })
+            .catch((err) => {
+              error(err instanceof ApiClientError ? err.message : "保存失败，请重试");
+            });
+          return;
+        }
         run(
           [a.id, "name:" + a.login.toLowerCase()],
           {
@@ -227,6 +255,32 @@ export default function Users() {
       go: () => {
         select("");
         if (disable) return stop(a, false);
+        if (API_MODE) {
+          const request = restore ? restoreUser(a.id) : resetUserPassword(a.id, "TunnelDeck#2026");
+          void request
+            .then(() => {
+              setUsers((xs) =>
+                xs.map((x) =>
+                  x.id === a.id
+                    ? {
+                        ...x,
+                        revokedAt: now(),
+                        status: restore && !x.changeOnRestore ? "active" : "first_login",
+                        changeOnRestore: undefined,
+                        expiresAt:
+                          restore && x.expiresAt && Date.parse(x.expiresAt) <= Date.now()
+                            ? future()
+                            : x.expiresAt,
+                      }
+                    : x,
+                ),
+              );
+            })
+            .catch((err) => {
+              error(err instanceof ApiClientError ? err.message : "操作失败，请重试");
+            });
+          return;
+        }
         run(
           [a.id],
           {

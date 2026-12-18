@@ -6,7 +6,7 @@ export default function PasswordForm({
   onCancel,
   first = false,
 }: {
-  onSave: () => void;
+  onSave: (currentPassword: string, newPassword: string) => void | Promise<void>;
   onCancel: () => void;
   first?: boolean;
 }) {
@@ -14,7 +14,7 @@ export default function PasswordForm({
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
-  function submit(e: FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
     const issues: Record<string, string> = {};
     if (!current.trim()) issues.current = "请输入当前密码";
@@ -23,7 +23,7 @@ export default function PasswordForm({
     if (!confirm) issues.confirm = "请再次输入新密码";
     else if (confirm !== next) issues.confirm = "两次输入的新密码不一致";
     setErrors(issues);
-    if (!Object.keys(issues).length) onSave();
+    if (!Object.keys(issues).length) await onSave(current, next);
   }
   return (
     <form className="space-y-4" onSubmit={submit} noValidate autoComplete="off">

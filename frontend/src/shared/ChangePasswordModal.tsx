@@ -1,5 +1,5 @@
-import { record } from "../state/system";
 import { useSession } from "../state/session";
+import { record } from "../state/system";
 import { Modal, useToast } from "../ds/overlay";
 import PasswordForm from "./PasswordForm";
 
@@ -11,7 +11,7 @@ export default function ChangePasswordModal({
   onClose: () => void;
 }) {
   const toast = useToast();
-  const { session } = useSession();
+  const { session, completePasswordChange } = useSession();
   return (
     <Modal
       open={open}
@@ -22,17 +22,18 @@ export default function ChangePasswordModal({
     >
       <PasswordForm
         onCancel={onClose}
-        onSave={() => {
+        onSave={async (current, next) => {
+          await completePasswordChange(current, next);
           record(
             session!.login,
             "修改登录密码",
             session!.login,
-            "登录凭据变更演示",
+            "登录凭据已更新",
             "成功",
             session!.role === "user" ? "我的 VPN" : "管理台",
           );
           onClose();
-          toast({ tone: "ok", title: "改密演示已完成", desc: "未保存密码，VPN 证书不受影响。" });
+          toast({ tone: "ok", title: "密码已更新", desc: "VPN 客户端证书不受影响。" });
         }}
       />
     </Modal>

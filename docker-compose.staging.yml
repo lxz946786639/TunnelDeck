@@ -1,0 +1,65 @@
+services:
+  tunneldeck-postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: tunneldeck_staging
+      POSTGRES_USER: tunneldeck
+      POSTGRES_PASSWORD: tunneldeck-staging-only
+    volumes:
+      - tunneldeck-staging-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tunneldeck -d tunneldeck_staging"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  tunneldeck-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile.tunneldeck-agent
+    environment:
+      TUNNELDECK_ENV: staging
+      TUNNELDECK_AGENT_SOCKET: /run/tunneldeck/agent.sock
+      TUNNELDECK_CCD_PATH: /var/lib/tunneldeck/ccd
+      TUNNELDECK_OPENVPN_MANAGEMENT: 127.0.0.1:8989
+    volumes:
+      - tunneldeck-staging-agent-socket:/run/tunneldeck
+      - tunneldeck-staging-ccd:/var/lib/tunneldeck/ccd
+
+  tunneldeck-api:
+    build:
+      context: .
+      dockerfile: Dockerfile.tunneldeck
+    environment:
+      TUNNELDECK_ENV: staging
+      TUNNELDECK_API_LISTEN: 0.0.0.0:18080
+      TUNNELDECK_DATABASE_URL: postgres://tunneldeck:tunneldeck-staging-only@tunneldeck-postgres:5432/tunneldeck_staging?sslmode=disable
+      TUNNELDECK_BOOTSTRAP_PASSWORD: change-me-in-staging
+      TUNNELDECK_COOKIE_SECURE: "false"
+      TUNNELDECK_MIGRATIONS_PATH: /app/migrations
+      TUNNELDECK_AGENT_SOCKET: /run/tunneldeck/agent.sock
+    ports:
+      - "18080:18080"
+    volumes:
+      - tunneldeck-staging-agent-socket:/run/tunneldeck
+    depends_on:
+      tunneldeck-postgres:
+        condition: service_healthy
+      tunneldeck-agent:
+        condition: service_started
+
+  tunneldeck-openvpn:
+    image: openvpn:2.7.10
+    profiles: ["openvpn"]
+    command: ["/bin/sh", "-c", "echo staging OpenVPN fixture is intentionally disabled until Phase 0 compatibility checks are complete; sleep infinity"]
+    volumes:
+      - tunneldeck-staging-openvpn:/etc/openvpn
+    ports:
+      - "127.0.0.1:11194:1194/udp"
+
+volumes:
+  tunneldeck-staging-pg:
+  tunneldeck-staging-agent-socket:
+  tunneldeck-staging-ccd:
+  tunneldeck-staging-openvpn:
+

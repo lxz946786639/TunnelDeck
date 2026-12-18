@@ -1,0 +1,220 @@
+package domain
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+type Role string
+
+const (
+	RoleAdmin Role = "admin"
+	RoleUser  Role = "user"
+)
+
+type AccountState string
+
+const (
+	AccountActive     AccountState = "active"
+	AccountFirstLogin AccountState = "first_login"
+	AccountDisabled   AccountState = "disabled"
+	AccountExpired    AccountState = "expired"
+	AccountExpiring   AccountState = "expiring"
+	AccountDisabling  AccountState = "disabling"
+)
+
+type DeviceState string
+
+const (
+	DevicePending  DeviceState = "pending"
+	DeviceActive   DeviceState = "active"
+	DeviceDisabled DeviceState = "disabled"
+	DeviceDeleted  DeviceState = "deleted"
+	DeviceExpiring DeviceState = "expiring"
+	DeviceFailed   DeviceState = "failed"
+)
+
+type CertificateState string
+
+const (
+	CertificatePending  CertificateState = "pending"
+	CertificateValid    CertificateState = "valid"
+	CertificateExpiring CertificateState = "expiring"
+	CertificateExpired  CertificateState = "expired"
+	CertificateRevoking CertificateState = "revoking"
+	CertificateRevoked  CertificateState = "revoked"
+	CertificateFailed   CertificateState = "failed"
+)
+
+type PolicyMode string
+
+const (
+	PolicyFullTunnel  PolicyMode = "full_tunnel"
+	PolicySplitTunnel PolicyMode = "split_tunnel"
+)
+
+type RoutingPolicy struct {
+	Mode        PolicyMode `json:"mode"`
+	RouteCIDRs  []string   `json:"route_cidrs"`
+	DNSServers  []string   `json:"dns_servers"`
+	BypassDHCP  bool       `json:"bypass_dhcp"`
+	Inherited   bool       `json:"inherited"`
+	Source      string     `json:"source"`
+	Schema      int        `json:"schema"`
+	CanonicalID string     `json:"canonical_id,omitempty"`
+}
+
+func (p RoutingPolicy) Normalize(allowedRoutes, allowedDNS []netip.Prefix, vpn netip.Prefix) (RoutingPolicy, error) {
+	if p.Schema == 0 {
+		p.Schema = 1
+	}
+	if p.Mode != PolicyFullTunnel && p.Mode != PolicySplitTunnel {
+		return RoutingPolicy{}, errors.New("routing policy mode is invalid")
+	}
+	if p.Mode == PolicyFullTunnel && len(p.RouteCIDRs) > 0 {
+		return RoutingPolicy{}, errors.New("full tunnel cannot include split routes")
+	}
+	if p.Mode == PolicySplitTunnel {
+		seen := map[string]struct{}{}
+		out := make([]string, 0, len(p.RouteCIDRs))
+		for _, raw := range p.RouteCIDRs {
+			prefix, err := netip.ParsePrefix(strings.TrimSpace(raw))
+			if err != nil || !prefix.Addr().Is4() || prefix.Bits() == 0 {
+				return RoutingPolicy{}, fmt.Errorf("invalid route CIDR: %s", raw)
+			}
+			prefix = prefix.Masked()
+			allowed := false
+			for _, candidate := range allowedRoutes {
+				if candidate.Contains(prefix.Addr()) && candidate.Bits() <= prefix.Bits() {
+					allowed = true
+					break
+				}
+			}
+			if !allowed {
+				return RoutingPolicy{}, fmt.Errorf("route CIDR is not allowed: %s", prefix)
+			}
+			if prefix.Overlaps(vpn) {
+				return RoutingPolicy{}, fmt.Errorf("route CIDR overlaps VPN network: %s", prefix)
+			}
+			key := prefix.String()
+			if _, ok := seen[key]; ok {
+				return RoutingPolicy{}, fmt.Errorf("duplicate route CIDR: %s", key)
+			}
+			for _, existing := range out {
+				previous, _ := netip.ParsePrefix(existing)
+				if previous.Overlaps(prefix) {
+					return RoutingPolicy{}, fmt.Errorf("overlapping route CIDR: %s", key)
+				}
+			}
+			seen[key] = struct{}{}
+			out = append(out, key)
+		}
+		sort.Strings(out)
+		p.RouteCIDRs = out
+	} else {
+		p.RouteCIDRs = nil
+	}
+
+	dns := make([]string, 0, len(p.DNSServers))
+	seenDNS := map[string]struct{}{}
+	for _, raw := range p.DNSServers {
+		address, err := netip.ParseAddr(strings.TrimSpace(raw))
+		if err != nil || !address.Is4() {
+			return RoutingPolicy{}, fmt.Errorf("invalid DNS address: %s", raw)
+		}
+		key := address.String()
+		if _, ok := seenDNS[key]; ok {
+			continue
+		}
+		allowed := false
+		for _, candidate := range allowedDNS {
+			if candidate.Contains(address) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return RoutingPolicy{}, fmt.Errorf("DNS address is not allowed: %s", key)
+		}
+		seenDNS[key] = struct{}{}
+		dns = append(dns, key)
+	}
+	sort.Strings(dns)
+	p.DNSServers = dns
+
+	canonical, _ := json.Marshal(struct {
+		Mode       PolicyMode
+		Routes     []string
+		DNS        []string
+		BypassDHCP bool
+	}{p.Mode, p.RouteCIDRs, p.DNSServers, p.BypassDHCP})
+	digest := sha256.Sum256(canonical)
+	p.CanonicalID = hex.EncodeToString(digest[:])
+	return p, nil
+}
+
+type User struct {
+	ID                 uuid.UUID    `json:"id"`
+	Username           string       `json:"username"`
+	DisplayName        string       `json:"display_name"`
+	Role               Role         `json:"role"`
+	AccountType        string       `json:"account_type"`
+	State              AccountState `json:"state"`
+	ValidFrom          *time.Time   `json:"valid_from,omitempty"`
+	ValidUntil         *time.Time   `json:"valid_until,omitempty"`
+	Temporary          bool         `json:"temporary"`
+	Note               string       `json:"note"`
+	MustChangePassword bool         `json:"must_change_password"`
+	CreatedAt          time.Time    `json:"created_at"`
+	UpdatedAt          time.Time    `json:"updated_at"`
+}
+
+type Device struct {
+	ID             uuid.UUID   `json:"id"`
+	UserID         *uuid.UUID  `json:"user_id,omitempty"`
+	Name           string      `json:"name"`
+	Platform       string      `json:"platform"`
+	CurrentCN      string      `json:"current_cn,omitempty"`
+	State          DeviceState `json:"state"`
+	Note           string      `json:"note"`
+	ConfigReady    bool        `json:"config_ready"`
+	LastSeenAt     *time.Time  `json:"last_seen_at,omitempty"`
+	CreatedAt      time.Time   `json:"created_at"`
+	PolicyRevision *uuid.UUID  `json:"policy_revision_id,omitempty"`
+}
+
+type Operation struct {
+	ID           uuid.UUID       `json:"id"`
+	Type         string          `json:"type"`
+	TargetType   string          `json:"target_type"`
+	TargetID     *uuid.UUID      `json:"target_id,omitempty"`
+	State        string          `json:"state"`
+	RequestID    string          `json:"request_id"`
+	CurrentStep  int             `json:"current_step"`
+	Attempts     int             `json:"attempts"`
+	ErrorCode    string          `json:"error_code,omitempty"`
+	ErrorMessage string          `json:"error_message,omitempty"`
+	Result       any             `json:"result,omitempty"`
+	CreatedAt    time.Time       `json:"created_at"`
+	UpdatedAt    time.Time       `json:"updated_at"`
+	Steps        []OperationStep `json:"steps,omitempty"`
+}
+
+type OperationStep struct {
+	Index      int        `json:"index"`
+	Name       string     `json:"name"`
+	State      string     `json:"state"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	Detail     string     `json:"detail,omitempty"`
+	Result     any        `json:"result,omitempty"`
+}

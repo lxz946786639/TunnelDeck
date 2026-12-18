@@ -1,0 +1,538 @@
+package httpapi
+
+import (
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"ovpn-admin/internal/auth"
+	"ovpn-admin/internal/config"
+	"ovpn-admin/internal/domain"
+	"ovpn-admin/internal/operations"
+	"ovpn-admin/internal/store"
+)
+
+type Server struct {
+	Config config.Config
+	Store  *store.Store
+	Auth   *auth.Service
+}
+
+func NewServer(cfg config.Config, db *store.Store) *Server {
+	return &Server{Config: cfg, Store: db, Auth: &auth.Service{Store: db, Config: cfg}}
+}
+
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /health/live", s.live)
+	mux.HandleFunc("GET /health/ready", s.ready)
+	mux.Handle("/api/v1/auth/login", http.HandlerFunc(s.login))
+
+	protected := http.NewServeMux()
+	protected.HandleFunc("POST /api/v1/auth/logout", s.logout)
+	protected.HandleFunc("GET /api/v1/me", s.me)
+	protected.HandleFunc("POST /api/v1/me/password", s.changePassword)
+	protected.HandleFunc("GET /api/v1/me/devices", s.myDevices)
+	protected.Handle("GET /api/v1/audit-events", requireRole(domain.RoleAdmin, http.HandlerFunc(s.auditEvents)))
+	protected.Handle("GET /api/v1/operations", requireRole(domain.RoleAdmin, http.HandlerFunc(s.operationList)))
+	protected.HandleFunc("GET /api/v1/operations/", s.getOperation)
+	protected.Handle("POST /api/v1/operations", requireRole(domain.RoleAdmin, http.HandlerFunc(s.createOperation)))
+	protected.Handle("/api/v1/users", requireRole(domain.RoleAdmin, http.HandlerFunc(s.users)))
+	protected.Handle("/api/v1/users/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.userAction)))
+	protected.Handle("/api/v1/devices", requireRole(domain.RoleAdmin, http.HandlerFunc(s.devices)))
+	protected.Handle("/api/v1/devices/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.deviceAction)))
+
+	mux.Handle("/api/v1/", withRequestID(s.withCSRF(s.withSession(protected))))
+	return withRequestID(s.withStatic(mux))
+}
+
+func (s *Server) withStatic(api http.Handler) http.Handler {
+	staticDir := filepath.Clean(s.Config.StaticPath)
+	if _, err := os.Stat(filepath.Join(staticDir, "index.html")); err != nil {
+		return api
+	}
+	files := http.FileServer(http.Dir(staticDir))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/health/") {
+			api.ServeHTTP(w, r)
+			return
+		}
+		path := filepath.Join(staticDir, filepath.FromSlash(strings.TrimPrefix(r.URL.Path, "/")))
+		cleanRoot, _ := filepath.Abs(staticDir)
+		cleanPath, _ := filepath.Abs(path)
+		if cleanPath != cleanRoot && !strings.HasPrefix(cleanPath, cleanRoot+string(filepath.Separator)) {
+			api.ServeHTTP(w, r)
+			return
+		}
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			files.ServeHTTP(w, r)
+			return
+		}
+		index, err := fs.ReadFile(os.DirFS(staticDir), "index.html")
+		if err != nil {
+			api.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write(index)
+	})
+}
+
+func (s *Server) live(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"status": "live"})
+}
+
+func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
+	if err := s.Store.DB.PingContext(r.Context()); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "not_ready"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "ready"})
+}
+
+type loginRequest struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	var input loginRequest
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	session, err := s.Auth.Login(r.Context(), input.Username, input.Password, auth.SourceIP(r.RemoteAddr), r.UserAgent())
+	if err != nil {
+		status := http.StatusUnauthorized
+		if strings.Contains(err.Error(), "locked") {
+			status = http.StatusTooManyRequests
+		}
+		writeError(w, r, status, "LOGIN_FAILED", "用户名或密码错误", nil)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: s.Config.CookieName, Value: session.Token, Path: "/", HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: int(s.Config.SessionAbsolute.Seconds())})
+	writeJSON(w, http.StatusOK, map[string]any{"user": session.User, "csrf_token": session.CSRFToken})
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
+	if session, ok := sessionFromContext(r.Context()); ok {
+		_ = s.Store.RevokeSession(r.Context(), session.ID)
+	}
+	http.SetCookie(w, &http.Cookie{Name: s.Config.CookieName, Value: "", Path: "/", HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: -1})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	session, ok := sessionFromContext(r.Context())
+	if !ok {
+		writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"user": session.User})
+}
+
+type passwordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
+	session, _ := sessionFromContext(r.Context())
+	var input passwordRequest
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	_, encoded, err := s.Store.FindUserByUsername(r.Context(), session.User.Username)
+	if err != nil || !s.Auth.VerifyPassword(encoded, input.CurrentPassword) {
+		writeError(w, r, http.StatusBadRequest, "PASSWORD_INVALID", "当前密码错误", nil)
+		return
+	}
+	hash, err := s.Auth.HashPassword(input.NewPassword)
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "PASSWORD_INVALID", err.Error(), nil)
+		return
+	}
+	if err := s.Store.SetPassword(r.Context(), session.User.ID, hash, false); err != nil {
+		writeError(w, r, http.StatusInternalServerError, "PASSWORD_UPDATE_FAILED", "密码更新失败", nil)
+		return
+	}
+	_ = s.Store.RevokeUserSessions(r.Context(), session.User.ID)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) myDevices(w http.ResponseWriter, r *http.Request) {
+	session, _ := sessionFromContext(r.Context())
+	devices, err := s.Store.ListDevices(r.Context(), &session.User.ID, queryLimit(r))
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "DEVICE_LIST_FAILED", "设备列表读取失败", nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": devices, "next_cursor": nil})
+}
+
+func (s *Server) users(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		items, err := s.Store.ListUsers(r.Context(), queryLimit(r))
+		if err != nil {
+			writeError(w, r, 500, "USER_LIST_FAILED", "用户列表读取失败", nil)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"items": items, "next_cursor": nil})
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeError(w, r, 405, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	var input struct {
+		Username    string      `json:"username"`
+		DisplayName string      `json:"display_name"`
+		Password    string      `json:"password"`
+		Role        domain.Role `json:"role"`
+		Temporary   bool        `json:"temporary"`
+		ValidUntil  *time.Time  `json:"valid_until"`
+		Note        string      `json:"note"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	if input.Role == "" {
+		input.Role = domain.RoleUser
+	}
+	if input.DisplayName == "" {
+		input.DisplayName = input.Username
+	}
+	if input.Username == "" || input.Password == "" {
+		writeError(w, r, 400, "USER_INVALID", "用户名和初始密码不能为空", nil)
+		return
+	}
+	hash, err := s.Auth.HashPassword(input.Password)
+	if err != nil {
+		writeError(w, r, 400, "USER_INVALID", err.Error(), nil)
+		return
+	}
+	now := time.Now().UTC()
+	state := domain.AccountActive
+	if input.Temporary {
+		state = domain.AccountFirstLogin
+	}
+	u := domain.User{ID: uuid.New(), Username: input.Username, DisplayName: input.DisplayName, Role: input.Role, AccountType: "long", State: state, ValidUntil: input.ValidUntil, Temporary: input.Temporary, Note: input.Note, MustChangePassword: true, CreatedAt: now, UpdatedAt: now}
+	if input.Temporary {
+		u.AccountType = "temp"
+	}
+	if err := s.Store.CreateUser(r.Context(), u, hash); err != nil {
+		writeError(w, r, 409, "USER_CREATE_FAILED", "用户创建失败，用户名可能已存在", nil)
+		return
+	}
+	if session, ok := sessionFromContext(r.Context()); ok {
+		_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "user.create", "user", &u.ID, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"username": u.Username})
+	}
+	writeJSON(w, 201, map[string]any{"user": u})
+}
+
+func (s *Server) userAction(w http.ResponseWriter, r *http.Request) {
+	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/users/"), "/")
+	parts := strings.Split(path, "/")
+	if len(parts) == 0 {
+		writeError(w, r, 400, "INVALID_ID", "用户标识无效", nil)
+		return
+	}
+	id, err := uuid.Parse(parts[0])
+	if err != nil {
+		writeError(w, r, 400, "INVALID_ID", "用户标识无效", nil)
+		return
+	}
+	action := ""
+	if len(parts) > 1 {
+		action = parts[1]
+	}
+	target, err := s.Store.FindUser(r.Context(), id)
+	if err != nil {
+		writeError(w, r, 404, "USER_NOT_FOUND", "用户不存在", nil)
+		return
+	}
+	session, _ := sessionFromContext(r.Context())
+	switch action {
+	case "disable":
+		if target.Role == domain.RoleAdmin && target.State != domain.AccountDisabled {
+			admins, countErr := s.Store.CountActiveAdmins(r.Context())
+			if countErr != nil {
+				writeError(w, r, 500, "INTERNAL", "管理员数量核验失败", nil)
+				return
+			}
+			if admins <= 1 {
+				writeError(w, r, 409, "LAST_ADMIN_PROTECTED", "不能停用最后一个管理员", nil)
+				return
+			}
+		}
+		if err := s.Store.SetUserState(r.Context(), id, domain.AccountDisabled); err != nil {
+			writeError(w, r, 500, "USER_UPDATE_FAILED", "账号停用失败", nil)
+			return
+		}
+		_ = s.Store.RevokeUserSessions(r.Context(), id)
+		s.audit(r, &session.User.ID, "user.disable", "user", &id, "disabled", map[string]any{"username": target.Username})
+		writeJSON(w, 202, map[string]any{"ok": true, "state": domain.AccountDisabled})
+	case "restore":
+		if err := s.Store.SetUserState(r.Context(), id, domain.AccountActive); err != nil {
+			writeError(w, r, 500, "USER_UPDATE_FAILED", "账号恢复失败", nil)
+			return
+		}
+		s.audit(r, &session.User.ID, "user.restore", "user", &id, "succeeded", map[string]any{"username": target.Username})
+		writeJSON(w, 202, map[string]any{"ok": true, "state": domain.AccountActive})
+	case "password-reset":
+		var input struct {
+			Password string `json:"password"`
+		}
+		if !decodeJSON(w, r, &input) {
+			return
+		}
+		if len(input.Password) < 6 {
+			writeError(w, r, 400, "PASSWORD_INVALID", "密码长度至少 6 位", nil)
+			return
+		}
+		hash, hashErr := s.Auth.HashPassword(input.Password)
+		if hashErr != nil {
+			writeError(w, r, 400, "PASSWORD_INVALID", hashErr.Error(), nil)
+			return
+		}
+		if err := s.Store.SetPassword(r.Context(), id, hash, true); err != nil {
+			writeError(w, r, 500, "USER_UPDATE_FAILED", "密码重置失败", nil)
+			return
+		}
+		_ = s.Store.RevokeUserSessions(r.Context(), id)
+		s.audit(r, &session.User.ID, "user.password_reset", "user", &id, "succeeded", map[string]any{"username": target.Username})
+		writeJSON(w, 200, map[string]any{"ok": true})
+	default:
+		if (action != "" && action != "update") || (r.Method != http.MethodPut && r.Method != http.MethodPatch) {
+			writeError(w, r, 404, "NOT_FOUND", "接口不存在", nil)
+			return
+		}
+		var input struct {
+			DisplayName string      `json:"display_name"`
+			Role        domain.Role `json:"role"`
+			ValidUntil  *time.Time  `json:"valid_until"`
+			Note        string      `json:"note"`
+		}
+		if !decodeJSON(w, r, &input) {
+			return
+		}
+		role := input.Role
+		if role == "" {
+			role = target.Role
+		}
+		if target.Role == domain.RoleAdmin && role != domain.RoleAdmin {
+			admins, countErr := s.Store.CountActiveAdmins(r.Context())
+			if countErr == nil && admins <= 1 && target.State != domain.AccountDisabled {
+				writeError(w, r, 409, "LAST_ADMIN_PROTECTED", "不能降低最后一个管理员的权限", nil)
+				return
+			}
+		}
+		displayName := input.DisplayName
+		if displayName == "" {
+			displayName = target.DisplayName
+		}
+		note := input.Note
+		if note == "" {
+			note = target.Note
+		}
+		if err := s.Store.UpdateUserAccount(r.Context(), id, displayName, role, input.ValidUntil, note); err != nil {
+			writeError(w, r, 500, "USER_UPDATE_FAILED", "账号更新失败", nil)
+			return
+		}
+		if role != target.Role {
+			_ = s.Store.RevokeUserSessions(r.Context(), id)
+		}
+		updated, _ := s.Store.FindUser(r.Context(), id)
+		s.audit(r, &session.User.ID, "user.update", "user", &id, "succeeded", map[string]any{"username": updated.Username, "role": string(role)})
+		writeJSON(w, 200, map[string]any{"user": updated})
+	}
+}
+
+// audit writes an audit event without failing the request when the audit
+// insert itself fails.
+func (s *Server) audit(r *http.Request, actorID *uuid.UUID, action, targetType string, targetID *uuid.UUID, result string, diff any) {
+	_ = s.Store.InsertAudit(r.Context(), actorID, action, targetType, targetID, requestIDFromContext(r.Context()), "api", result, diff)
+}
+
+func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		items, err := s.Store.ListDevices(r.Context(), nil, queryLimit(r))
+		if err != nil {
+			writeError(w, r, 500, "DEVICE_LIST_FAILED", "设备列表读取失败", nil)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"items": items, "next_cursor": nil})
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeError(w, r, 405, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	var input struct {
+		UserID   *uuid.UUID `json:"user_id"`
+		Name     string     `json:"name"`
+		Platform string     `json:"platform"`
+		Note     string     `json:"note"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	if input.Name == "" {
+		writeError(w, r, 400, "DEVICE_INVALID", "设备名称不能为空", nil)
+		return
+	}
+	if input.Platform == "" {
+		input.Platform = "other"
+	}
+	d := domain.Device{ID: uuid.New(), UserID: input.UserID, Name: input.Name, Platform: input.Platform, State: domain.DevicePending, Note: input.Note, ConfigReady: false, CreatedAt: time.Now().UTC()}
+	if err := s.Store.CreateDevice(r.Context(), d); err != nil {
+		writeError(w, r, 409, "DEVICE_CREATE_FAILED", err.Error(), nil)
+		return
+	}
+	writeJSON(w, 201, map[string]any{"device": d})
+}
+
+func (s *Server) deviceAction(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/api/v1/devices/")
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) == 0 || parts[0] == "" {
+		writeError(w, r, 404, "NOT_FOUND", "接口不存在", nil)
+		return
+	}
+	id, err := uuid.Parse(parts[0])
+	if err != nil {
+		writeError(w, r, 400, "INVALID_ID", "设备标识无效", nil)
+		return
+	}
+	if len(parts) == 1 && r.Method == http.MethodGet {
+		d, err := s.Store.FindDevice(r.Context(), id)
+		if err != nil {
+			writeError(w, r, 404, "DEVICE_NOT_FOUND", "设备不存在", nil)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"device": d})
+		return
+	}
+	if len(parts) == 2 && (parts[1] == "disable" || parts[1] == "restore") {
+		state := domain.DeviceDisabled
+		if parts[1] == "restore" {
+			state = domain.DeviceActive
+		}
+		if err := s.Store.SetDeviceState(r.Context(), id, state); err != nil {
+			writeError(w, r, 404, "DEVICE_NOT_FOUND", "设备不存在", nil)
+			return
+		}
+		writeJSON(w, 202, map[string]any{"ok": true, "state": state})
+		return
+	}
+	writeError(w, r, 404, "NOT_FOUND", "接口不存在", nil)
+}
+
+func (s *Server) getOperation(w http.ResponseWriter, r *http.Request) {
+	id, err := uuidFromPath(r.URL.Path, "/api/v1/operations/")
+	if err != nil {
+		writeError(w, r, 400, "INVALID_ID", "任务标识无效", nil)
+		return
+	}
+	o, err := s.Store.GetOperation(r.Context(), id)
+	if err != nil {
+		writeError(w, r, 404, "OPERATION_NOT_FOUND", "任务不存在", nil)
+		return
+	}
+	session, _ := sessionFromContext(r.Context())
+	if session.User.Role != domain.RoleAdmin && (o.TargetID == nil || *o.TargetID != session.User.ID) {
+		writeError(w, r, 403, "FORBIDDEN", "没有查看此任务的权限", nil)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"operation": o})
+}
+
+type createOperationRequest struct {
+	Type       string         `json:"type"`
+	TargetType string         `json:"target_type"`
+	TargetID   *uuid.UUID     `json:"target_id"`
+	Input      map[string]any `json:"input"`
+}
+
+func (s *Server) createOperation(w http.ResponseWriter, r *http.Request) {
+	var input createOperationRequest
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	if err := operations.ValidateType(input.Type); err != nil || input.TargetType == "" {
+		writeError(w, r, http.StatusBadRequest, "OPERATION_INVALID", "任务类型或目标无效", nil)
+		return
+	}
+	session, ok := sessionFromContext(r.Context())
+	if !ok {
+		writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
+		return
+	}
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if idempotencyKey == "" || len(idempotencyKey) > 200 {
+		idempotencyKey = requestIDFromContext(r.Context())
+	}
+	if existing, err := s.Store.FindOperationByIdempotencyKey(r.Context(), idempotencyKey); err == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"operation_id": existing.ID, "operation": existing, "replayed": true})
+		return
+	}
+	now := time.Now().UTC()
+	op := domain.Operation{ID: uuid.New(), Type: input.Type, TargetType: input.TargetType, TargetID: input.TargetID, State: "queued", RequestID: requestIDFromContext(r.Context()), CreatedAt: now, UpdatedAt: now}
+	if err := s.Store.CreateOperationWithInput(r.Context(), op, idempotencyKey, &session.User.ID, input.Input); err != nil {
+		writeError(w, r, http.StatusConflict, "OPERATION_CREATE_FAILED", "任务创建失败，可能存在重复提交", nil)
+		return
+	}
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "operation.create", input.TargetType, input.TargetID, op.RequestID, "api", "accepted", map[string]any{"type": input.Type})
+	writeJSON(w, http.StatusAccepted, map[string]any{"operation_id": op.ID, "operation": op})
+}
+
+func (s *Server) auditEvents(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	items, err := s.Store.ListAuditEvents(r.Context(), queryLimit(r))
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "AUDIT_LIST_FAILED", "审计记录读取失败", nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+func (s *Server) operationList(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	items, err := s.Store.ListOperations(r.Context(), queryLimit(r))
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "OPERATION_LIST_FAILED", "任务列表读取失败", nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+func queryLimit(r *http.Request) int {
+	value, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if value <= 0 || value > 100 {
+		return 50
+	}
+	return value
+}
+
+func uuidFromPath(path, prefix string) (uuid.UUID, error) {
+	value := strings.Trim(strings.TrimPrefix(path, prefix), "/")
+	if i := strings.IndexByte(value, '/'); i >= 0 {
+		value = value[:i]
+	}
+	return uuid.Parse(value)
+}
