@@ -86,7 +86,6 @@ services:
       - tunneldeck-pki:/etc/openvpn/pki
       - tunneldeck-ccd:/etc/openvpn/ccd
       - tunneldeck-openvpn-log:/var/log/openvpn
-    command: ["openvpn", "--config", "/etc/openvpn/server.conf"]
     depends_on:
       tunneldeck-agent:
         condition: service_started

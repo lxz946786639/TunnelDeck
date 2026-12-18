@@ -59,7 +59,7 @@ func (c *Collector) collect(ctx context.Context) error {
 			ServerEpoch:   snapshot.Epoch,
 			ConnectionID:  itoa(session.CID),
 			CommonName:    session.CommonName,
-			SourceIP:      session.RealAddress,
+			SourceIP:      sourceIP(session.SourceIP, session.RealAddress),
 			VPNIP:         session.VPNAddress,
 			StartedAt:     parseTime(session.StartedAt),
 			LastSampledAt: &snapshot.CapturedAt,
@@ -89,6 +89,7 @@ type snapshotPayload struct {
 		CID         int    `json:"cid"`
 		CommonName  string `json:"common_name"`
 		RealAddress string `json:"real_address"`
+		SourceIP    string `json:"source_ip"`
 		VPNAddress  string `json:"vpn_address"`
 		StartedAt   string `json:"started_at"`
 		BytesIn     int64  `json:"bytes_in"`
@@ -110,6 +111,15 @@ func parseSnapshot(result any) (snapshotPayload, error) {
 		return payload, errors.New("snapshot missing epoch")
 	}
 	return payload, nil
+}
+
+// sourceIP prefers the parsed source IP and falls back to the raw real
+// address field when the parser could not split it.
+func sourceIP(parsed, raw string) string {
+	if parsed != "" {
+		return parsed
+	}
+	return raw
 }
 
 func parseTime(value string) *time.Time {

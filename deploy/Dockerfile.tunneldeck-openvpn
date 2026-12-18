@@ -1,5 +1,8 @@
 FROM docker.m.daocloud.io/library/alpine:3.24
 RUN apk add --no-cache openvpn easy-rsa iptables
 RUN ln -sf /usr/share/easy-rsa/easyrsa /usr/local/bin/easyrsa
+COPY deploy/entrypoint.tunneldeck-openvpn.sh /usr/local/bin/tunneldeck-openvpn-entrypoint.sh
+RUN chmod +x /usr/local/bin/tunneldeck-openvpn-entrypoint.sh
 EXPOSE 1194/tcp
-CMD ["openvpn", "--version"]
+ENTRYPOINT ["/usr/local/bin/tunneldeck-openvpn-entrypoint.sh"]
+CMD []

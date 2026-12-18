@@ -33,7 +33,7 @@ func (s *Store) MarkCertificateExpiring(ctx context.Context, days int) (int64, e
 	result, err := s.DB.ExecContext(ctx, `
 		UPDATE certificates SET state = 'expiring'
 		WHERE state = 'valid' AND not_after IS NOT NULL
-			AND not_after <= now() + ($1 || ' days')::interval`, days)
+			AND not_after <= now() + ($1::text || ' days')::interval`, days)
 	if err != nil {
 		return 0, err
 	}
@@ -45,7 +45,7 @@ func (s *Store) ListExpiringCertificates(ctx context.Context, days int) ([]strin
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT common_name FROM certificates
 		WHERE state IN ('valid', 'expiring') AND not_after IS NOT NULL
-			AND not_after <= now() + ($1 || ' days')::interval
+			AND not_after <= now() + ($1::text || ' days')::interval
 		ORDER BY not_after`, days)
 	if err != nil {
 		return nil, err

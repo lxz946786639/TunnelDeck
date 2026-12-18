@@ -113,13 +113,18 @@ func Build(opts Options) ([]byte, error) {
 	if opts.Topology == "subnet" {
 		b.WriteString("topology subnet\n")
 	}
+	// The deployment uses tls-auth (OpenVPN static key) on the server side;
+	// the client must send key-direction 1 or the server drops the handshake.
+	if opts.TLSCryptSuffix != "" {
+		b.WriteString("key-direction 1\n")
+	}
 	b.WriteString("\n<ca>\n")
 	b.WriteString(strings.TrimRight(opts.CASuffix, "\n"))
 	b.WriteString("\n</ca>\n")
 	if opts.TLSCryptSuffix != "" {
-		b.WriteString("\n<tls-crypt>\n")
+		b.WriteString("\n<tls-auth>\n")
 		b.WriteString(strings.TrimRight(opts.TLSCryptSuffix, "\n"))
-		b.WriteString("\n</tls-crypt>\n")
+		b.WriteString("\n</tls-auth>\n")
 	}
 	b.WriteString("\n<cert>\n")
 	b.WriteString(strings.TrimRight(opts.ClientCertSuffix, "\n"))
@@ -128,11 +133,10 @@ func Build(opts Options) ([]byte, error) {
 	b.WriteString(strings.TrimRight(opts.ClientKeySuffix, "\n"))
 	b.WriteString("\n</key>\n")
 	for _, route := range opts.RouteCIDRs {
-		fmt.Fprintf(&b, "\nroute %s", route)
+		fmt.Fprintf(&b, "route %s\n", route)
 	}
 	for _, dns := range opts.DNSServers {
-		fmt.Fprintf(&b, "\npush \"dhcp-option DNS %s\"", dns)
+		fmt.Fprintf(&b, "push \"dhcp-option DNS %s\"\n", dns)
 	}
-	b.WriteString("\n")
 	return []byte(b.String()), nil
 }
