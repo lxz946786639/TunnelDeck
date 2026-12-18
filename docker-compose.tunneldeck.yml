@@ -91,7 +91,12 @@ services:
 
 volumes:
   tunneldeck-pg:
+    name: tunneldeck-pg
   tunneldeck-socket:
+    name: tunneldeck-socket
   tunneldeck-pki:
+    name: tunneldeck-pki
   tunneldeck-ccd:
+    name: tunneldeck-ccd
   tunneldeck-openvpn-log:
+    name: tunneldeck-openvpn-log
