@@ -428,11 +428,23 @@ func encodeLogCursor(offsets map[string]int) string {
 }
 
 var logSecrets = []*regexp.Regexp{
-	regexp.MustCompile(`(?i)(password|passwd|secret|token|authorization|private[-_ ]?key)([=: ]+)([^\s,;]+)`),
+	regexp.MustCompile(`(?i)(password|passwd|secret|token|authorization|private[-_ ]?key)(["\s:=]+)(?:Bearer\s+)?[^\s",;]+`),
 	regexp.MustCompile(`-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----`),
-	regexp.MustCompile(`(?i)(client_user_metadata|username|CN=)([=: ]+)([^\s,;]+)`),
+	regexp.MustCompile(`(?i)(client_user_metadata|username|CN|common_name)(["\s:=]+)[^\s",;]+`),
 }
 
+var (
+	logAddressPortRe = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}:\d+\b`)
+	logIPv4Re        = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}\b`)
+	logMACRe         = regexp.MustCompile(`(?i)\b[0-9a-f]{2}(:[0-9a-f]{2}){5,}\b`)
+)
+
+// maskLogLine removes credentials, private keys, usernames/CNs, IP addresses
+// and MAC addresses from log lines. It runs on every line returned by
+// ReadRecentLogs so the admin log view never exposes client identities or
+// network locations. The secret patterns consume the whole key/value pair so
+// neither the key nor the value survives; IPv4 redaction runs after the
+// port-suffixed pattern so the more specific match wins.
 func maskLogLine(line string) string {
 	line = strings.TrimSpace(line)
 	if line == "" {
@@ -441,8 +453,9 @@ func maskLogLine(line string) string {
 	for _, re := range logSecrets {
 		line = re.ReplaceAllString(line, "$1$2[REDACTED]")
 	}
-	line = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}:\d+\b`).ReplaceAllString(line, "[REDACTED_ADDRESS]")
-	line = regexp.MustCompile(`\b[0-9A-F]{2}(:[0-9A-F]{2}){5,}\b`).ReplaceAllString(line, "[REDACTED_MAC]")
+	line = logAddressPortRe.ReplaceAllString(line, "[REDACTED_ADDRESS]")
+	line = logIPv4Re.ReplaceAllString(line, "[REDACTED_IP]")
+	line = logMACRe.ReplaceAllString(line, "[REDACTED_MAC]")
 	return line
 }
 
@@ -638,3 +651,5 @@ var (
 	_ = sort.Strings
 	_ = strconv.Itoa
 )
+
+
