@@ -112,5 +112,9 @@ func handleNATDiagnostic(requestPath, responsePath string) bool {
 		return true
 	}
 	fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: NAT diagnostic published")
+	// Keep the response for a short window so the agent can pick it up even
+	// when it polls slightly later than the helper's 250ms tick. The next
+	// request removes the stale file before writing a new one.
+	time.Sleep(5 * time.Second)
 	return true
 }
