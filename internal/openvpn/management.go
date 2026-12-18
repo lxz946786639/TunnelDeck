@@ -54,6 +54,7 @@ func parseRealAddress(field string) (ip string, port int) {
 }
 type Snapshot struct {
 	Epoch      string    `json:"epoch"`
+	Version    string    `json:"version"`
 	Sessions   []Session `json:"sessions"`
 	CapturedAt time.Time `json:"captured_at"`
 }
@@ -86,9 +87,11 @@ func (c Client) Status(ctx context.Context) (Snapshot, error) {
 		}
 		parseStatusLine(&result, line, layout)
 	}
-	if result.Epoch == "" {
-		return Snapshot{}, errors.New("management response missing epoch")
-	}
+	// The epoch identifies one OpenVPN server process lifetime: version plus
+	// the first snapshot capture time. A restart resets connection IDs and
+	// byte counters, and the new capture time changes the epoch, so the
+	// (server_epoch, connection_id) key never collides across restarts.
+	result.Epoch = result.Version + ":" + strconv.FormatInt(result.CapturedAt.Unix(), 10)
 	return result, nil
 }
 
@@ -152,7 +155,7 @@ func parseStatusLine(result *Snapshot, line string, layout *clientListLayout) {
 	switch fields[0] {
 	case "TITLE":
 		if len(fields) > 1 {
-			result.Epoch = strings.TrimSpace(fields[1])
+			result.Version = strings.TrimSpace(fields[1])
 		}
 	case "CLIENT_LIST":
 		if layout == nil {
