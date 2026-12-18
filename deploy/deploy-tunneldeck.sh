@@ -7,6 +7,7 @@
 #   ./deploy/deploy-tunneldeck.sh agent openvpn  # 更新 agent + openvpn
 #   ./deploy/deploy-tunneldeck.sh all            # 全部
 #   ./deploy/deploy-tunneldeck.sh api --host-go  # Go 二进制本地交叉编译（最快，需本机 Go）
+#   ./deploy/deploy-tunneldeck.sh api --prebuilt # 使用 .build/ 下已编译二进制 + frontend/static（本机已构建时最快）
 #   ./deploy/deploy-tunneldeck.sh api --no-cache # 强制无缓存重建
 #   ./deploy/deploy-tunneldeck.sh status|logs|restart [服务...]
 #
@@ -19,6 +20,7 @@ COMPOSE="docker compose -f docker-compose.tunneldeck.yml"
 API_PORT="${TUNNELDECK_API_PORT:-18084}"
 
 HOST_GO=false
+PREBUILT=false
 NO_CACHE=false
 SERVICES=()
 
@@ -26,6 +28,7 @@ for arg in "$@"; do
   case "$arg" in
     api|agent|openvpn|postgres|all) SERVICES+=("$arg") ;;
     --host-go) HOST_GO=true ;;
+    --prebuilt) PREBUILT=true ;;
     --no-cache) NO_CACHE=true ;;
     status|logs|restart)
       CMD="$arg"
@@ -60,14 +63,16 @@ fi
 
 expand_all() {
   local out=()
-  for s in "${SERVICES[@]}"; do
+  local s
+  for s in "${SERVICES[@]:-}"; do
+    [ -z "$s" ] && continue
     if [ "$s" = "all" ]; then out=(api agent openvpn); else out+=("$s"); fi
   done
-  SERVICES=("${out[@]}")
+  if [ ${#out[@]} -gt 0 ]; then SERVICES=("${out[@]}"); else SERVICES=(); fi
 }
 expand_all
 
-has() { local x; for x in "${SERVICES[@]}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
+has() { local x; for x in "${SERVICES[@]:-}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
 
 BUILD_ARGS=()
 $NO_CACHE && BUILD_ARGS+=(--no-cache)
@@ -98,7 +103,28 @@ sync_files() {
 }
 
 build_api() {
-  if $HOST_GO; then
+  if $PREBUILT; then
+    # 使用本机已编译的 .build/tunneldeck-api + frontend/static，Docker 仅打包
+    [ -f .build/tunneldeck-api ] || { echo "错误: .build/tunneldeck-api 不存在，请先在本机执行 go build 或去掉 --prebuilt"; exit 1; }
+    [ -d frontend/static/assets ] || { echo "错误: frontend/static 不存在，请先执行 pnpm build"; exit 1; }
+    echo "== Docker 打包（预编译二进制 + 已构建前端）=="
+    cat > .build/Dockerfile.api.prebuilt <<'EOF'
+FROM docker.m.daocloud.io/library/debian:bookworm-slim
+RUN useradd --system --home-dir /var/lib/tunneldeck --create-home --shell /usr/sbin/nologin tunneldeck
+WORKDIR /app
+COPY .build/tunneldeck-api /app/tunneldeck-api
+RUN chmod +x /app/tunneldeck-api
+COPY migrations /app/migrations
+COPY frontend/static /app/frontend/static
+USER tunneldeck
+EXPOSE 18080
+ENTRYPOINT ["/app/tunneldeck-api"]
+EOF
+    cp Dockerfile.tunneldeck .build/Dockerfile.tunneldeck.bak
+    cp .build/Dockerfile.api.prebuilt Dockerfile.tunneldeck
+    $COMPOSE build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} tunneldeck-api
+    mv .build/Dockerfile.tunneldeck.bak Dockerfile.tunneldeck
+  elif $HOST_GO; then
     # 本地交叉编译 Go 二进制 + 复用 frontend/static，Docker 只做打包，秒级
     command -v go >/dev/null || { echo "错误: 本机未安装 go，无法使用 --host-go"; exit 1; }
     echo "== 本地构建前端（如需要）=="
@@ -113,7 +139,8 @@ build_api() {
 FROM docker.m.daocloud.io/library/debian:bookworm-slim
 RUN useradd --system --home-dir /var/lib/tunneldeck --create-home --shell /usr/sbin/nologin tunneldeck
 WORKDIR /app
-COPY tunneldeck-api /app/tunneldeck-api
+COPY .build/tunneldeck-api /app/tunneldeck-api
+RUN chmod +x /app/tunneldeck-api
 COPY migrations /app/migrations
 COPY frontend/static /app/frontend/static
 USER tunneldeck
@@ -122,23 +149,23 @@ ENTRYPOINT ["/app/tunneldeck-api"]
 EOF
     cp Dockerfile.tunneldeck .build/Dockerfile.tunneldeck.bak
     cp .build/Dockerfile.api.host Dockerfile.tunneldeck
-    $COMPOSE build "${BUILD_ARGS[@]}" tunneldeck-api
+    $COMPOSE build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} tunneldeck-api
     mv .build/Dockerfile.tunneldeck.bak Dockerfile.tunneldeck
   else
     sync_files
     echo "== Docker 内构建 api（前端使用 frontend/static 已提交产物）=="
-    $COMPOSE build "${BUILD_ARGS[@]}" tunneldeck-api
+    $COMPOSE build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} tunneldeck-api
   fi
 }
 
-build_agent() { sync_files; echo "== 构建 agent =="; $COMPOSE build "${BUILD_ARGS[@]}" tunneldeck-agent; }
-build_openvpn() { sync_files; echo "== 构建 openvpn =="; $COMPOSE build "${BUILD_ARGS[@]}" tunneldeck-openvpn; }
+build_agent() { sync_files; echo "== 构建 agent =="; $COMPOSE build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} tunneldeck-agent; }
+build_openvpn() { sync_files; echo "== 构建 openvpn =="; $COMPOSE build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} tunneldeck-openvpn; }
 
 # ---- 辅助命令 ----
 case "${CMD:-}" in
   status) $COMPOSE ps; exit 0 ;;
-  logs)   $COMPOSE logs -f --tail=100 "${SERVICES[@]}"; exit 0 ;;
-  restart) $COMPOSE restart "${SERVICES[@]}"; exit 0 ;;
+  logs)   $COMPOSE logs -f --tail=100 "${SERVICES[@]:-}"; exit 0 ;;
+  restart) $COMPOSE restart "${SERVICES[@]:-}"; exit 0 ;;
 esac
 
 # ---- 构建 ----
