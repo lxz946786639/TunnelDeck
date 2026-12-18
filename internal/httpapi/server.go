@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"ovpn-admin/internal/agentclient"
 	"ovpn-admin/internal/auth"
 	"ovpn-admin/internal/config"
 	"ovpn-admin/internal/domain"
@@ -24,10 +25,11 @@ type Server struct {
 	Config config.Config
 	Store  *store.Store
 	Auth   *auth.Service
+	Agent  agentclient.Client
 }
 
-func NewServer(cfg config.Config, db *store.Store) *Server {
-	return &Server{Config: cfg, Store: db, Auth: &auth.Service{Store: db, Config: cfg}}
+func NewServer(cfg config.Config, db *store.Store, agent agentclient.Client) *Server {
+	return &Server{Config: cfg, Store: db, Auth: &auth.Service{Store: db, Config: cfg}, Agent: agent}
 }
 
 func (s *Server) Handler() http.Handler {
