@@ -20,7 +20,6 @@ import { useAudit, type Audit } from "../../state/system";
 import { fmtDateTime, TZ_LABEL } from "../../lib/format";
 import { Filter } from "../Inventory";
 import { Period, recent } from "./Alerts";
-import Users from "./Users";
 import Clients from "./Clients";
 const confirmed = [
   ["默认账号类型", "长期账号"],
@@ -236,14 +235,14 @@ function Journal({ request }: { request: string }) {
 export default function System() {
   const { path } = useRouter();
   const request = new URLSearchParams(path.split("?")[1]).get("request") || "";
-  const [tab, choose] = useState(request ? "操作审计" : "管理账号");
+  const [tab, choose] = useState(request ? "操作审计" : "全局策略");
   return (
     <>
       <PageHeader title="系统管理" meta={<DemoBadge />} />
       <div className="mb-5 overflow-auto">
         <Tabs
           className="min-w-max"
-          tabs={["管理账号", "全局策略", "操作审计", "客户端安装包"].map((key) => ({
+          tabs={["全局策略", "操作审计", "客户端安装包"].map((key) => ({
             key,
             label: key,
           }))}
@@ -251,9 +250,7 @@ export default function System() {
           onChange={choose}
         />
       </div>
-      {tab === "管理账号" ? (
-        <Users system />
-      ) : tab === "全局策略" ? (
+      {tab === "全局策略" ? (
         <Policies />
       ) : tab === "操作审计" ? (
         <Journal request={request} />
