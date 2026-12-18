@@ -69,7 +69,7 @@ func (a Adapter) run(ctx context.Context, args ...string) (Result, error) {
 	if err != nil {
 		return result, fmt.Errorf("easyrsa operation failed: %w", err)
 	}
-	if serial, fingerprint, ok := parseSerialFingerprint(output.String(), cn); ok {
+	if serial, fingerprint, ok := parseSerialFingerprint(output.String(), cn, a.PKIDir); ok {
 		result.Serial = serial
 		result.Fingerprint = fingerprint
 	}
@@ -80,8 +80,10 @@ func (a Adapter) run(ctx context.Context, args ...string) (Result, error) {
 // fingerprint from easyrsa output. Easy-RSA 3 prints lines such as:
 //   "The certificate serial is: 4A3B..."
 //   "SHA256 Fingerprint=AB:CD:EF:..."
-// and also writes the same values into the PKI index file.
-func parseSerialFingerprint(output, cn string) (serial, fingerprint string, ok bool) {
+// Easy-RSA 3.2.5 does not print the serial for build-client-full, so the
+// caller also passes the PKI directory and we fall back to reading the
+// certificate file with openssl when the output does not contain the values.
+func parseSerialFingerprint(output, cn, pkiDir string) (serial, fingerprint string, ok bool) {
 	serialPattern := regexp.MustCompile(`(?i)serial\s+is:?\s*([0-9A-Fa-f]{2,})`)
 	fingerprintPattern := regexp.MustCompile(`(?i)SHA256 Fingerprint=([0-9A-Fa-f:]{16,})`)
 	if match := serialPattern.FindStringSubmatch(output); match != nil {
@@ -90,8 +92,43 @@ func parseSerialFingerprint(output, cn string) (serial, fingerprint string, ok b
 	if match := fingerprintPattern.FindStringSubmatch(output); match != nil {
 		fingerprint = strings.ToUpper(strings.ReplaceAll(match[1], " ", ""))
 	}
+	if (serial == "" || fingerprint == "") && cn != "" && pkiDir != "" {
+		if s, f, ferr := readCertSerialFingerprint(pkiDir, cn); ferr == nil {
+			if serial == "" {
+				serial = s
+			}
+			if fingerprint == "" {
+				fingerprint = f
+			}
+		}
+	}
 	ok = serial != "" || fingerprint != ""
 	return serial, fingerprint, ok
+}
+
+// readCertSerialFingerprint reads the serial and SHA256 fingerprint from the
+// issued certificate file using openssl. This is the reliable fallback for
+// Easy-RSA 3.2.5 where build-client-full output does not include the serial.
+func readCertSerialFingerprint(pkiDir, cn string) (serial, fingerprint string, err error) {
+	certPath := filepath.Join(pkiDir, "issued", cn+".crt")
+	if _, statErr := os.Stat(certPath); statErr != nil {
+		return "", "", statErr
+	}
+	serialOut, serialErr := exec.CommandContext(context.Background(), "openssl", "x509", "-in", certPath, "-noout", "-serial").Output()
+	if serialErr == nil {
+		serial = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(serialOut)), "serial="))
+	}
+	fpOut, fpErr := exec.CommandContext(context.Background(), "openssl", "x509", "-in", certPath, "-noout", "-fingerprint", "-sha256").Output()
+	if fpErr == nil {
+		line := strings.TrimSpace(string(fpOut))
+		if idx := strings.Index(line, "="); idx >= 0 {
+			fingerprint = strings.ToUpper(strings.ReplaceAll(strings.TrimSpace(line[idx+1:]), " ", ""))
+		}
+	}
+	if serial == "" && fingerprint == "" {
+		err = errors.New("openssl returned no serial or fingerprint")
+	}
+	return serial, fingerprint, err
 }
 
 func validateArgs(args []string) error {

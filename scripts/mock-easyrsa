@@ -1,0 +1,17 @@
+#!/bin/sh
+set -e
+CMD="$1"
+CN="$2"
+if [ "$CMD" = "build-client-full" ] || [ "$CMD" = "renew" ]; then
+  SERIAL=$(od -An -tx1 -N4 /dev/urandom | tr -d ' \n' | tr 'a-f' 'A-F')
+  echo "The certificate serial is: $SERIAL"
+  echo "SHA256 Fingerprint=AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99"
+  echo "Common Name is: $CN"
+elif [ "$CMD" = "revoke" ]; then
+  echo "Revoking certificate $CN"
+elif [ "$CMD" = "gen-crl" ]; then
+  echo "Generating CRL"
+else
+  echo "mock-easyrsa: unsupported command $CMD" >&2
+  exit 1
+fi
