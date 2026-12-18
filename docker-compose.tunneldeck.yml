@@ -33,6 +33,7 @@ services:
       TUNNELDECK_CCD_PATH: /var/lib/tunneldeck/ccd
       TUNNELDECK_EASYRSA_BIN: /usr/local/bin/easyrsa
       TUNNELDECK_OPENVPN_MANAGEMENT: tunneldeck-openvpn:8990
+      TUNNELDECK_HOOK_SPOOL_DIR: /run/tunneldeck/hooks
     volumes:
       - tunneldeck-socket:/run/tunneldeck
       - tunneldeck-pki:/var/lib/tunneldeck/pki
@@ -86,6 +87,7 @@ services:
       - tunneldeck-pki:/etc/openvpn/pki
       - tunneldeck-ccd:/etc/openvpn/ccd
       - tunneldeck-openvpn-log:/var/log/openvpn
+      - tunneldeck-socket:/run/tunneldeck
     depends_on:
       tunneldeck-agent:
         condition: service_started

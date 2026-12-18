@@ -149,4 +149,36 @@ func (s *Store) RecordConnectionEvent(ctx context.Context, sessionID uuid.UUID, 
 	return err
 }
 
+
+// FindLatestSessionByCN returns the most recent session for a common name,
+// used to associate hook events with the snapshot-tracked session.
+func (s *Store) FindLatestSessionByCN(ctx context.Context, cn string) (*VPNSession, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id, device_id, certificate_id, server_epoch, connection_id, common_name,
+			COALESCE(source_ip::text, ''), COALESCE(vpn_ip::text, ''), started_at, ended_at,
+			last_sampled_at, bytes_in, bytes_out, COALESCE(end_reason, ''), source, confidence
+		FROM vpn_sessions WHERE common_name = $1
+		ORDER BY COALESCE(started_at, last_sampled_at) DESC LIMIT 1`, cn)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	sessions, err := s.scanSessions(rows)
+	if err != nil || len(sessions) == 0 {
+		return nil, err
+	}
+	return &sessions[0], nil
+}
+
+// EndSessionByCN marks the most recent open session for a common name as
+// ended. Used by client-disconnect hook events.
+func (s *Store) EndSessionByCN(ctx context.Context, cn, reason string) error {
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE vpn_sessions SET ended_at = now(), end_reason = $2
+		WHERE id = (
+			SELECT id FROM vpn_sessions WHERE common_name = $1 AND ended_at IS NULL
+			ORDER BY COALESCE(started_at, last_sampled_at) DESC LIMIT 1)`,
+		cn, reason)
+	return err
+}
 var _ = errors.Is

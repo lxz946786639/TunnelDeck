@@ -29,6 +29,7 @@ type Config struct {
 	CCDPath           string
 	EasyRSABin        string
 	OpenVPNManagement string
+	HookSpoolDir       string
 	BackupPath        string
 	MigrationsPath    string
 	StaticPath        string
@@ -82,6 +83,7 @@ func load() Config {
 		CCDPath:                 env("TUNNELDECK_CCD_PATH", "/etc/openvpn/ccd"),
 		EasyRSABin:              env("TUNNELDECK_EASYRSA_BIN", "/usr/local/bin/easyrsa"),
 		OpenVPNManagement:       env("TUNNELDECK_OPENVPN_MANAGEMENT", "127.0.0.1:8989"),
+		HookSpoolDir:            env("TUNNELDECK_HOOK_SPOOL_DIR", "/run/tunneldeck/hooks"),
 		BackupPath:              env("TUNNELDECK_BACKUP_PATH", "/var/lib/tunneldeck/backups"),
 		MigrationsPath:          env("TUNNELDECK_MIGRATIONS_PATH", "./migrations"),
 		StaticPath:              env("TUNNELDECK_STATIC_PATH", "./frontend/static"),

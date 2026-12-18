@@ -1,0 +1,22 @@
+#!/bin/sh
+# TunnelDeck client-connect hook.
+# Appends one JSON line per connection to the shared hook spool. The agent
+# consumes the file atomically via ReadHookEvents; never write to stdout with
+# data the server would interpret as a push reply.
+set -eu
+
+SPOOL_DIR="${TUNNELDECK_HOOK_SPOOL:-/run/tunneldeck/hooks}"
+mkdir -p "$SPOOL_DIR"
+
+# OpenVPN exports these for client-connect scripts.
+COMMON_NAME="${common_name:-}"
+UNIX_TIME="${time_created:-}"
+BYTES_RECEIVED="${bytes_received:-0}"
+BYTES_SENT="${bytes_sent:-0}"
+REAL_ADDRESS="${ifconfig_pool_remote_ip:-}"
+
+printf '{"event":"connected","common_name":"%s","unix_time":%s,"bytes_received":%s,"bytes_sent":%s,"remote_ip":"%s","recorded_at":%s}\n' \
+    "$COMMON_NAME" "$UNIX_TIME" "$BYTES_RECEIVED" "$BYTES_SENT" "$REAL_ADDRESS" "$(date +%s)" \
+    >> "$SPOOL_DIR/events.jsonl"
+
+exit 0
