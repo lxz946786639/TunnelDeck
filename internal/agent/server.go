@@ -28,6 +28,7 @@ import (
 const controlDir = "/run/tunneldeck"
 
 var safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+var agentStartTime = time.Now()
 
 type Server struct{ Config config.Config }
 
@@ -447,6 +448,8 @@ func maskLogLine(line string) string {
 
 func (s Server) runDiagnostic(ctx context.Context, check string) (any, error) {
 	switch check {
+	case "agent_health":
+		return diagnosticResult(check, "ok", map[string]any{"pid": os.Getpid(), "uptime_seconds": int64(time.Since(agentStartTime).Seconds()), "socket": s.Config.AgentSocket}), nil
 	case "management_connectivity":
 		client := openvpn.Client{Address: s.Config.OpenVPNManagement, Timeout: 3 * time.Second}
 		snapshot, err := client.Status(ctx)
