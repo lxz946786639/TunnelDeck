@@ -58,17 +58,33 @@ type Snapshot struct {
 	CapturedAt time.Time `json:"captured_at"`
 }
 
+// clientListLayout maps CLIENT_LIST column names to field indexes. OpenVPN's
+// status output changes column layout between versions (status 2 has 9
+// columns, status 3 adds Client ID and Peer ID, and 2.7 inserts an empty
+// Virtual IPv6 Address column), so we locate columns by the HEADER row
+// instead of hardcoding indexes.
+type clientListLayout struct {
+	commonName, realAddress, virtualAddress int
+	bytesReceived, bytesSent                int
+	connectedSince                          int
+	clientID                                int
+}
+
 func (c Client) Status(ctx context.Context) (Snapshot, error) {
-	// status 3 adds the Client ID column (status 2's 9-column layout has no
-	// CID) and the Peer ID column, which the collector needs for session
-	// disconnect and per-session accounting.
 	lines, err := c.command(ctx, "status 3")
 	if err != nil {
 		return Snapshot{}, err
 	}
 	result := Snapshot{CapturedAt: time.Now().UTC()}
+	var layout *clientListLayout
 	for _, line := range lines {
-		parseStatusLine(&result, line)
+		if layout == nil {
+			if l := parseClientListHeader(line); l != nil {
+				layout = l
+				continue
+			}
+		}
+		parseStatusLine(&result, line, layout)
 	}
 	if result.Epoch == "" {
 		return Snapshot{}, errors.New("management response missing epoch")
@@ -76,7 +92,53 @@ func (c Client) Status(ctx context.Context) (Snapshot, error) {
 	return result, nil
 }
 
-func parseStatusLine(result *Snapshot, line string) {
+// parseClientListHeader extracts column indexes from the HEADER row that
+// precedes CLIENT_LIST rows. Returns nil when the line is not a CLIENT_LIST
+// header.
+func parseClientListHeader(line string) *clientListLayout {
+	sep := ","
+	if strings.Contains(line, "\t") {
+		sep = "\t"
+	}
+	fields := strings.Split(line, sep)
+	if len(fields) < 3 || fields[0] != "HEADER" || fields[1] != "CLIENT_LIST" {
+		return nil
+	}
+	idx := map[string]int{}
+	// HEADER row: fields[0]="HEADER", fields[1]="CLIENT_LIST", field names
+	// start at index 2. CLIENT_LIST data rows put the first value at index 1,
+	// so header name at index i maps to data field index i-1.
+	for i, name := range fields[2:] {
+		idx[strings.TrimSpace(name)] = i + 1
+	}
+	get := func(name string) int {
+		if v, ok := idx[name]; ok {
+			return v
+		}
+		return -1
+	}
+	common := get("Common Name")
+	real := get("Real Address")
+	virtual := get("Virtual Address")
+	recv := get("Bytes Received")
+	sent := get("Bytes Sent")
+	since := get("Connected Since")
+	cid := get("Client ID")
+	if common < 0 || real < 0 || virtual < 0 || recv < 0 || sent < 0 || since < 0 || cid < 0 {
+		return nil
+	}
+	return &clientListLayout{
+		commonName:     common,
+		realAddress:    real,
+		virtualAddress: virtual,
+		bytesReceived:  recv,
+		bytesSent:      sent,
+		connectedSince: since,
+		clientID:       cid,
+	}
+}
+
+func parseStatusLine(result *Snapshot, line string, layout *clientListLayout) {
 	// Management responses are tab-separated; accept comma-separated as a
 	// fallback for compatibility.
 	sep := ","
@@ -93,21 +155,20 @@ func parseStatusLine(result *Snapshot, line string) {
 			result.Epoch = strings.TrimSpace(fields[1])
 		}
 	case "CLIENT_LIST":
-		// status 3 CLIENT_LIST layout (tab-separated, 12 fields):
-		// 0=CLIENT_LIST 1=CommonName 2=RealAddress 3=VirtualAddress
-		// 4=BytesReceived 5=BytesSent 6=ConnectedSince 7=ConnectedSinceT
-		// 8=Username 9=ClientID 10=PeerID 11=DataChannelCipher
-		if len(fields) < 12 {
+		if layout == nil {
 			return
 		}
-		cid, err := strconv.Atoi(strings.TrimSpace(fields[9]))
+		if layout.clientID >= len(fields) || layout.commonName >= len(fields) {
+			return
+		}
+		cid, err := strconv.Atoi(strings.TrimSpace(fields[layout.clientID]))
 		if err != nil {
 			return
 		}
-		inBytes, _ := strconv.ParseInt(strings.TrimSpace(fields[4]), 10, 64)
-		outBytes, _ := strconv.ParseInt(strings.TrimSpace(fields[5]), 10, 64)
-		ip, port := parseRealAddress(fields[2])
-		result.Sessions = append(result.Sessions, Session{CommonName: fields[1], RealAddress: fields[2], SourceIP: ip, SourcePort: port, VPNAddress: fields[3], StartedAt: fields[6], CID: cid, BytesIn: inBytes, BytesOut: outBytes})
+		inBytes, _ := strconv.ParseInt(strings.TrimSpace(fields[layout.bytesReceived]), 10, 64)
+		outBytes, _ := strconv.ParseInt(strings.TrimSpace(fields[layout.bytesSent]), 10, 64)
+		ip, port := parseRealAddress(fields[layout.realAddress])
+		result.Sessions = append(result.Sessions, Session{CommonName: fields[layout.commonName], RealAddress: fields[layout.realAddress], SourceIP: ip, SourcePort: port, VPNAddress: fields[layout.virtualAddress], StartedAt: fields[layout.connectedSince], CID: cid, BytesIn: inBytes, BytesOut: outBytes})
 	}
 }
 func (c Client) Disconnect(ctx context.Context, cid int) error {
