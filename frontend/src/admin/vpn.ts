@@ -1,81 +1,68 @@
-import { ago, connections, type Connection, type Device } from "../data/mock";
+import type { ApiSession } from "../api/types";
 import { fmtDate } from "../lib/format";
 
-export type VpnRow = Connection & {
+export type VpnRow = {
+  id: string;
+  deviceId: string;
+  userId: string;
+  startedAt: string;
+  endedAt: string | null;
+  sourceAddr: string;
+  bytesIn: number;
+  bytesOut: number;
   cn: string;
   vpn: string;
   epoch: string;
   client: string;
+  source: string;
+  confidence: string;
   byCN: boolean;
   inferred: boolean;
   reason: string;
-  fault?: "重置" | "周期变化" | "缺失";
 };
-export function demoSessions(devices: Device[]): VpnRow[] {
-  const rows = [...connections];
-  function add(
-    id: string,
-    deviceId: string,
-    minutes: number,
-    elapsed: number | null,
-    sourceAddr: string,
-    n: number,
-  ) {
-    const device = devices.find((d) => d.id === deviceId);
-    rows.push({
-      id,
-      deviceId,
-      userId: device?.userId ?? "",
-      startedAt: ago(minutes),
-      endedAt: elapsed === null ? null : ago(minutes - elapsed),
-      sourceAddr,
-      bytesIn: Math.floor(n * 9124567),
-      bytesOut: Math.floor(n * 2407521),
-    });
-  }
-  add("c7", "d5", 25, null, "192.0.2.82", 31);
-  add("c8", "", 19, null, "198.51.100.13", 12);
-  add("c9", "d7", 24, null, "203.0.113.49", 67);
-  add("c10", "d4", 96, null, "192.0.2.53", 128);
-  add("c11", "s1", 33, null, "192.0.2.90", 44);
-  for (let i = 0; i < 38; i++) {
-    const dur = 15 + ((i * 59) % 260);
-    add(
-      `h${i}`,
-      ["d5", "d1", "d7", "d2"][i % 4],
-      dur + 9 + i * 877,
-      dur,
-      `203.0.113.${40 + (i % 8)}`,
-      15 + ((i * 73) % 310),
-    );
-  }
-  return rows.map((c, i) => {
-    const d = devices.find((x) => x.id === c.deviceId && x.userId === c.userId);
-    const inferred = !!c.endedAt && i % 4 === 2;
-    return {
-      ...c,
-      cn: d?.certCN ?? "td-ext-f19b3e",
-      vpn: `198.51.100.${100 + i}`,
-      client: `CID-${700 + i}`,
-      epoch: "E42",
-      byCN: c.deviceId === "d5",
-      fault:
-        c.id === "c7" ? "重置" : c.id === "c9" ? "周期变化" : c.id === "c8" ? "缺失" : undefined,
-      inferred,
-      reason: !c.endedAt ? "" : inferred ? "对账发现离线" : i % 3 === 0 ? "连接超时" : "客户端退出",
-    };
-  });
+
+export function sessionRow(
+  session: ApiSession,
+  device: { id: string; userId?: string } | undefined,
+): VpnRow {
+  return {
+    id: session.id,
+    deviceId: session.device_id || "",
+    userId: device?.userId || "",
+    startedAt: session.started_at || session.last_sampled_at || "",
+    endedAt: session.ended_at ?? null,
+    sourceAddr: session.source_ip || "",
+    bytesIn: session.bytes_in,
+    bytesOut: session.bytes_out,
+    cn: session.common_name,
+    vpn: session.vpn_ip || "",
+    epoch: session.server_epoch,
+    client: session.connection_id,
+    source: session.source || "",
+    confidence: session.confidence || "",
+    byCN: false,
+    inferred: session.confidence === "inferred",
+    reason: session.end_reason || "",
+  };
 }
+
 export const identity = (c: VpnRow) =>
   [c.id, c.client, c.epoch, c.startedAt, c.cn, c.deviceId, c.userId, c.sourceAddr, c.vpn].join("|");
+
 export function scope(data: VpnRow[], row: VpnRow) {
   return data.filter(
     (c) => !c.endedAt && (row.byCN ? c.cn === row.cn : identity(c) === identity(row)),
   );
 }
+
 export const matches = (rows: VpnRow[], targets: VpnRow[]) =>
   targets.length > 0 &&
-  scope(rows, targets[0]).map(identity).sort().join(",") === targets.map(identity).sort().join(",");
+  scope(rows, targets[0])
+    .map(identity)
+    .sort()
+    .join(",") ===
+    targets.map(identity).sort().join(",");
+
 export function endRows(rows: VpnRow[], ids: string[], at: string, reason: string) {
   return rows.map((c) => (!c.endedAt && ids.includes(c.id) ? { ...c, endedAt: at, reason } : c));
 }
@@ -93,20 +80,13 @@ export function rate(prev: Reading | null, current: Reading, stale: boolean) {
     down: Math.round((current.down - prev.down) / seconds),
   };
 }
-// 原始模拟数据的 bytesIn 是客户端收到的流量，服务端视角为发送。
+
+// 会话行的 bytesIn/bytesOut 是累计值，两次采样之间做差得到实时速率。
 export function speed(c: VpnRow, sample: string, stale: boolean) {
   const current = { at: Date.parse(sample), epoch: c.epoch, up: c.bytesIn, down: c.bytesOut };
-  const prev =
-    c.fault === "缺失"
-      ? null
-      : {
-          at: current.at - 30000,
-          epoch: c.fault === "周期变化" ? "E41" : c.epoch,
-          up: c.fault === "重置" ? current.up + 1 : current.up - Math.floor(current.up / 50),
-          down: current.down - Math.floor(current.down / 70),
-        };
-  return rate(prev, current, stale);
+  return rate(null, current, stale);
 }
+
 export const day = 86400000;
 export const midnight = (date: string) => Date.parse(date + "T00:00:00+08:00");
 export const dateAt = (time: number) => fmtDate(new Date(time).toISOString());
@@ -125,7 +105,8 @@ export function bounds(period: string, today: string, from: string, to: string) 
   }
   return [midnight(from), midnight(to) + day];
 }
-// 无明细采样的演示记录按时间占比切分；累计差值取整以免跨桶重复计数。
+
+// 无明细采样的记录按时间占比切分；累计差值取整以免跨桶重复计数。
 export function portion(c: VpnRow, start: number, end: number, cutoff: number) {
   const a = Date.parse(c.startedAt),
     b = c.endedAt ? Date.parse(c.endedAt) : cutoff;

@@ -1,0 +1,138 @@
+package operations
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"ovpn-admin/internal/agentclient"
+	"ovpn-admin/internal/domain"
+	"ovpn-admin/internal/store"
+)
+
+// ExpiryWorker applies account validity windows and certificate expiry state.
+// It first repairs database expiry/expiring states and raises the corresponding
+// alerts. For accounts past valid_until it disables the account, revokes every
+// owned certificate through the restricted agent RPC, refreshes the CRL once,
+// and disconnects matching live sessions.
+type ExpiryWorker struct {
+	Store    *store.Store
+	Agent    agentclient.Client
+	Interval time.Duration
+	Warning  int
+}
+
+func (w *ExpiryWorker) Run(ctx context.Context) {
+	if w.Interval <= 0 {
+		w.Interval = time.Minute
+	}
+	if w.Warning <= 0 {
+		w.Warning = 30
+	}
+	ticker := time.NewTicker(w.Interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if err := w.RunOnce(ctx); err != nil {
+				log.Printf("expiry worker: %v", err)
+			}
+		}
+	}
+}
+
+func (w *ExpiryWorker) RunOnce(ctx context.Context) error {
+	if w == nil || w.Store == nil {
+		return errors.New("expiry worker is not configured")
+	}
+	if _, err := w.Store.MarkCertificateExpired(ctx); err != nil {
+		return err
+	}
+	if _, err := w.Store.MarkCertificateExpiring(ctx, w.Warning); err != nil {
+		return err
+	}
+	cns, err := w.Store.ListExpiringCertificates(ctx, w.Warning)
+	if err != nil {
+		return err
+	}
+	for _, cn := range cns {
+		if _, _, err := w.Store.UpsertAlert(ctx, "certificate.expiring", "warning", "certificate-expiring:"+cn, "certificate", nil, map[string]any{"common_name": cn, "days": w.Warning}); err != nil {
+			return err
+		}
+	}
+	accounts, err := w.Store.ExpiringAccounts(ctx)
+	if err != nil {
+		return err
+	}
+	for _, userID := range accounts {
+		if err := w.expireAccount(ctx, userID); err != nil {
+			return fmt.Errorf("expire account %s: %w", userID, err)
+		}
+	}
+	return nil
+}
+
+func (w *ExpiryWorker) expireAccount(ctx context.Context, userID uuid.UUID) error {
+	// Claim the account before touching PKI. If a later remote step fails, the
+	// next run retries this same pending account instead of skipping it.
+	claimed, err := w.Store.MarkAccountExpirePending(ctx, userID)
+	if err != nil || !claimed {
+		return err
+	}
+	certs, err := w.Store.DeviceCertificates(ctx, userID)
+	if err != nil {
+		return err
+	}
+	if err := w.Store.SetUserState(ctx, userID, domain.AccountExpired); err != nil {
+		return err
+	}
+	// Disable device access before remote PKI work so a partial failure cannot
+	// leave an expired account with usable configuration downloads.
+	if err := w.Store.SetDeviceStateForUser(ctx, userID, domain.DeviceDisabled); err != nil {
+		return err
+	}
+	sessions, err := w.Store.ActiveSessionsForUser(ctx, userID)
+	if err != nil {
+		return err
+	}
+	crlPublished := false
+	for _, cert := range certs {
+		if _, err := w.Agent.RevokeCertificate(ctx, "expiry-"+uuid.NewString(), cert.CommonName); err != nil {
+			return err
+		}
+		// Keep revoked semantics; do not overwrite the PKI revocation with
+		// database "expired" state. MarkCertificateRevoked records revocation and
+		// clears config_ready atomically.
+		if err := w.Store.MarkCertificateRevoked(ctx, cert.CommonName); err != nil {
+			return err
+		}
+		// Connection IDs in the current agent are OpenVPN management CIDs.
+		for _, session := range sessions {
+			if session.CommonName != cert.CommonName || strings.TrimSpace(session.ConnectionID) == "" {
+				continue
+			}
+			var cid int
+			if _, err := fmt.Sscanf(session.ConnectionID, "%d", &cid); err != nil || cid <= 0 {
+				continue
+			}
+			if _, err := w.Agent.DisconnectSession(ctx, "expiry-disconnect-"+uuid.NewString(), cid); err != nil {
+				return err
+			}
+		}
+		crlPublished = true
+	}
+	if crlPublished {
+		if _, err := w.Agent.GenerateAndPublishCRL(ctx, "expiry-crl-"+uuid.NewString()); err != nil {
+			return err
+		}
+	}
+	_ = w.Store.InsertAudit(ctx, &userID, "account.expired", "user", &userID, "expiry-worker", "system", "succeeded", map[string]any{"certificates_revoked": len(certs)})
+	return nil
+}

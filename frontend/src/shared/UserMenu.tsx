@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ChevronDown, KeyRound, LogOut, Palette, Repeat } from 'lucide-react'
+import { ChevronDown, KeyRound, LogOut } from 'lucide-react'
 import { useRouter } from '../lib/router'
 import { cx } from '../ds/cx'
 import { Popover } from '../ds/overlay'
@@ -41,12 +41,6 @@ export default function UserMenu({ compact }: { compact?: boolean }) {
             <KeyRound className="size-4 text-ink-3" />
             修改登录密码
           </button>
-          {session.role === 'admin' && (
-            <button className={item} onClick={() => { setOpen(false); navigate('/admin/design') }}>
-              <Palette className="size-4 text-ink-3" />
-              组件规范（原型）
-            </button>
-          )}
           <button
             className={item}
             onClick={() => {
@@ -55,9 +49,8 @@ export default function UserMenu({ compact }: { compact?: boolean }) {
               navigate('/login?switch=1')
             }}
           >
-            <Repeat className="size-4 text-ink-3" />
-            原型评审 · 切换演示身份
-          </button>
+            <KeyRound className="size-4 text-ink-3" />
+            切换账号          </button>
         </div>
         <div className="border-t border-line pt-1">
           <button

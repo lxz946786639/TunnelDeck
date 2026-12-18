@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"time"
 )
 
 // MarkCertificateRevoked marks the newest certificate for a common name as
@@ -33,7 +32,7 @@ func (s *Store) MarkCertificateExpiring(ctx context.Context, days int) (int64, e
 	result, err := s.DB.ExecContext(ctx, `
 		UPDATE certificates SET state = 'expiring'
 		WHERE state = 'valid' AND not_after IS NOT NULL
-			AND not_after <= now() + ($1::text || ' days')::interval`, days)
+			AND not_after <= now() + make_interval(days => $1)`, days)
 	if err != nil {
 		return 0, err
 	}
@@ -45,7 +44,7 @@ func (s *Store) ListExpiringCertificates(ctx context.Context, days int) ([]strin
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT common_name FROM certificates
 		WHERE state IN ('valid', 'expiring') AND not_after IS NOT NULL
-			AND not_after <= now() + ($1::text || ' days')::interval
+			AND not_after <= now() + make_interval(days => $1)
 		ORDER BY not_after`, days)
 	if err != nil {
 		return nil, err
@@ -62,4 +61,10 @@ func (s *Store) ListExpiringCertificates(ctx context.Context, days int) ([]strin
 	return result, rows.Err()
 }
 
-var _ = time.Now
+// ExpireCertificateForCN records expiry and disables configuration downloads.
+func (s *Store) ExpireCertificateForCN(ctx context.Context, cn string) error {
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE certificates SET state = 'expired', config_ready = false
+		WHERE common_name = $1 AND state IN ('valid', 'expiring', 'expired')`, cn)
+	return err
+}

@@ -1,26 +1,18 @@
-import { useState, type ReactNode } from "react";
-import { Plus, Trash2, ArrowRight } from "lucide-react";
-import { Button, Checkbox, DescList, Field, Input, Segmented, Select } from "../ds/primitives";
+import { useState } from "react";
+import { Plus, Trash2 } from "lucide-react";
+import { Button, Checkbox, DescList, Field, Input, Select } from "../ds/primitives";
 import { Banner } from "../ds/feedback";
-import { ConfirmDialog, Modal } from "../ds/overlay";
-import { Tag, Unverified, DemoBadge } from "../ds/status";
+import { Modal } from "../ds/overlay";
+import { Tag } from "../ds/status";
 import { cx } from "../ds/cx";
-import { Link } from "../lib/router";
 import { fmtDateTime } from "../lib/format";
-import { record } from "../state/system";
-import { useSession } from "../state/session";
-import type { SubmitSpec } from "../state/ops";
 import {
-  applied,
-  approvedDns,
-  approvedRoutes,
   defaultsFrom,
-  diff,
+  diff as policyDiff,
   dnsText,
   draftFrom,
-  issued,
-  modeText,
-  nextVersion,
+  modeTextOf,
+  normalize,
   precheck,
   resolve,
   routeErrors,
@@ -28,12 +20,14 @@ import {
   summary,
   type Check,
   type Defaults,
-  type Policy,
   type PolicyDraft,
+  type PolicyMode,
   type Resolved,
 } from "../state/policy";
 import { useConfig } from "./ConfigStore";
-import { now, useInventory, type Asset } from "./Inventory";
+import { useOps } from "../state/ops";
+import { applyRoutingPolicy, previewRoutingPolicy } from "../api/admin";
+import type { ApiNetworkDefaults, ApiPolicyRevision } from "../api/types";
 
 const modes: { key: PolicyDraft["mode"]; title: string; desc: string }[] = [
   {
@@ -42,12 +36,12 @@ const modes: { key: PolicyDraft["mode"]; title: string; desc: string }[] = [
     desc: "按当前默认值生成新版本，后续默认变化不会自动修改此证书。",
   },
   {
-    key: "full",
+    key: "full_tunnel",
     title: "转发全部 IPv4 流量",
     desc: "客户端 IPv4 默认流量经 VPN；IPv6 行为需按目标客户端验证。",
   },
   {
-    key: "split",
+    key: "split_tunnel",
     title: "仅转发指定网段",
     desc: "只推送列出的批准网段；列表为空时仅保留 VPN 内网可达。",
   },
@@ -64,8 +58,9 @@ export function PolicyEditor({
   defaults: Defaults;
 }) {
   const set = (patch: Partial<PolicyDraft>) => onChange({ ...draft, ...patch });
-  const errors = routeErrors(draft.routes);
-  const available = approvedRoutes.filter((r) => !draft.routes.includes(r));
+  const allowed = defaults ? defaults.routes : [];
+  const errors = routeErrors(draft.routes, allowed);
+  const available = allowed.filter((r) => !draft.routes.includes(r));
   const resolvedMode = draft.mode === "inherit" ? defaults?.mode : draft.mode;
   return (
     <div className="space-y-5">
@@ -98,364 +93,404 @@ export function PolicyEditor({
       {draft.mode === "inherit" && (
         <div className="rounded-md border border-line bg-subtle px-3 py-2 text-sm">
           当前服务端默认：
-          {defaults ? (
-            <>
-              {defaults.mode === "full" ? "转发全部 IPv4 流量" : "仅转发指定网段"} ·{" "}
-              {defaults.mode === "full" ? "默认路由经 VPN" : defaults.routes.join("、") || "不额外推送业务网段"}{" "}
-              <DemoBadge />
-            </>
-          ) : (
-            <>
-              <Unverified note="网络管理中开启演示沙箱后可查看演示默认值" /> 将阻断签发预检
-            </>
-          )}
+          {defaults
+            ? modeTextOf(defaults.mode) + "；路由 " + (defaults.routes.join("、") || "无") + "；DNS " + (defaults.dns.join("、") || "无")
+            : "尚未配置，请先在网络管理中保存默认值"}
         </div>
       )}
-      {resolvedMode === "full" && draft.mode === "full" && (
-        <Checkbox
-          checked={draft.dhcp}
-          onChange={(v) => set({ dhcp: v })}
-          label="受控高级项：兼容 DHCP 路由处理（待按客户端验证）"
-        />
+      {draft.mode !== "inherit" && resolvedMode === "full_tunnel" && (
+        <div className="flex items-center justify-between gap-3 rounded-md border border-line px-3 py-2">
+          <div>
+            <p className="text-sm font-medium">DHCP 路由兼容</p>
+            <p className="text-xs text-ink-2">为依赖 DHCP 的客户端附加路由处理；仅在转发全部流量时可用。</p>
+          </div>
+          <Checkbox
+            checked={draft.dhcp}
+            disabled={resolvedMode !== "full_tunnel"}
+            onChange={(v) => set({ dhcp: v })}
+            label={draft.dhcp ? "已启用" : "未启用"}
+          />
+        </div>
       )}
-      {draft.mode === "split" && (
-        <div className="space-y-2">
-          <p className="text-sm font-medium">指定网段</p>
-          {draft.routes.map((r, i) => (
-            <div key={i}>
-              <div className="flex items-center gap-2">
+      {resolvedMode === "split_tunnel" && (
+        <Field
+          label="推送网段（IPv4 CIDR，每行一个）"
+          error={errors.find(Boolean) ?? null}
+          hint={
+            allowed.length
+              ? "只能选择服务端批准的路由范围；当前批准 " + allowed.length + " 个网段"
+              : "服务端尚未配置批准路由，请先在网络管理中设置"
+          }
+        >
+          <div className="space-y-2">
+            {draft.routes.map((r, i) => (
+              <div key={i} className="flex items-center gap-2">
                 <Input
-                  aria-label={`网段 ${i + 1}`}
-                  className="font-mono"
-                  invalid={!!errors[i]}
                   value={r}
-                  placeholder="例如 198.51.100.0/26"
-                  onChange={(e) =>
-                    set({ routes: draft.routes.map((x, j) => (j === i ? e.target.value : x)) })
-                  }
+                  placeholder="198.51.100.0/26"
+                  invalid={!!errors[i]}
+                  onChange={(e) => {
+                    const next = [...draft.routes];
+                    next[i] = e.target.value;
+                    set({ routes: next });
+                  }}
                 />
                 <Button
                   variant="ghost"
-                  aria-label={`删除网段 ${i + 1}`}
+                  size="sm"
                   icon={<Trash2 size={14} />}
+                  aria-label="删除该行"
                   onClick={() => set({ routes: draft.routes.filter((_, j) => j !== i) })}
                 />
               </div>
-              {errors[i] && (
-                <p className="mt-1 text-xs text-bad" role="alert">
-                  {errors[i]}
-                </p>
+            ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                icon={<Plus size={14} />}
+                onClick={() => set({ routes: [...draft.routes, ""] })}
+              >
+                添加网段
+              </Button>
+              {available.length > 0 && (
+                <Select
+                  aria-label="从批准范围选择"
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) set({ routes: [...draft.routes, e.target.value] });
+                  }}
+                >
+                  <option value="">从批准范围选择…</option>
+                  {available.map((r) => (
+                    <option key={r} value={r}>
+                      {r}
+                    </option>
+                  ))}
+                </Select>
               )}
             </div>
-          ))}
-          <div className="flex flex-wrap gap-2">
-            <Button size="sm" icon={<Plus size={14} />} onClick={() => set({ routes: [...draft.routes, ""] })}>
-              添加网段
-            </Button>
-            <Select
-              aria-label="从批准网段添加"
-              className="w-52"
-              value=""
-              onChange={(e) => e.target.value && set({ routes: [...draft.routes, e.target.value] })}
-            >
-              <option value="">从批准网段添加</option>
-              {available.map((r) => (
-                <option key={r}>{r}</option>
-              ))}
-            </Select>
           </div>
-          <p className="text-xs text-ink-2">
-            列表为空表示不额外推送业务网段，仅保留 VPN 内网可达。批准网段为演示数据，生产白名单待核实。
-          </p>
-        </div>
+        </Field>
       )}
-      <fieldset className="space-y-2">
-        <legend className="mb-2 text-sm font-medium">DNS</legend>
-        <Segmented
-          value={draft.dnsMode}
-          onChange={(k) => set({ dnsMode: k as PolicyDraft["dnsMode"] })}
-          options={[
-            { key: "inherit", label: "继承服务端默认" },
-            { key: "override", label: "覆盖" },
-          ]}
-        />
-        {draft.dnsMode === "inherit" ? (
-          <p className="text-sm text-ink-2">
-            签发时默认 DNS：{defaults ? defaults.dns.join("、") || "不推送 DNS" : <Unverified />}
-          </p>
-        ) : (
-          <div className="flex flex-wrap gap-4">
-            {approvedDns.map((a) => (
-              <Checkbox
-                key={a}
-                checked={draft.dns.includes(a)}
-                onChange={(v) =>
-                  set({ dns: v ? [...draft.dns, a] : draft.dns.filter((x) => x !== a) })
-                }
-                label={<span className="font-mono">{a}</span>}
-              />
-            ))}
-            <span className="w-full text-xs text-ink-2">仅可选择批准 DNS（演示数据，生产地址待核实）。</span>
-          </div>
-        )}
-      </fieldset>
+      <Field
+        label="DNS 推送"
+        hint="覆盖时至少选择一个服务端批准的 DNS 地址；继承时使用服务端默认 DNS。"
+      >
+        <div className="space-y-2">
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="radio"
+              className="accent-brand"
+              checked={draft.dnsMode === "inherit"}
+              onChange={() => set({ dnsMode: "inherit" })}
+            />
+            继承服务端默认 DNS
+          </label>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="radio"
+              className="accent-brand"
+              checked={draft.dnsMode === "override"}
+              onChange={() => set({ dnsMode: "override", dns: draft.dns.length ? draft.dns : [] })}
+            />
+            覆盖 DNS
+          </label>
+          {draft.dnsMode === "override" && (
+            <div className="space-y-2 pl-6">
+              {draft.dns.map((d, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  <Input
+                    value={d}
+                    placeholder="10.20.0.53"
+                    onChange={(e) => {
+                      const next = [...draft.dns];
+                      next[i] = e.target.value;
+                      set({ dns: next });
+                    }}
+                  />
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<Trash2 size={14} />}
+                    aria-label="删除该 DNS"
+                    onClick={() => set({ dns: draft.dns.filter((_, j) => j !== i) })}
+                  />
+                </div>
+              ))}
+              <Button
+                size="sm"
+                icon={<Plus size={14} />}
+                onClick={() => set({ dns: [...draft.dns, ""] })}
+              >
+                添加 DNS
+              </Button>
+            </div>
+          )}
+        </div>
+      </Field>
     </div>
   );
 }
 
-const tones = { ok: "通过", warn: "警告", bad: "阻断" } as const;
-export function Prechecks({ items }: { items: Check[] }) {
+/** 预检结果列表。 */
+export function Prechecks({ checks }: { checks: Check[] }) {
   return (
-    <ul className="divide-y divide-line rounded-md border border-line">
-      {items.map((c) => (
-        <li key={c.name} className="flex flex-wrap items-start gap-x-3 gap-y-1 px-3 py-2 text-sm">
-          <Tag tone={c.tone}>{tones[c.tone]}</Tag>
-          <span className="w-32 shrink-0 font-medium">{c.name}</span>
-          <span className="min-w-0 flex-1 text-ink-2">{c.text}</span>
-          {c.to && c.tone !== "ok" && (
-            <Link to={c.to} className="text-xs text-brand">
-              前往处理
-            </Link>
+    <ul className="space-y-2">
+      {checks.map((c) => (
+        <li
+          key={c.name}
+          className={cx(
+            "flex items-start gap-2 rounded-md border px-3 py-2 text-sm",
+            c.tone === "ok"
+              ? "border-ok-line bg-ok-soft"
+              : c.tone === "warn"
+                ? "border-warn-line bg-warn-soft"
+                : "border-bad-line bg-bad-soft",
           )}
+        >
+          <Tag tone={c.tone === "ok" ? "ok" : c.tone === "warn" ? "warn" : "bad"} noIcon>
+            {c.tone === "ok" ? "通过" : c.tone === "warn" ? "注意" : "阻止"}
+          </Tag>
+          <span className="min-w-0">
+            <span className="block font-medium">{c.name}</span>
+            <span className="block text-ink-2">{c.text}</span>
+          </span>
         </li>
       ))}
     </ul>
   );
 }
 
-export function PolicyFacts({ p, version, extra }: { p: Resolved; version?: number; extra?: ReactNode }) {
+/** 策略事实摘要（只读）。 */
+export function PolicyFacts({ resolved }: { resolved: Resolved | null }) {
+  if (!resolved)
+    return (
+      <Banner tone="warn">服务端默认值尚未配置，无法解析继承策略。请先在网络管理中保存默认值。</Banner>
+    );
   return (
     <DescList
-      cols={1}
       items={[
-        { label: "流量模式", value: modeText(p) },
-        { label: "路由（规范化）", value: <span className="break-all">{routeText(p)}</span> },
-        { label: "DNS", value: dnsText(p) },
-        {
-          label: "策略版本 / 来源",
-          value: (
-            <>
-              {version ? "v" + version : "—"} · {p.source}
-              {extra}
-            </>
-          ),
-        },
+        { label: "模式", value: modeTextOf(resolved.mode) + (resolved.inherited ? "（继承）" : "") },
+        { label: "路由", value: routeText(resolved) },
+        { label: "DNS", value: dnsText(resolved) },
+        { label: "DHCP 兼容", value: resolved.dhcp ? "启用" : "未启用" },
+        { label: "来源", value: resolved.source },
       ]}
     />
   );
 }
 
-export const scenarios = [
-  ["", "按当前演示配置"],
-  ["phase0", "模拟：阶段 0 能力未验证"],
-  ["conflict", "模拟：全局配置存在冲突推送"],
-] as const;
-export function ScenarioSelect({ value, set }: { value: string; set: (v: string) => void }) {
+/** 归属标签。 */
+export function ownerLabel(userId: string | undefined, users: { id: string; login: string }[]) {
+  if (!userId) return "独立设备";
+  return users.find((u) => u.id === userId)?.login ?? "未知用户";
+}
+
+type PolicyAdjustProps = {
+  deviceId: string;
+  deviceName: string;
+  current?: ApiPolicyRevision;
+  onClose: () => void;
+  onApplied?: (operationId: string) => void;
+};
+
+/** 设备策略调整弹窗：预览 → 确认 → 提交真实 apply 任务。 */
+export function PolicyAdjust({ deviceId, deviceName, current, onClose, onApplied }: PolicyAdjustProps) {
+  const { defaults } = useConfig();
+  const { refresh } = useOps();
+  const [draft, setDraft] = useState<PolicyDraft>(() =>
+    current
+      ? {
+          mode: current.inherited ? "inherit" : (current.mode as PolicyMode),
+          routes: [...current.route_cidrs],
+          dnsMode: current.inherited ? "inherit" : "override",
+          dns: [...current.dns_servers],
+          dhcp: current.bypass_dhcp,
+        }
+      : draftFrom(),
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [preview, setPreview] = useState<{ policy: Record<string, unknown>; conflicts?: unknown[] } | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const def = defaultsFrom(defaults);
+  const resolved = resolve(draft, def);
+  const checks = precheck(draft, resolved, {
+    defaults: def,
+    allowedRoutes: defaults?.allowed_routes ?? [],
+    allowedDns: defaults?.allowed_dns ?? [],
+  });
+  const blockers = checks.filter((c) => c.tone === "bad");
+  const changed =
+    !current ||
+    JSON.stringify({
+      mode: resolved?.mode,
+      routes: normalize(resolved?.routes ?? []),
+      dns: resolved?.dns ?? [],
+      dhcp: resolved?.dhcp ?? false,
+    }) !==
+      JSON.stringify({
+        mode: current.mode,
+        routes: normalize(current.route_cidrs),
+        dns: current.dns_servers,
+        dhcp: current.bypass_dhcp,
+      });
+
+  const doPreview = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await previewRoutingPolicy(deviceId, {
+        mode: resolved?.mode ?? "full_tunnel",
+        route_cidrs: resolved?.mode === "full_tunnel" ? [] : normalize(resolved?.routes ?? []),
+        dns_servers: resolved?.dns ?? [],
+        bypass_dhcp: resolved?.dhcp ?? false,
+        inherited: resolved?.inherited ?? false,
+      });
+      setPreview(result);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "预检失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doApply = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await applyRoutingPolicy(deviceId, {
+        mode: resolved?.mode ?? "full_tunnel",
+        route_cidrs: resolved?.mode === "full_tunnel" ? [] : normalize(resolved?.routes ?? []),
+        dns_servers: resolved?.dns ?? [],
+        bypass_dhcp: resolved?.dhcp ?? false,
+        inherited: resolved?.inherited ?? false,
+      });
+      await refresh();
+      onApplied?.(result.operation_id);
+      onClose();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "策略应用任务创建失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const diffs = resolved ? policyDiff(current ? {
+    mode: current.mode as PolicyMode,
+    inherited: current.inherited,
+    routes: current.route_cidrs,
+    dns: current.dns_servers,
+    dnsInherited: current.inherited,
+    dhcp: current.bypass_dhcp,
+    source: (current.source === "admin_custom" ? "管理员设置" : "服务端默认") as "服务端默认" | "管理员设置",
+  } : undefined, resolved) : [];
+
   return (
-    <Field label="评审演示 · 预检场景">
-      <Select value={value} onChange={(e) => set(e.target.value)}>
-        {scenarios.map(([k, v]) => (
-          <option key={k} value={k}>
-            {v}
-          </option>
-        ))}
-      </Select>
-    </Field>
+    <Modal
+      open
+      width={640}
+      title={"调整路由策略 · " + deviceName}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>取消</Button>
+          {!confirming ? (
+            <Button
+              variant="primary"
+              loading={busy}
+              disabled={!resolved || blockers.length > 0 || !changed}
+              onClick={() => void doPreview()}
+            >
+              预检
+            </Button>
+          ) : (
+            <Button variant="danger" loading={busy} onClick={() => void doApply()}>
+              确认应用
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="space-y-5">
+        <Banner tone="neutral">
+          策略变更生成新版本并由后台任务应用；应用前不会写入任何设备配置。当前版本：
+          {current ? "v" + current.version + "（" + fmtDateTime(current.created_at) + "）" : "无"}
+        </Banner>
+        {error && <Banner tone="bad">{error}</Banner>}
+        <PolicyEditor draft={draft} onChange={setDraft} defaults={def} />
+        {resolved && (
+          <div className="space-y-2">
+            <p className="text-sm font-medium">解析结果</p>
+            <PolicyFacts resolved={resolved} />
+            {diffs.length > 0 && (
+              <ul className="list-disc space-y-1 pl-5 text-sm text-ink-2">
+                {diffs.map((d) => (
+                  <li key={d}>{d}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+        {preview && (
+          <div className="space-y-2">
+            <p className="text-sm font-medium">服务端预检</p>
+            <DescList
+              cols={1}
+              items={[
+                {
+                  label: "规范化策略",
+                  value: (
+                    <span className="font-mono text-xs">
+                      {JSON.stringify(preview.policy)}
+                    </span>
+                  ),
+                },
+                {
+                  label: "全局推送冲突",
+                  value: Array.isArray(preview.conflicts) && preview.conflicts.length
+                    ? preview.conflicts.length + " 项冲突，应用时将被拒绝"
+                    : "无",
+                },
+              ]}
+            />
+            {!confirming && (
+              <Button variant="primary" size="sm" onClick={() => setConfirming(true)}>
+                预检通过，继续确认
+              </Button>
+            )}
+          </div>
+        )}
+        {!preview && !confirming && <Prechecks checks={checks} />}
+        {confirming && (
+          <Banner tone="warn" title="确认应用策略">
+            将为设备「{deviceName}」创建策略应用任务。若设备当前在线，新配置在下次连接后生效。
+          </Banner>
+        )}
+      </div>
+    </Modal>
   );
 }
 
-export const ownerLabel = (d: Asset, users: { id: string; login: string }[]) =>
-  d.userId ? (users.find((u) => u.id === d.userId)?.login ?? "未知用户") : "独立设备";
-
-/** 签发后调整策略或重试写入客户端配置；均以后台任务执行。 */
-export function PolicyAdjust({
-  device,
-  retry,
-  onClose,
-}: {
-  device: Asset;
-  retry?: boolean;
-  onClose: () => void;
-}) {
-  const { users, sessions, stale, run, setDevices } = useInventory();
-  const { values, demo } = useConfig();
-  const { session } = useSession();
-  const defaults = defaultsFrom(values, demo);
-  const current = applied(device),
-    base = retry ? issued(device) : current;
-  const [draft, setDraft] = useState<PolicyDraft>(() => draftFrom(base));
-  const [stage, setStage] = useState<"edit" | "review">(retry ? "review" : "edit");
-  const [scenario, setScenario] = useState("");
-  const [outcome, setOutcome] = useState<NonNullable<SubmitSpec["outcome"]>>("success");
-  const [confirm, ask] = useState(false);
-  const next = retry && base ? base : resolve(draft, defaults);
-  const checks = precheck(retry && base ? draftFrom(base) : draft, next, { defaults, values, demo, scenario });
-  const blockers = checks.filter((c) => c.tone === "bad");
-  const owner = ownerLabel(device, users);
-  const live = sessions.filter((c) => c.deviceId === device.id && !c.endedAt);
-  const version = retry && base ? base.version : nextVersion(device);
-  const changes = next ? diff(current, next) : [];
-  const editErrors =
-    (draft.mode === "split" && routeErrors(draft.routes).some(Boolean)) ||
-    (draft.dnsMode === "override" && !draft.dns.length);
-  function submit() {
-    if (!next || blockers.length) return;
-    const at = now();
-    const policy: Policy = {
-      ...next,
-      version,
-      by: session!.login,
-      at: retry && base ? base.at : at,
-      reason: retry ? (base?.reason ?? "签发") : "调整策略",
-      result: "已应用",
-    };
-    const keys = [device.id, ...(device.userId ? [device.userId] : [])];
-    const target = `${owner} · ${device.id}`;
-    if (!retry)
-      record(session!.login, "策略版本创建", target, `v${version} · ${summary(next)} · ${next.source}`, "已受理");
-    run(
-      keys,
-      {
-        title: `${retry ? "重试写入客户端配置" : "策略应用"} · ${device.name} · v${version}`,
-        category: "策略应用",
-        target: `${owner} · ${device.name} · ${device.certCN} · 策略 v${current?.version ?? "无"} → v${version}`,
-        auditAction: retry ? "重试策略应用" : "策略应用",
-        auditTarget: target,
-        auditDiff: `策略 v${version} · ${summary(next)}；${live.length ? "既有会话待重连" : "下次连接生效"}`,
-        steps: retry
-          ? [`校验策略 v${version}`, "备份旧 CCD", "原子写入目标 CN", "回读 PKI / CRL / CCD / 地址", "开放配置下载"]
-          : ["校验策略", `创建新版本 v${version}`, "备份旧 CCD", "原子写入目标 CN", "回读配置", "提交已应用版本"],
-        outcome,
-        failAt: retry ? 2 : 3,
-        rollbackTarget: `旧 CCD（${current ? "策略 v" + current.version : "无已应用配置"}）`,
-        failDetail: "原子写入目标 CN 后回读不一致（E-CCD-WRITE）",
-      },
-      (op) => {
-        const ok = op.status === "succeeded";
-        const result: Policy["result"] = ok
-          ? "已应用"
-          : op.status === "rolled_back"
-            ? "应用失败，已回滚"
-            : op.status === "manual_recovery_required"
-              ? "需人工恢复"
-              : (base?.result ?? "应用失败，已回滚");
-        setDevices((xs) =>
-          xs.map((x) => {
-            if (x.id !== device.id) return x;
-            const old = (x.policies ?? []).filter((p) => !(retry && p.version === version));
-            return {
-              ...x,
-              policies: [
-                { ...policy, result, appliedAt: ok ? op.updatedAt : undefined },
-                ...old.map((p) => (ok && p.version === x.appliedPolicy ? { ...p, result: "已被替代" as const } : p)),
-              ],
-              appliedPolicy: ok ? version : x.appliedPolicy,
-              configReady: ok ? true : op.status === "manual_recovery_required" ? false : x.configReady,
-              events: [`${fmtDateTime(op.updatedAt)} · 策略 v${version} ${result}`, ...(x.events ?? [])],
-            };
-          }),
-        );
-        if (op.status === "rolled_back")
-          record(op.initiator, "策略回滚", target, `v${version} 未生效，已恢复旧 CCD`, "已回滚", "后台任务", op.id);
-      },
-    );
-    onClose();
-  }
+/** 策略版本历史（只读）。 */
+export function PolicyHistory({ revisions }: { revisions: ApiPolicyRevision[] }) {
+  if (!revisions.length)
+    return <Banner tone="neutral">该设备暂无策略版本记录。</Banner>;
   return (
-    <>
-      <Modal
-        open={!confirm}
-        width={720}
-        onClose={onClose}
-        title={retry ? "重试写入客户端配置 · " + device.name : "调整路由/DNS策略 · " + device.name}
-        desc={`${owner === "独立设备" ? "独立设备 · 仅管理员管理" : "用户设备 · " + owner} · 演示数据 · 当前 ${current ? "v" + current.version + " " + summary(current) : "无已应用策略"}`}
-        footer={
-          stage === "edit" ? (
-            <>
-              <Button onClick={onClose}>取消</Button>
-              <Button variant="primary" disabled={editErrors} onClick={() => setStage("review")}>
-                查看差异与预检
-              </Button>
-            </>
-          ) : (
-            <>
-              {!retry && <Button onClick={() => setStage("edit")}>返回编辑</Button>}
-              <Button onClick={onClose}>稍后处理</Button>
-              <Button variant="primary" disabled={!next || !!blockers.length} onClick={() => ask(true)}>
-                确认应用
-              </Button>
-            </>
-          )
-        }
-      >
-        {stage === "edit" ? (
-          <PolicyEditor draft={draft} onChange={setDraft} defaults={defaults} />
-        ) : (
-          <div className="space-y-4">
-            {retry ? (
-              <Banner tone="warn" title="证书已签发，客户端配置未就绪">
-                将按签发时策略 v{version} 重新写入并回读客户端配置，不创建新版本。
-              </Banner>
-            ) : (
-              <div className="grid gap-3 sm:grid-cols-[1fr_auto_1fr] sm:items-start">
-                <div className="rounded-md border border-line p-3">
-                  <p className="mb-2 text-xs text-ink-3">旧版本 {current ? "v" + current.version : "（无）"}</p>
-                  {current ? <PolicyFacts p={current} version={current.version} /> : "无已应用策略"}
-                </div>
-                <ArrowRight className="mx-auto mt-8 hidden text-ink-3 sm:block" size={16} />
-                <div className="rounded-md border border-brand-line p-3">
-                  <p className="mb-2 text-xs text-ink-3">新版本 v{version}</p>
-                  {next ? <PolicyFacts p={next} version={version} /> : <Unverified />}
-                </div>
-              </div>
-            )}
-            <div>
-              <h3 className="mb-1 text-sm font-semibold">差异摘要</h3>
-              <ul className="list-disc space-y-0.5 pl-5 text-sm text-ink-2">
-                {(retry ? ["重新写入 v" + version + "，策略内容不变"] : changes).map((c) => (
-                  <li key={c}>{c}</li>
-                ))}
-                <li>
-                  影响范围：仅此设备的客户端配置。
-                  {stale
-                    ? "会话状态未知。"
-                    : live.length
-                      ? `当前 ${live.length} 条在线会话将保持旧配置，应用后显示“已应用，待重连”。`
-                      : "设备离线，配置就绪后下次连接生效。"}
-                </li>
-              </ul>
-            </div>
-            <Prechecks items={checks} />
-            <div className="grid gap-3 sm:grid-cols-2">
-              <ScenarioSelect value={scenario} set={setScenario} />
-              <Field label="评审演示 · 模拟应用结果">
-                <Select value={outcome} onChange={(e) => setOutcome(e.target.value as typeof outcome)}>
-                  <option value="success">写入与回读通过</option>
-                  <option value="fail_rollback">CCD 写入失败，回滚旧 CCD</option>
-                  <option value="manual">回滚旧 CCD 失败，转人工恢复</option>
-                </Select>
-              </Field>
-            </div>
+    <ul className="space-y-2">
+      {revisions.map((r) => (
+        <li key={r.id} className="rounded-md border border-line px-3 py-2 text-sm">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-medium">v{r.version}</span>
+            <span className="text-xs text-ink-3">{fmtDateTime(r.created_at)}</span>
           </div>
-        )}
-      </Modal>
-      <ConfirmDialog
-        open={confirm}
-        spec={{
-          title: retry ? "确认重试写入客户端配置" : "确认应用路由/DNS策略",
-          target: `${owner} · ${device.name} · ${device.certCN} · v${current?.version ?? "无"} → v${version}`,
-          impact: [
-            ...(retry ? [] : changes),
-            "应用只更新客户端配置，不会保证正在建立的连接自动切换。",
-            "写入前备份旧 CCD；失败时回滚旧 CCD 并复验，回滚失败转人工恢复。",
-          ],
-          interruption: live.length ? "既有会话需重连后才会使用新策略。" : undefined,
-          confirmLabel: "提交应用任务",
-        }}
-        blocked={blockers[0]?.text}
-        onCancel={() => ask(false)}
-        onConfirm={submit}
-      />
-    </>
+          <p className="mt-1 text-xs text-ink-2">
+            {modeTextOf(r.mode as PolicyMode)} · 路由 {r.route_cidrs.join("、") || "无"} · DNS{" "}
+            {r.dns_servers.join("、") || "无"} · {r.inherited ? "继承" : "自定义"} · {r.source}
+            {r.applied_at ? " · 已应用于 " + fmtDateTime(r.applied_at) : ""}
+          </p>
+        </li>
+      ))}
+    </ul>
   );
 }

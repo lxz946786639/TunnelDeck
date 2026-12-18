@@ -1,17 +1,14 @@
 import { useLayer } from "../ds/overlay";
 import { useState, useEffect, type ReactNode } from "react";
-import { Bell, Menu, X, ListChecks, Palette } from "lucide-react";
+import { Bell, Menu, X, ListChecks } from "lucide-react";
 import { adminNav } from "./nav";
 import TaskCenter from "./TaskCenter";
 import { Link, useRouter } from "../lib/router";
 import { ProductName, PRODUCT_TITLE } from "../ds/brand";
 import { cx } from "../ds/cx";
-import { DemoBadge } from "../ds/status";
-import { ProtoStateSwitcher } from "../state/proto";
 import { TERMINAL, useOps } from "../state/ops";
 import { useConfig } from "./ConfigStore";
 import UserMenu from "../shared/UserMenu";
-
 import Breadcrumbs, { type Crumb } from "../ds/Breadcrumbs";
 
 export default function AdminShell({ crumbs, children }: { crumbs: Crumb[]; children: ReactNode }) {
@@ -23,7 +20,7 @@ export default function AdminShell({ crumbs, children }: { crumbs: Crumb[]; chil
   const sidebar = useLayer<HTMLElement>(expanded, () => setExpanded(false));
   const groups = Array.from(new Set(adminNav.map((n) => n.group)));
   const { alerts } = useConfig();
-  const openAlerts = alerts.filter((a) => ["待确认", "重新打开"].includes(a.status)).length;
+  const openAlerts = (alerts as { state: string }[]).filter((a) => ["open", "reopened"].includes(a.state)).length;
 
   return (
     <div className="min-h-screen bg-canvas">
@@ -97,24 +94,13 @@ export default function AdminShell({ crumbs, children }: { crumbs: Crumb[]; chil
           ))}
         </nav>
         <div className="border-t border-white/8 px-4 py-3">
-          <Link
-            to="/admin/design"
-            className={cx(
-              "mb-2 flex items-center gap-2 text-xs hover:text-white",
-              path.startsWith("/admin/design") ? "text-white" : "text-sidebar-ink",
-            )}
-          >
-            <Palette className="size-3.5" />
-            组件规范（原型）
-          </Link>
           <p className="text-[11px] leading-relaxed text-white/35">
-            演示数据 · 北京时间 UTC+08:00
+            TunnelDeck 管理控制台
             <br />
-            不连接生产环境
+            生产环境 · 实时数据
           </p>
         </div>
       </aside>
-
       <div className="lg:pl-[232px]">
         <header className="sticky top-0 z-20 flex min-h-16 items-center justify-between gap-2 border-b border-line bg-surface px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-2">
@@ -133,10 +119,6 @@ export default function AdminShell({ crumbs, children }: { crumbs: Crumb[]; chil
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-            <DemoBadge />
-            <div className="hidden xl:block">
-              <ProtoStateSwitcher />
-            </div>
             <TaskButton />
             <Link
               to="/admin/alerts"

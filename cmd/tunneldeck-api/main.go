@@ -43,11 +43,15 @@ func main() {
 	worker.ServerConfigApply = &operations.ServerConfigApplyExecutor{Store: db, Agent: agentClient}
 	worker.ServerConfigRollback = &operations.ServerConfigRollbackExecutor{Store: db, Agent: agentClient}
 	worker.NetworkApply = &operations.NetworkApplyExecutor{Store: db, Agent: agentClient}
+	worker.BackupRestore = &operations.BackupRestoreExecutor{Store: db, Agent: agentClient, Config: cfg}
+	worker.ServiceRestart = &operations.ServiceRestartExecutor{Store: db, Agent: agentClient}
 	go worker.Run(ctx)
 	collector := &operations.Collector{Store: db, Agent: agentClient, Interval: 15 * time.Second}
 	go collector.Run(ctx)
 	alerter := &operations.Alerter{Store: db, Interval: 60 * time.Second}
 	go alerter.Run(ctx)
+	expiryWorker := &operations.ExpiryWorker{Store: db, Agent: agentClient, Interval: time.Minute, Warning: 30}
+	go expiryWorker.Run(ctx)
 	server := &http.Server{Addr: cfg.APIListen, Handler: httpapi.NewServer(cfg, db, agentClient).Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {
 		<-ctx.Done()

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 
-// 极简 hash 路由：原型不依赖服务端路由。
+// 极简 hash 路由：不依赖服务端路由。
 type RouterCtx = { path: string; navigate: (to: string) => void }
 const Ctx = createContext<RouterCtx>({ path: '/', navigate: () => {} })
 

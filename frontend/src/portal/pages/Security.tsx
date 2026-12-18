@@ -23,6 +23,7 @@ export default function Security() {
                 { label: "姓名", value: me.displayName },
                 { label: "登录名", value: me.login },
                 { label: "角色", value: "普通用户" },
+                { label: "账号类型", value: me.accountType === "temp" ? "临时账号" : "长期账号" },
                 { label: "有效期", value: me.expiresAt ? fmtDateTime(me.expiresAt) : "长期" },
                 { label: "账号状态", value: me.status === "active" ? "正常" : "受限" },
               ]}

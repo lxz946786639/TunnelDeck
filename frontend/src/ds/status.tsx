@@ -77,19 +77,6 @@ export function Unverified({ kind = '待核实', note }: { kind?: '待核实' | 
   return note ? <Tooltip content={note}>{tag}</Tooltip> : tag
 }
 
-export function DemoBadge({ className }: { className?: string }) {
-  return (
-    <span
-      className={cx(
-        'inline-flex h-5 items-center rounded border border-dashed border-line-strong bg-subtle px-1.5 text-[11px] font-medium text-ink-2',
-        className,
-      )}
-    >
-      演示数据
-    </span>
-  )
-}
-
 /* ---------- Operation status ---------- */
 export type OpStatus =
   | 'queued'
@@ -100,6 +87,7 @@ export type OpStatus =
   | 'rollback_running'
   | 'rolled_back'
   | 'manual_recovery_required'
+  | 'cancelled'
 
 export const opStatusMeta: Record<OpStatus, { label: string; tone: Tone; icon: ReactNode }> = {
   queued: { label: '排队中', tone: 'neutral', icon: <Clock className="size-3.5" /> },
@@ -110,6 +98,7 @@ export const opStatusMeta: Record<OpStatus, { label: string; tone: Tone; icon: R
   rollback_running: { label: '回滚中', tone: 'warn', icon: <RotateCcw className="size-3.5 animate-spin [animation-direction:reverse]" /> },
   rolled_back: { label: '已回滚', tone: 'warn', icon: <RotateCcw className="size-3.5" /> },
   manual_recovery_required: { label: '需人工恢复', tone: 'bad', icon: <ShieldAlert className="size-3.5" /> },
+  cancelled: { label: '已取消', tone: 'unk', icon: <Ban className="size-3.5" /> },
 }
 
 export function OpStatusTag({ status, showCode }: { status: OpStatus; showCode?: boolean }) {
@@ -123,12 +112,13 @@ export function OpStatusTag({ status, showCode }: { status: OpStatus; showCode?:
 }
 
 /* ---------- Domain statuses ---------- */
-export type AccountStatus = 'active' | 'first_login' | 'disabled' | 'expired' | 'disabling'
+export type AccountStatus = 'active' | 'first_login' | 'disabled' | 'expired' | 'expiring' | 'disabling'
 export const accountStatusMeta: Record<AccountStatus, { label: string; tone: Tone; icon?: ReactNode }> = {
   active: { label: '正常', tone: 'ok' },
   first_login: { label: '待首次改密', tone: 'brand', icon: <Clock className="size-3.5" /> },
   disabled: { label: '已停用', tone: 'unk', icon: <Ban className="size-3.5" /> },
   expired: { label: '已到期', tone: 'bad', icon: <Hourglass className="size-3.5" /> },
+  expiring: { label: '即将到期', tone: 'warn', icon: <Hourglass className="size-3.5" /> },
   disabling: { label: '停用处理中', tone: 'warn', icon: <LoaderCircle className="size-3.5 animate-spin" /> },
 }
 

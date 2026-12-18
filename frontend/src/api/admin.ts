@@ -1,5 +1,7 @@
-import { apiFetch } from "./client"
-import type { ApiAuditEvent, ApiDevice, ApiOperation, ApiUser } from "./types"
+import { apiFetch, getCsrfToken } from "./client"
+import type { ApiAuditEvent, ApiDevice, ApiUser, ApiDeviceRequest } from "./types"
+import type { ApiOperation } from "./types"
+export type { ApiOperation } from "./types"
 
 export const listUsers = () => apiFetch<{ items: ApiUser[]; next_cursor?: string }>("/users")
 export const listDevices = () => apiFetch<{ items: ApiDevice[]; next_cursor?: string }>("/devices")
@@ -86,7 +88,7 @@ export function watchOperation(id: string, onUpdate: (operation: ApiOperation) =
   return () => { stopped = true; if (timer) clearTimeout(timer) }
 }
 
-import type { ApiSession, ApiTrafficSummary, ApiAlert, ApiBackupRecord, ApiNetworkDefaults, ApiPoolUsage, ApiPolicyRevision, ApiClientPackage } from "./types"
+import type { ApiSession, ApiTrafficSummary, ApiTrafficPoint, ApiTrafficRank, ApiAlert, ApiBackupRecord, ApiNetworkDefaults, ApiPoolUsage, ApiPolicyRevision, ApiClientPackage, ApiDiagnostic, ApiLogEntry } from "./types"
 
 export const listSessions = () => apiFetch<{ items: ApiSession[]; next_cursor?: string }>("/sessions/active")
 export const listSessionHistory = () => apiFetch<{ items: ApiSession[]; next_cursor?: string }>("/sessions")
@@ -104,6 +106,166 @@ export const applyRoutingPolicy = (id: string, policy: Record<string, unknown>) 
 export const getDeviceIPAllocation = (id: string) => apiFetch<{ device_id: string; allocated: boolean; address?: string }>(`/devices/${id}/ip-allocation`)
 export const disconnectSession = (id: string) => apiFetch<{ operation_id: string; operation: ApiOperation }>(`/sessions/${id}/disconnect`, { method: "POST" })
 export const listClientPackages = (state = "") => apiFetch<{ items: ApiClientPackage[]; next_cursor?: string }>("/client-packages" + (state ? "?state=" + state : ""))
-export const createClientPackage = (input: Record<string, unknown>) => apiFetch<{ package: ApiClientPackage }>("/client-packages/upload", { method: "POST", body: JSON.stringify(input) })
+export const createClientPackageUpload = async (input: {
+  file: File
+  platform: string
+  name: string
+  version: string
+  description?: string
+}) => {
+  const form = new FormData()
+  form.set("archive", input.file)
+  form.set("platform", input.platform)
+  form.set("name", input.name)
+  form.set("version", input.version)
+  form.set("description", input.description || "")
+  const response = await fetch("/api/v1/client-packages/upload", {
+    method: "POST",
+    body: form,
+    credentials: "include",
+  })
+  if (!response.ok) throw new Error((await response.text()) || "客户端包上传失败")
+  return response.json() as Promise<{ package: ApiClientPackage }>
+}
+
+export const createClientPackageLink = (input: {
+  platform: string
+  name: string
+  version: string
+  external_url: string
+  description?: string
+}) => apiFetch<{ package: ApiClientPackage }>("/client-packages/link", { method: "POST", body: JSON.stringify(input) })
+
+export const listDeviceRequests = () => apiFetch<{ items: ApiDeviceRequest[]; next_cursor?: string }>("/device-requests")
+export const reviewDeviceRequest = (id: string, action: "approve" | "reject") =>
+  apiFetch<{ ok: boolean; state: string }>(`/device-requests/${id}/${action}`, { method: "POST" })
+
+export type CertificateAction = "renew" | "rotate" | "revoke"
+export const certificateAction = (id: string, action: CertificateAction) =>
+  apiFetch<{ operation_id: string; operation: ApiOperation }>(`/certificates/${id}/${action}`, { method: "POST" })
+
+export const restartServer = () =>
+  apiFetch<{ operation_id: string; operation: ApiOperation }>("/server/restart", { method: "POST" })
+
+export const trafficSeries = (window = "day") =>
+  apiFetch<{ window: string; items: ApiTrafficPoint[]; unit: string }>("/traffic/series?window=" + window)
+export const trafficRanks = (window = "day") =>
+  apiFetch<{ window: string; items: ApiTrafficRank[]; next_cursor?: string }>("/traffic/ranks?window=" + window)
+
+export const listLogs = (source = "openvpn", limit = 200, after = "") => {
+  const query = new URLSearchParams({ source, limit: String(limit) })
+  if (after) query.set("after", after)
+  return apiFetch<{ items: ApiLogEntry[]; next_cursor?: string; truncated?: boolean; redacted?: boolean }>("/logs?" + query.toString())
+}
+
+export const runDiagnostic = (check: string) =>
+  apiFetch<ApiDiagnostic>(`/diagnostics/${check}`, { method: "POST" })
+
+export type BackupRestoreResponse = { operation_id: string; operation: ApiOperation }
+export const verifyBackup = (id: string) =>
+  apiFetch<{ ok: boolean; sha256: string }>(`/backups/${id}/verify`, { method: "POST" })
+export const restoreBackup = (id: string, confirm: boolean) =>
+  apiFetch<BackupRestoreResponse>(`/backups/${id}/restore`, { method: "POST", body: JSON.stringify({ confirm }) })
+export const uploadBackup = async (file: File, sha256: string) => {
+  const form = new FormData()
+  form.set("archive", file)
+  form.set("sha256", sha256)
+  const response = await fetch("/api/v1/backups/restore-upload", {
+    method: "POST",
+    body: form,
+    credentials: "include",
+  })
+  if (!response.ok) throw new Error((await response.text()) || "备份上传失败")
+  return response.json() as Promise<{ backup_id: string; operation_id: string; sha256: string }>
+}
+
+export const downloadBackup = async (id: string) => {
+  const response = await fetch(`/api/v1/backups/${id}/download`, { credentials: "include" })
+  if (!response.ok) throw new Error((await response.text()) || "备份下载失败")
+  return response.blob()
+}
 export const publishClientPackage = (id: string) => apiFetch<{ ok: boolean }>(`/client-packages/${id}/publish`, { method: "POST" })
 export const withdrawClientPackage = (id: string) => apiFetch<{ ok: boolean }>(`/client-packages/${id}/withdraw`, { method: "POST" })
+
+export type ApiServerConfigRevision = {
+  id: string
+  version: number
+  values: Record<string, unknown> | null
+  diff: unknown
+  precheck: unknown
+  state: string
+  previous_id?: string
+  created_by?: string
+  created_at: string
+  applied_at?: string
+}
+export const listServerConfigRevisions = () =>
+  apiFetch<{ items: ApiServerConfigRevision[]; next_cursor?: string }>("/server/config/revisions")
+export const previewServerConfig = (values: Record<string, unknown>) =>
+  apiFetch<{ precheck: { status: string; values: Record<string, unknown>; agent?: unknown }; revision_id: string; revision: ApiServerConfigRevision }>( 
+    "/server/config/preview",
+    { method: "POST", body: JSON.stringify({ values }) },
+  )
+export const applyServerConfig = (revisionId: string) =>
+  apiFetch<{ operation_id: string; operation: ApiOperation }>("/server/config/apply", {
+    method: "POST",
+    body: JSON.stringify({ revision_id: revisionId }),
+  })
+export const rollbackServerConfig = () =>
+  apiFetch<{ operation_id: string; operation: ApiOperation }>("/server/config/rollback", { method: "POST" })
+
+export type ApiNatStatus = { nat: { enabled: boolean; chain: string; forward_enabled: boolean } }
+export const getNatStatus = () => apiFetch<ApiNatStatus>("/network/nat")
+export const applyNetworkDefaults = (deviceIds: string[]) =>
+  apiFetch<{ operation_id: string; operation: ApiOperation }>("/network/apply", {
+    method: "POST",
+    body: JSON.stringify({ device_ids: deviceIds }),
+  })
+
+export const issueCertificate = (input: {
+  user_id?: string | null
+  device_id?: string | null
+  name: string
+  platform?: string
+  policy?: Record<string, unknown>
+  fixed_ip?: string
+  purpose?: string
+}) =>
+  apiFetch<{ operation_id: string; operation: ApiOperation }>("/certificates/issue", {
+    method: "POST",
+    body: JSON.stringify(input),
+  })
+export const issuancePreview = (input: {
+  user_id?: string | null
+  device_id?: string | null
+  name: string
+  platform?: string
+  policy?: Record<string, unknown>
+  fixed_ip?: string
+}) =>
+  apiFetch<{ blockers: string[]; policy: Record<string, unknown>; quota: { limit: number } }>(
+    "/certificates/issuance-preview",
+    { method: "POST", body: JSON.stringify(input) },
+  )
+
+export type ImportPreviewItem = { row: number; username: string; display_name: string; valid: boolean; error: Record<string, unknown> }
+export const previewUserImport = (csv: string) =>
+  apiFetch<{ items: ImportPreviewItem[]; total: number; duplicates: number }>("/users/import/preview", {
+    method: "POST",
+    body: JSON.stringify({ csv }),
+  })
+export const applyUserImport = (batchId: string, csv: string) =>
+  apiFetch<{ imported: number; skipped: number; errors: { row: number; error: string }[] }>("/users/import/apply", {
+    method: "POST",
+    body: JSON.stringify({ batch_id: batchId, csv }),
+  })
+
+export const downloadDeviceProfile = async (id: string) => {
+  const response = await fetch("/api/v1/devices/" + id + "/profile-download", {
+    method: "POST",
+    credentials: "include",
+    headers: { "X-CSRF-Token": getCsrfToken() },
+  })
+  if (!response.ok) throw new Error((await response.text()) || "配置下载失败")
+  return response.blob()
+}

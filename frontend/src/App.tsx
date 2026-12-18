@@ -1,7 +1,6 @@
 import { useEffect } from "react";
 import { RouterProvider, useRouter } from "./lib/router";
 import { SessionProvider, useSession } from "./state/session";
-import { ProtoStateProvider, useProtoState } from "./state/proto";
 import { ToastProvider } from "./ds/overlay";
 import { PRODUCT_TITLE } from "./ds/brand";
 import LoginPage from "./auth/LoginPage";
@@ -12,10 +11,8 @@ import PortalApp from "./portal/PortalApp";
 function Routes() {
   const { path: full, navigate } = useRouter();
   const { session } = useSession();
-  const { setState } = useProtoState();
-  const [path, query] = full.split("?");
+  const [path] = full.split("?");
 
-  // 期望路径：根据会话决定可访问的路由树
   let want: string | null = null;
   if (!session) {
     if (path !== "/login") want = "/login";
@@ -29,11 +26,9 @@ function Routes() {
 
   useEffect(() => {
     if (want) navigate(want);
-  }, [want]);
+  }, [want, navigate]);
 
-  // 切换页面时恢复正常数据状态
   useEffect(() => {
-    setState("normal");
     window.scrollTo(0, 0);
   }, [path]);
 
@@ -42,9 +37,7 @@ function Routes() {
     document.documentElement.lang = "zh-CN";
   }, []);
 
-  if (!session) {
-    return <LoginPage review={query === "switch=1"} />;
-  }
+  if (!session) return <LoginPage />;
   if (session.mustChangePassword) return <ChangePasswordPage />;
   if (want) return null;
   if (session.role === "admin") return <AdminApp path={path} />;
@@ -64,9 +57,7 @@ export default function App() {
   return (
     <RouterProvider>
       <SessionProvider>
-        <ProtoStateProvider>
-          <SessionRoutes />
-        </ProtoStateProvider>
+        <SessionRoutes />
       </SessionProvider>
     </RouterProvider>
   );

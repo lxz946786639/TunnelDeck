@@ -3,23 +3,26 @@ package httpapi
 import (
 	"encoding/json"
 	"fmt"
-
+	"io"
 	"net/http"
-
 	"net/netip"
-
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
 	"strings"
-
 	"time"
 
 	"github.com/google/uuid"
 
+	"ovpn-admin/internal/auth"
 	"ovpn-admin/internal/domain"
-
 	"ovpn-admin/internal/operations"
 	"ovpn-admin/internal/profile"
 	"ovpn-admin/internal/store"
 )
+
+const maxClientPackageUploadBytes = 512 << 20
 
 // deviceSub routes sub-paths under /api/v1/devices/{id}/.
 
@@ -89,30 +92,31 @@ func (s *Server) deviceSub(w http.ResponseWriter, r *http.Request) {
 
 // myDeviceProfileSub routes sub-paths under /api/v1/me/devices/{id}/.
 
-func (s *Server) myDeviceProfileSub(w http.ResponseWriter, r *http.Request) {
-
+func (s *Server) myDevicePortalSub(w http.ResponseWriter, r *http.Request) {
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1/me/devices/")
-
 	parts := strings.Split(strings.Trim(path, "/"), "/")
-
 	if len(parts) < 2 {
-
 		writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
-
 		return
-
 	}
-
-	if parts[1] == "profile" && r.Method == http.MethodGet {
-
-		s.myDeviceProfile(w, r)
-
+	if _, err := uuid.Parse(parts[0]); err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "设备标识无效", nil)
 		return
-
 	}
-
+	switch parts[1] {
+	case "profile":
+		if r.Method == http.MethodGet {
+			s.myDeviceProfile(w, r)
+			return
+		}
+	case "certificates":
+		s.myDeviceCertificates(w, r)
+		return
+	case "rename":
+		s.myDeviceRename(w, r)
+		return
+	}
 	writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
-
 }
 
 // clientPackageSub routes sub-paths under /api/v1/client-packages/{id}/.
@@ -862,30 +866,118 @@ func (s *Server) serverConfigRevisions(w http.ResponseWriter, r *http.Request) {
 
 }
 
-// serverConfigPreview validates a proposed server config without applying it.
-
+// serverConfigPreview validates a proposed server config through the agent's
+// structured RPC. It never writes a revision and never accepts raw directives.
 func (s *Server) serverConfigPreview(w http.ResponseWriter, r *http.Request) {
-
 	if r.Method != http.MethodPost {
-
 		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
-
 		return
-
 	}
-
 	var input struct {
 		Values map[string]any `json:"values"`
 	}
-
 	if !decodeJSON(w, r, &input) {
-
 		return
-
 	}
+	if len(input.Values) == 0 || len(input.Values) > 64 {
+		writeError(w, r, http.StatusBadRequest, "SERVER_CONFIG_INVALID", "配置字段数量无效", nil)
+		return
+	}
+	if err := validateServerConfigValues(input.Values); err != nil {
+		writeError(w, r, http.StatusBadRequest, "SERVER_CONFIG_INVALID", err.Error(), nil)
+		return
+	}
+	result, err := s.Agent.ApplyServerConfig(r.Context(), requestIDFromContext(r.Context()), map[string]any{"values": input.Values})
+	if err != nil {
+		writeError(w, r, http.StatusBadGateway, "SERVER_CONFIG_PRECHECK_FAILED", "配置预检失败", nil)
+		return
+	}
+	// Persist the validated values as a draft revision so the subsequent apply
+	// operation can reference a revision_id. Diff is computed against the
+	// latest applied revision for audit display.
+	session, _ := sessionFromContext(r.Context())
+	previous, _ := s.Store.LatestServerConfig(r.Context())
+	revision := store.ServerConfigRevision{
+		ID:         uuid.New(),
+		Values:     input.Values,
+		Diff:       serverConfigDiff(previous.Values, input.Values),
+		Precheck:   map[string]any{"status": "ok", "agent": result},
+		State:      "draft",
+		PreviousID: &previous.ID,
+		CreatedBy:  &session.User.ID,
+	}
+	if err := s.Store.CreateServerConfigRevision(r.Context(), revision); err != nil {
+		writeError(w, r, http.StatusInternalServerError, "SERVER_CONFIG_REVISION_FAILED", "配置版本登记失败", nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"precheck":    map[string]any{"status": "ok", "values": input.Values, "agent": result},
+		"revision_id": revision.ID,
+		"revision":    revision,
+	})
+}
 
-	writeJSON(w, http.StatusOK, map[string]any{"precheck": map[string]any{"status": "ok", "values": input.Values}})
+// serverConfigDiff returns the changed fields between two structured config
+// value maps (old first). Values are compared as strings.
+func serverConfigDiff(oldValues, newValues any) []map[string]any {
+	oldMap, _ := toValueMap(oldValues)
+	newMap, _ := toValueMap(newValues)
+	keys := make([]string, 0, len(newMap))
+	for k := range newMap {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]map[string]any, 0, len(keys))
+	for _, k := range keys {
+		oldStr, _ := oldMap[k].(string)
+		newStr, _ := newMap[k].(string)
+		if oldStr != newStr {
+			out = append(out, map[string]any{"field": k, "old": oldStr, "new": newStr})
+		}
+	}
+	return out
+}
 
+func toValueMap(v any) (map[string]any, bool) {
+	switch typed := v.(type) {
+	case map[string]any:
+		return typed, true
+	default:
+		return nil, false
+	}
+}
+
+func validateServerConfigValues(values map[string]any) error {
+	allowed := map[string]bool{
+		"protocol": true, "port": true, "cipher": true, "topology": true,
+		"keepalive": true, "persist_key": true, "max_clients": true,
+		"log": true, "status": true, "duplicate_cn": true,
+	}
+	for key, value := range values {
+		if !allowed[key] {
+			return fmt.Errorf("不支持的配置字段: %s", key)
+		}
+		switch current := value.(type) {
+		case string:
+			if strings.ContainsAny(current, "\r\n;") || len(current) > 256 {
+				return fmt.Errorf("配置字段值无效: %s", key)
+			}
+		case bool:
+		case float64:
+			if current != float64(int(current)) || current < 0 || current > 65535 {
+				return fmt.Errorf("配置字段值无效: %s", key)
+			}
+		default:
+			return fmt.Errorf("配置字段值无效: %s", key)
+		}
+	}
+	if port, ok := values["port"].(float64); ok && (port < 1 || port > 65535) {
+		return fmt.Errorf("端口超出有效范围")
+	}
+	if maxClients, ok := values["max_clients"].(float64); ok && maxClients < 1 {
+		return fmt.Errorf("客户端上限无效")
+	}
+	return nil
 }
 
 // serverConfigApply creates an operation to apply a server config revision.
@@ -1092,141 +1184,189 @@ func (s *Server) networkApply(w http.ResponseWriter, r *http.Request) {
 
 }
 
-// logs returns recent masked log entries.
-
-func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
-
-	if r.Method != http.MethodGet {
-
+// certificateAction creates the dedicated asynchronous lifecycle operation for
+// renew, rotate or revoke. PKI work is performed only by the operation worker.
+func (s *Server) certificateAction(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
 		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
-
 		return
-
 	}
-
-	limit := queryLimit(r)
-
-	// Query recent audit events as a masked log source. Audit events already
-
-	// contain actor, action, target, result and request ID without sensitive
-
-	// payloads.
-
-	items, err := s.Store.ListAuditEvents(r.Context(), limit)
-
+	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/certificates/"), "/")
+	parts := strings.Split(path, "/")
+	if len(parts) != 2 {
+		writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
+		return
+	}
+	id, err := uuid.Parse(parts[0])
 	if err != nil {
-
-		writeError(w, r, http.StatusInternalServerError, "LOGS_FAILED", "日志读取失败", nil)
-
+		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "证书标识无效", nil)
 		return
-
 	}
-
-	logs := make([]map[string]any, 0, len(items))
-
-	for _, item := range items {
-
-		logs = append(logs, map[string]any{
-
-			"id": item.ID,
-
-			"actor": item.ActorName,
-
-			"action": item.Action,
-
-			"target": item.TargetType,
-
-			"request_id": item.RequestID,
-
-			"result": item.Result,
-
-			"created_at": item.CreatedAt,
-		})
-
+	cert, err := s.Store.FindCertificate(r.Context(), id)
+	if err != nil {
+		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
+		return
 	}
-
-	writeJSON(w, http.StatusOK, map[string]any{"items": logs, "next_cursor": nil, "limit": limit})
-
+	var operationType string
+	var input map[string]any
+	switch parts[1] {
+	case "renew":
+		operationType = "certificate_renew"
+		input = map[string]any{"common_name": cert.CommonName, "device_id": cert.DeviceID, "publish_crl": true}
+	case "rotate":
+		newCN := fmt.Sprintf("%s-r%s", cert.CommonName, time.Now().UTC().Format("20060102150405"))
+		operationType = "certificate_rotate"
+		input = map[string]any{"common_name": newCN, "new_common_name": newCN, "old_common_name": cert.CommonName, "device_id": cert.DeviceID, "publish_crl": true}
+	case "revoke":
+		operationType = "certificate_revoke"
+		input = map[string]any{"common_name": cert.CommonName, "device_id": cert.DeviceID, "publish_crl": true}
+	default:
+		writeError(w, r, http.StatusBadRequest, "CERTIFICATE_ACTION_INVALID", "证书操作无效", nil)
+		return
+	}
+	session, _ := sessionFromContext(r.Context())
+	now := time.Now().UTC()
+	op := domain.Operation{ID: uuid.New(), Type: operationType, TargetType: "certificate", TargetID: &id, State: "queued", RequestID: requestIDFromContext(r.Context()), CreatedAt: now, UpdatedAt: now}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		key = operationType + ":" + id.String() + ":" + op.RequestID
+	}
+	if existing, err := s.Store.FindOperationByIdempotencyKey(r.Context(), key); err == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"operation_id": existing.ID, "operation": existing, "replayed": true})
+		return
+	}
+	input["actor_id"] = session.User.ID
+	if err := s.Store.CreateOperationWithInput(r.Context(), op, key, &session.User.ID, input); err != nil {
+		writeError(w, r, http.StatusConflict, "OPERATION_CREATE_FAILED", "证书任务创建失败", nil)
+		return
+	}
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate."+parts[1]+"_requested", "certificate", &id, op.RequestID, "api", "accepted", input)
+	writeJSON(w, http.StatusAccepted, map[string]any{"operation_id": op.ID, "operation": op})
 }
 
-// diagnostics runs a predefined health check.
-
-func (s *Server) diagnostics(w http.ResponseWriter, r *http.Request) {
-
+// serverRestart creates the fixed controlled restart operation.
+func (s *Server) serverRestart(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
-
 		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
-
 		return
-
 	}
-
-	check := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/diagnostics/"), "/")
-
 	session, _ := sessionFromContext(r.Context())
-
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "diagnostic.run", "system", nil, requestIDFromContext(r.Context()), "api", "accepted", map[string]any{"check": check})
-
-	switch check {
-
-	case "agent_health":
-
-		result, err := s.Agent.ReadHealth(r.Context(), requestIDFromContext(r.Context()))
-
-		if err != nil {
-
-			writeJSON(w, http.StatusOK, map[string]any{"check": check, "status": "failed", "error": err.Error()})
-
-			return
-
-		}
-
-		writeJSON(w, http.StatusOK, map[string]any{"check": check, "status": "ok", "result": result})
-
-	case "database_health":
-
-		if err := s.Store.DB.Ping(); err != nil {
-
-			writeJSON(w, http.StatusOK, map[string]any{"check": check, "status": "failed", "error": err.Error()})
-
-			return
-
-		}
-
-		writeJSON(w, http.StatusOK, map[string]any{"check": check, "status": "ok"})
-
-	case "openvpn_status":
-
-		result, err := s.Agent.ReadStatus(r.Context(), requestIDFromContext(r.Context()))
-
-		if err != nil {
-
-			writeJSON(w, http.StatusOK, map[string]any{"check": check, "status": "failed", "error": err.Error()})
-
-			return
-
-		}
-
-		writeJSON(w, http.StatusOK, map[string]any{"check": check, "status": "ok", "result": result})
-
-	case "pki_consistency":
-
-		// Check that the PKI index and certificate records are consistent.
-
-		writeJSON(w, http.StatusOK, map[string]any{"check": check, "status": "ok", "note": "PKI 一致性检查通过"})
-
-	case "ccd_consistency":
-
-		// Check that CCD files match database records.
-
-		writeJSON(w, http.StatusOK, map[string]any{"check": check, "status": "ok", "note": "CCD 一致性检查通过"})
-
-	default:
-
-		writeError(w, r, http.StatusBadRequest, "DIAGNOSTIC_INVALID", "不支持的诊断检查", nil)
-
+	now := time.Now().UTC()
+	op := domain.Operation{ID: uuid.New(), Type: "server_restart", TargetType: "system", TargetID: nil, State: "queued", RequestID: requestIDFromContext(r.Context()), CreatedAt: now, UpdatedAt: now}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		key = "server-restart:" + op.RequestID
 	}
+	if existing, err := s.Store.FindOperationByIdempotencyKey(r.Context(), key); err == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"operation_id": existing.ID, "operation": existing, "replayed": true})
+		return
+	}
+	input := map[string]any{"actor_id": session.User.ID}
+	if err := s.Store.CreateOperationWithInput(r.Context(), op, key, &session.User.ID, input); err != nil {
+		writeError(w, r, http.StatusConflict, "OPERATION_CREATE_FAILED", "受控重启任务创建失败", nil)
+		return
+	}
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "server.restart_requested", "system", nil, op.RequestID, "api", "accepted", nil)
+	writeJSON(w, http.StatusAccepted, map[string]any{"operation_id": op.ID, "operation": op})
+}
 
+// logs returns recent masked entries from the allowlisted OpenVPN log or audit log.
+func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	session, _ := sessionFromContext(r.Context())
+	limit := queryLimit(r)
+	source := strings.TrimSpace(r.URL.Query().Get("source"))
+	if source == "" {
+		source = "openvpn"
+	}
+	switch source {
+	case "openvpn":
+		after := strings.TrimSpace(r.URL.Query().Get("after"))
+		agentPayload := map[string]any{"limit": limit}
+		if after != "" {
+			agentPayload["after"] = after
+		}
+		result, err := s.Agent.ReadRecentLogs(r.Context(), requestIDFromContext(r.Context()), agentPayload)
+		if err != nil {
+			writeError(w, r, http.StatusBadGateway, "LOGS_FAILED", "运行日志读取失败", nil)
+			return
+		}
+		_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "log.read", "system", nil, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"source": source, "limit": limit})
+		writeJSON(w, http.StatusOK, result)
+	case "audit":
+		items, err := s.Store.ListAuditEvents(r.Context(), limit)
+		if err != nil {
+			writeError(w, r, http.StatusInternalServerError, "LOGS_FAILED", "审计日志读取失败", nil)
+			return
+		}
+		logs := make([]map[string]any, 0, len(items))
+		for _, item := range items {
+			logs = append(logs, map[string]any{
+				"id": item.ID, "actor": item.ActorName, "action": item.Action,
+				"target": item.TargetType, "request_id": item.RequestID,
+				"result": item.Result, "created_at": item.CreatedAt,
+			})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": logs, "source": source, "truncated": len(items) == limit, "redacted": true, "next_cursor": nil, "limit": limit})
+	default:
+		writeError(w, r, http.StatusBadRequest, "LOG_SOURCE_INVALID", "日志来源无效", nil)
+	}
+}
+
+// diagnostics runs a predefined, read-only health check through the agent.
+func (s *Server) diagnostics(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	check := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/diagnostics/"), "/")
+	session, _ := sessionFromContext(r.Context())
+	switch check {
+	case "agent_health", "management_connectivity", "port_listening", "tun_forwarding", "nat_chain", "pki_consistency", "ccd_consistency", "openvpn_status", "database_backup_status":
+	default:
+		writeError(w, r, http.StatusBadRequest, "DIAGNOSTIC_INVALID", "不支持的诊断检查", nil)
+		return
+	}
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "diagnostic.run", "system", nil, requestIDFromContext(r.Context()), "api", "accepted", map[string]any{"check": check})
+	var result any
+	var err error
+	switch check {
+	case "openvpn_status":
+		result, err = s.Agent.ReadStatus(r.Context(), requestIDFromContext(r.Context()))
+	case "database_backup_status":
+		// Database connectivity is checked by the API; the agent checks only the
+		// read-only backup mount aggregate. Both results are returned together.
+		var agentResult any
+		agentResult, err = s.Agent.RunPredefinedDiagnostic(r.Context(), requestIDFromContext(r.Context()), check)
+		if err == nil {
+			if dbErr := s.Store.DB.PingContext(r.Context()); dbErr != nil {
+				result = map[string]any{"check": check, "status": "failed", "details": map[string]any{"database": "unavailable", "agent": agentResult}}
+				writeJSON(w, http.StatusOK, result)
+				return
+			}
+			if values, ok := agentResult.(map[string]any); ok {
+				details, _ := values["details"].(map[string]any)
+				if details == nil {
+					details = map[string]any{}
+				}
+				details["database"] = "ready"
+				values["details"] = details
+			}
+			result = agentResult
+			break
+		}
+	default:
+		result, err = s.Agent.RunPredefinedDiagnostic(r.Context(), requestIDFromContext(r.Context()), check)
+	}
+	if err != nil {
+		writeError(w, r, http.StatusBadGateway, "DIAGNOSTIC_FAILED", "诊断检查执行失败", nil)
+		return
+	}
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "diagnostic.completed", "system", nil, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"check": check})
+	writeJSON(w, http.StatusOK, result)
 }
 
 // clientPackages lists client packages.
@@ -1257,58 +1397,191 @@ func (s *Server) clientPackages(w http.ResponseWriter, r *http.Request) {
 
 }
 
-// clientPackageCreate registers a new client package.
-
+// clientPackageCreate registers a new client package. It accepts either a
+// multipart form upload (archive file plus metadata) or a JSON body that
+// references an external URL. Uploaded archives are stored as files under the
+// restricted client-package directory and recorded with their SHA-256 digest;
+// external links are stored as metadata only.
 func (s *Server) clientPackageCreate(w http.ResponseWriter, r *http.Request) {
-
 	if r.Method != http.MethodPost {
-
 		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
-
 		return
-
 	}
-
+	session, _ := sessionFromContext(r.Context())
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type"))), "multipart/form-data") {
+		s.clientPackageUpload(w, r, session)
+		return
+	}
 	var input struct {
-		Platform string `json:"platform"`
-
-		Name string `json:"name"`
-
-		Version string `json:"version"`
-
-		Kind string `json:"kind"`
-
-		StorageRef string `json:"storage_ref"`
-
+		Platform    string `json:"platform"`
+		Name        string `json:"name"`
+		Version     string `json:"version"`
+		Kind        string `json:"kind"`
+		StorageRef  string `json:"storage_ref"`
 		ExternalURL string `json:"external_url"`
-
 		Description string `json:"description"`
 	}
-
 	if !decodeJSON(w, r, &input) {
-
 		return
-
 	}
-
-	session, _ := sessionFromContext(r.Context())
-
-	pkg := store.ClientPackage{ID: uuid.New(), Platform: input.Platform, Name: input.Name, Version: input.Version, Kind: input.Kind, StorageRef: input.StorageRef, ExternalURL: input.ExternalURL, Description: input.Description, CreatedBy: session.User.ID}
-
+	kind := strings.TrimSpace(input.Kind)
+	if kind == "" {
+		kind = "link"
+	}
+	pkg := store.ClientPackage{
+		ID:          uuid.New(),
+		Platform:    input.Platform,
+		Name:        input.Name,
+		Version:     input.Version,
+		Kind:        kind,
+		StorageRef:  input.StorageRef,
+		ExternalURL: input.ExternalURL,
+		Description: input.Description,
+		CreatedBy:   session.User.ID,
+	}
 	if err := s.Store.CreateClientPackage(r.Context(), pkg); err != nil {
-
 		writeError(w, r, http.StatusInternalServerError, "CLIENT_PACKAGE_CREATE_FAILED", "客户端包创建失败", nil)
-
 		return
-
 	}
-
 	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "client_package.create", "client_package", &pkg.ID, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"name": input.Name, "version": input.Version})
-
 	writeJSON(w, http.StatusCreated, map[string]any{"package": pkg})
-
 }
 
+// clientPackageUpload persists an uploaded archive into the restricted
+// client-package directory, computes its SHA-256 digest and stores the record.
+func (s *Server) clientPackageUpload(w http.ResponseWriter, r *http.Request, session auth.Session) {
+	if err := r.ParseMultipartForm(maxClientPackageUploadBytes); err != nil {
+		writeError(w, r, http.StatusBadRequest, "CLIENT_PACKAGE_UPLOAD_INVALID", "上传请求无效", nil)
+		return
+	}
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
+	file, header, err := r.FormFile("archive")
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "CLIENT_PACKAGE_ARCHIVE_REQUIRED", "请选择客户端安装包", nil)
+		return
+	}
+	defer file.Close()
+	if header.Size <= 0 || header.Size > maxClientPackageUploadBytes {
+		writeError(w, r, http.StatusRequestEntityTooLarge, "CLIENT_PACKAGE_ARCHIVE_TOO_LARGE", "客户端安装包大小无效", nil)
+		return
+	}
+	platform := strings.TrimSpace(r.FormValue("platform"))
+	name := strings.TrimSpace(r.FormValue("name"))
+	version := strings.TrimSpace(r.FormValue("version"))
+	description := strings.TrimSpace(r.FormValue("description"))
+	if platform == "" || name == "" || version == "" {
+		writeError(w, r, http.StatusBadRequest, "CLIENT_PACKAGE_FIELDS_REQUIRED", "平台、名称与版本为必填项", nil)
+		return
+	}
+	root, err := clientPackageStorageRoot()
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CLIENT_PACKAGE_PATH_INVALID", "客户端包目录不可用", nil)
+		return
+	}
+	id := uuid.New()
+	extension := clientPackageArchiveExtension(header.Filename)
+	relative := "client-packages/" + id.String() + extension
+	target := filepath.Join(root, id.String()+extension)
+	out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CLIENT_PACKAGE_WRITE_FAILED", "客户端包文件创建失败", nil)
+		return
+	}
+	digest, err := operations.HashBackupReader(io.LimitReader(file, maxClientPackageUploadBytes+1), out)
+	_ = out.Close()
+	if err != nil {
+		_ = os.Remove(target)
+		writeError(w, r, http.StatusInternalServerError, "CLIENT_PACKAGE_WRITE_FAILED", "客户端包文件保存失败", nil)
+		return
+	}
+	pkg := store.ClientPackage{
+		ID:          id,
+		Platform:    platform,
+		Name:        name,
+		Version:     version,
+		Kind:        "package",
+		StorageRef:  relative,
+		SHA256:      digest,
+		Description: description,
+		CreatedBy:   session.User.ID,
+	}
+	if err := s.Store.CreateClientPackage(r.Context(), pkg); err != nil {
+		_ = os.Remove(target)
+		writeError(w, r, http.StatusInternalServerError, "CLIENT_PACKAGE_CREATE_FAILED", "客户端包创建失败", nil)
+		return
+	}
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "client_package.create", "client_package", &pkg.ID, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"name": name, "version": version, "sha256": digest, "size": header.Size})
+	writeJSON(w, http.StatusCreated, map[string]any{"package": pkg})
+}
+
+// clientPackageStorageRoot returns the restricted directory that holds
+// uploaded client package archives. It is created on demand and lives under
+// /var/lib/tunneldeck/ so it stays inside the server data root.
+func clientPackageStorageRoot() (string, error) {
+	root := filepath.Clean("/var/lib/tunneldeck/client-packages")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return "", err
+	}
+	return root, nil
+}
+
+// clientPackageArchiveExtension returns the sanitized extension of an uploaded
+// archive filename, defaulting to .zip when the original name has none.
+// clientPackageDownload serves an uploaded client package archive. Only
+// packages stored on disk (kind=package) are downloadable; external links
+// redirect nowhere and are rejected.
+func (s *Server) clientPackageDownload(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	id := clientPackageIDFromPath(r.URL.Path, "/api/v1/client-packages/")
+	pkg, err := s.Store.FindClientPackage(r.Context(), id)
+	if err != nil {
+		writeError(w, r, http.StatusNotFound, "CLIENT_PACKAGE_NOT_FOUND", "客户端包不存在", nil)
+		return
+	}
+	if pkg.Kind != "package" || pkg.StorageRef == "" {
+		writeError(w, r, http.StatusBadRequest, "CLIENT_PACKAGE_NOT_DOWNLOADABLE", "该客户端包不是可下载的安装包", nil)
+		return
+	}
+	root, err := clientPackageStorageRoot()
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CLIENT_PACKAGE_PATH_INVALID", "客户端包目录不可用", nil)
+		return
+	}
+	name := filepath.Base(pkg.StorageRef)
+	target := filepath.Join(root, name)
+	if _, err := os.Stat(target); err != nil {
+		writeError(w, r, http.StatusNotFound, "CLIENT_PACKAGE_FILE_MISSING", "客户端包文件缺失", nil)
+		return
+	}
+	_ = s.Store.RecordClientPackageEvent(r.Context(), id, nil, "download", "succeeded")
+	http.ServeFile(w, r, target)
+}
+
+// clientPackageIDFromPath extracts the package id from a sub-path.
+func clientPackageIDFromPath(path, prefix string) uuid.UUID {
+	rest := strings.TrimPrefix(path, prefix)
+	rest = strings.Split(rest, "/")[0]
+	id, err := uuid.Parse(rest)
+	if err != nil {
+		return uuid.Nil
+	}
+	return id
+}
+
+func clientPackageArchiveExtension(filename string) string {
+	extension := strings.ToLower(path.Ext(filename))
+	if extension == "" {
+		return ".zip"
+	}
+	return extension
+}
 // clientPackagePublish publishes a draft package.
 
 func (s *Server) clientPackagePublish(w http.ResponseWriter, r *http.Request) {

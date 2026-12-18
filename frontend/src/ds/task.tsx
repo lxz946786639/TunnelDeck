@@ -213,7 +213,7 @@ export function OperationDetail({ op }: { op: Operation }) {
           { label: "任务编号", value: <Mono>{op.id}</Mono> },
           { label: "状态", value: <OpStatusTag status={op.status} showCode /> },
           { label: "类别", value: op.category },
-          { label: "重试次数", value: op.retries ?? 0 },
+          { label: "重试次数", value: op.attempts },
           {
             label: "错误代码",
             value: op.steps.some((s) => s.status === "failed")

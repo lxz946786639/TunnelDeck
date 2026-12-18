@@ -1,10 +1,13 @@
-import { dnsOptions, pool, routes, type Values } from "../admin/configModel";
 import type { Tone } from "../ds/status";
+import type { ApiNetworkDefaults } from "../api/types";
 
-// 证书级路由/DNS策略。仅保存结构化字段，不生成或展示任何 OpenVPN 指令、CCD 原文。
+// 证书级路由/DNS 策略。仅保存结构化字段，不生成或展示任何 OpenVPN 指令、CCD 原文。
+// 模式与后端 domain.PolicyMode 对齐：full_tunnel / split_tunnel。
+export type PolicyMode = "full_tunnel" | "split_tunnel";
+
 export type Policy = {
   version: number;
-  mode: "full" | "split";
+  mode: PolicyMode;
   inherited: boolean;
   routes: string[];
   dns: string[];
@@ -18,23 +21,21 @@ export type Policy = {
   appliedAt?: string;
 };
 export type PolicyDraft = {
-  mode: "inherit" | "full" | "split";
+  mode: "inherit" | PolicyMode;
   routes: string[];
   dnsMode: "inherit" | "override";
   dns: string[];
   dhcp: boolean;
 };
-export type Defaults = { mode: "full" | "split"; routes: string[]; dns: string[] } | null;
+export type Defaults = { mode: PolicyMode; routes: string[]; dns: string[] } | null;
 export type Resolved = Pick<
   Policy,
   "mode" | "inherited" | "routes" | "dns" | "dnsInherited" | "dhcp" | "source"
 >;
 export type Check = { name: string; tone: "ok" | "warn" | "bad"; text: string; to?: string };
 
-export const approvedRoutes = routes.slice(1);
-export const approvedDns = dnsOptions.slice(1);
-export const fullDefault = "转发全部 IPv4 流量";
-export const globalPush = "全局推送默认路由与 DNS";
+export const modeTextOf = (mode: PolicyMode) =>
+  mode === "full_tunnel" ? "转发全部 IPv4 流量" : "仅转发指定网段";
 
 const octets = (s: string) => {
   const p = s.split(".");
@@ -54,24 +55,14 @@ const canonical = (v: string) => {
   const c = parseCidr(v);
   return c ? `${ip(c.start)}/${c.len}` : v.trim();
 };
-const inside = (outer: string, inner: string) => {
-  const a = parseCidr(outer),
-    b = parseCidr(inner);
-  return !!a && !!b && a.start <= b.start && b.end <= a.end;
-};
 const overlaps = (x: string, y: string) => {
   const a = parseCidr(x),
     b = parseCidr(y);
   return !!a && !!b && a.start < b.end && b.start < a.end;
 };
-const hostIn = (address: string, cidr: string) => {
-  const n = octets(address),
-    c = parseCidr(cidr);
-  return n !== null && !!c && c.start <= n && n < c.end;
-};
 
 /** 每行一个错误信息（空字符串表示通过），用于表单就地提示。 */
-export function routeErrors(list: string[]) {
+export function routeErrors(list: string[], allowed: string[] = []) {
   return list.map((raw, i) => {
     const v = raw.trim(),
       c = parseCidr(v);
@@ -83,20 +74,26 @@ export function routeErrors(list: string[]) {
     if (twin >= 0) return `与第 ${twin + 1} 行重复`;
     const near = list.slice(0, i).findIndex((x) => overlaps(x, v));
     if (near >= 0) return `与第 ${near + 1} 行重叠，请合并为一个网段`;
-    if (overlaps(pool, v)) return `与 VPN 网段 ${pool} 冲突`;
-    if (!approvedRoutes.some((a) => inside(a, v))) return "不在批准路由范围内";
+    if (allowed.length && !allowed.some((a) => containsRoute(a, v)))
+      return "不在服务端批准路由范围内";
     return "";
   });
+}
+function containsRoute(outer: string, inner: string) {
+  const a = parseCidr(outer),
+    b = parseCidr(inner);
+  return !!a && !!b && a.start <= b.start && b.end <= a.end;
 }
 export const normalize = (list: string[]) =>
   [...new Set(list.map(canonical))].sort((a, b) => parseCidr(a)!.start - parseCidr(b)!.start);
 
-export function defaultsFrom(values: Values, demo: boolean): Defaults {
-  if (!demo) return null;
+/** 由服务端网络默认值推导签发继承快照。 */
+export function defaultsFrom(defaults: ApiNetworkDefaults | null): Defaults {
+  if (!defaults) return null;
   return {
-    mode: values.defaultMode === fullDefault ? "full" : "split",
-    routes: values.route && values.route !== "未配置" ? [values.route] : [],
-    dns: [values.dns, values.secondary].filter((v) => v && v !== "未配置"),
+    mode: defaults.route_cidrs.length ? "split_tunnel" : "full_tunnel",
+    routes: [...defaults.route_cidrs],
+    dns: [...defaults.dns_servers],
   };
 }
 export function resolve(d: PolicyDraft, defaults: Defaults): Resolved | null {
@@ -105,11 +102,10 @@ export function resolve(d: PolicyDraft, defaults: Defaults): Resolved | null {
   return {
     mode,
     inherited: d.mode === "inherit",
-    routes:
-      mode === "full" ? [] : normalize(d.mode === "inherit" ? defaults!.routes : d.routes),
+    routes: mode === "full_tunnel" ? [] : normalize(d.mode === "inherit" ? defaults!.routes : d.routes),
     dns: d.dnsMode === "inherit" ? [...defaults!.dns] : [...d.dns],
     dnsInherited: d.dnsMode === "inherit",
-    dhcp: mode === "full" && d.dhcp,
+    dhcp: mode === "full_tunnel" && d.dhcp,
     source: d.mode === "inherit" && d.dnsMode === "inherit" ? "服务端默认" : "管理员设置",
   };
 }
@@ -125,12 +121,10 @@ export const draftFrom = (p?: Resolved): PolicyDraft =>
     : { mode: "inherit", routes: [], dnsMode: "inherit", dns: [], dhcp: false };
 
 export const summary = (p?: Resolved | null) =>
-  !p ? "未设置" : p.inherited ? "默认快照" : p.mode === "full" ? "全流量" : `指定网段（${p.routes.length} 个）`;
-export const modeText = (p: Resolved) =>
-  (p.mode === "full" ? "转发全部 IPv4 流量" : "仅转发指定网段") +
-  (p.inherited ? "（服务端默认快照）" : "");
+  !p ? "未设置" : p.inherited ? "默认快照" : p.mode === "full_tunnel" ? "全流量" : `指定网段（${p.routes.length} 个）`;
+export const modeText = (p: Resolved) => modeTextOf(p.mode) + (p.inherited ? "（服务端默认快照）" : "");
 export const routeText = (p: Resolved) =>
-  p.mode === "full"
+  p.mode === "full_tunnel"
     ? "IPv4 默认流量经 VPN；IPv6 行为待按客户端验证" + (p.dhcp ? "；启用 DHCP 路由兼容处理" : "")
     : p.routes.join("、") || "不额外推送业务网段，仅保留 VPN 内网可达";
 export const dnsText = (p: Resolved) =>
@@ -151,24 +145,19 @@ export function diff(prev: Resolved | undefined, next: Resolved) {
   return out.length ? out : ["与当前版本一致（仍会生成新版本记录）"];
 }
 
-type Ctx = { defaults: Defaults; values: Values; demo: boolean; scenario: string };
+type Ctx = { defaults: Defaults; allowedRoutes: string[]; allowedDns: string[] };
+/** 预检基于服务端批准范围与实际默认值，不再包含任何演示场景分支。 */
 export function precheck(d: PolicyDraft, p: Resolved | null, ctx: Ctx): Check[] {
-  const errors = d.mode === "split" ? routeErrors(d.routes).filter(Boolean) : [];
-  const conflict = p?.routes.some((r) => overlaps(pool, r)) || errors.some((e) => e.includes("VPN 网段"));
+  const errors = d.mode === "split_tunnel" ? routeErrors(d.routes, ctx.allowedRoutes).filter(Boolean) : [];
   const list: Check[] = [
     {
       name: "允许网段与 DNS",
-      tone: errors.length || (d.dnsMode === "override" && !d.dns.length) ? "bad" : "ok",
+      tone: errors.length ? "bad" : d.dnsMode === "override" && !d.dns.length ? "warn" : "ok",
       text: errors.length
-        ? errors[0]
+        ? errors.join("；")
         : d.dnsMode === "override" && !d.dns.length
           ? "覆盖 DNS 时至少选择一个批准地址"
-          : "路由与 DNS 均在批准列表内（演示数据，生产白名单待核实）",
-    },
-    {
-      name: "VPN 网段冲突",
-      tone: conflict ? "bad" : "ok",
-      text: conflict ? `存在与 VPN 网段 ${pool} 重叠的路由` : "未发现与 VPN 网段重叠的路由",
+          : "路由与 DNS 均在服务端批准列表内",
     },
   ];
   if (d.mode === "inherit" || d.dnsMode === "inherit")
@@ -182,58 +171,19 @@ export function precheck(d: PolicyDraft, p: Resolved | null, ctx: Ctx): Check[] 
         : {
             name: "服务端默认值",
             tone: "bad",
-            text: "服务端默认策略待核实，请先在网络管理确认默认值，或改为显式设置",
+            text: "服务端默认值未配置，请先在网络管理确认默认值，或改为显式设置",
             to: "/admin/network",
           },
     );
-  if (!ctx.demo)
-    list.push({
-      name: "NAT / 转发覆盖",
-      tone: "warn",
-      text: "现场 NAT 与转发配置待核实；已推送路由不等于已允许访问",
-      to: "/admin/network",
-    });
-  else if (p) {
-    const forward = ctx.values.forward === "开启";
-    const uncovered =
-      p.mode === "split" ? p.routes.filter((r) => !forward || !inside(ctx.values.destination, r)) : [];
-    const exit = forward && ctx.values.mode === "地址伪装";
-    list.push(
-      p.mode === "full"
-        ? exit
-          ? { name: "NAT / 转发覆盖", tone: "ok", text: "全流量具备演示出口地址转换覆盖" }
-          : { name: "NAT / 转发覆盖", tone: "bad", text: "全流量缺少可用出口转发或地址转换", to: "/admin/network" }
-        : uncovered.length
-          ? { name: "NAT / 转发覆盖", tone: "bad", text: "以下路由未被转发覆盖：" + uncovered.join("、"), to: "/admin/network" }
-          : { name: "NAT / 转发覆盖", tone: "ok", text: p.routes.length ? "推送网段均在批准转发范围内" : "未推送业务网段，无需额外覆盖" },
-    );
-  }
-  list.push(
-    ctx.scenario === "conflict" || (ctx.demo && ctx.values.push === globalPush)
-      ? {
-          name: "全局强制推送",
-          tone: "bad",
-          text: "服务配置存在全局路由/DNS推送，会与证书级策略冲突",
-          to: "/admin/service",
-        }
-      : ctx.demo
-        ? { name: "全局强制推送", tone: "ok", text: "未发现冲突" }
-        : { name: "全局强制推送", tone: "warn", text: "现场全局推送配置待核实", to: "/admin/service" },
-    ctx.scenario === "phase0"
-      ? {
-          name: "目标版本 / 客户端验证",
-          tone: "bad",
-          text: "阶段 0 能力（OpenVPN 2.7.10 按证书下发路由/DNS）尚未验证，暂停签发",
-        }
-      : {
-          name: "目标版本 / 客户端验证",
-          tone: "warn",
-          text: "演示视为阶段 0 已通过；目标客户端实收表现待验证",
-        },
-  );
+  list.push({
+    name: "NAT / 转发覆盖",
+    tone: "warn",
+    text: "推送路由不等于已允许访问；请确认 NAT 与转发已按批准范围配置",
+    to: "/admin/network",
+  });
   if (p && p.dns.length)
     list.push(
-      p.mode === "full" || p.dns.every((a) => p.routes.some((r) => hostIn(a, r)))
+      p.mode === "full_tunnel" || p.dns.every((a) => p.routes.some((r) => containsRoute(r, a + "/32")))
         ? { name: "DNS 可达性", tone: "ok", text: "所选 DNS 流量将经 VPN" }
         : { name: "DNS 可达性", tone: "warn", text: "所选 DNS 不在推送路由内，客户端将经本地网络访问（待验证）" },
     );

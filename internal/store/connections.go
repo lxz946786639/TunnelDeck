@@ -12,27 +12,32 @@ import (
 
 // VPNSession mirrors one row of the vpn_sessions table.
 type VPNSession struct {
-	ID           uuid.UUID  `json:"id"`
-	DeviceID     *uuid.UUID `json:"device_id,omitempty"`
+	ID            uuid.UUID  `json:"id"`
+	DeviceID      *uuid.UUID `json:"device_id,omitempty"`
 	CertificateID *uuid.UUID `json:"certificate_id,omitempty"`
-	ServerEpoch  string     `json:"server_epoch"`
-	ConnectionID string     `json:"connection_id"`
-	CommonName   string     `json:"common_name"`
-	SourceIP     string     `json:"source_ip,omitempty"`
-	VPNIP        string     `json:"vpn_ip,omitempty"`
-	StartedAt    *time.Time `json:"started_at,omitempty"`
-	EndedAt      *time.Time `json:"ended_at,omitempty"`
+	ServerEpoch   string     `json:"server_epoch"`
+	ConnectionID  string     `json:"connection_id"`
+	CommonName    string     `json:"common_name"`
+	SourceIP      string     `json:"source_ip,omitempty"`
+	VPNIP         string     `json:"vpn_ip,omitempty"`
+	StartedAt     *time.Time `json:"started_at,omitempty"`
+	EndedAt       *time.Time `json:"ended_at,omitempty"`
 	LastSampledAt *time.Time `json:"last_sampled_at,omitempty"`
-	BytesIn      int64      `json:"bytes_in"`
-	BytesOut     int64      `json:"bytes_out"`
-	EndReason    string     `json:"end_reason,omitempty"`
-	Source       string     `json:"source"`
-	Confidence   string     `json:"confidence"`
+	BytesIn       int64      `json:"bytes_in"`
+	BytesOut      int64      `json:"bytes_out"`
+	EndReason     string     `json:"end_reason,omitempty"`
+	Source        string     `json:"source"`
+	Confidence    string     `json:"confidence"`
 }
 
 // UpsertVPNSession inserts or updates a session snapshot from the agent.
+// The database returned ID is deliberately used for the traffic sample: the
+// collector generates a new random ID on every poll, while the unique session
+// key is (server_epoch, connection_id). Using the input ID would violate the
+// traffic_samples foreign key for every reconnect of an existing session.
 func (s *Store) UpsertVPNSession(ctx context.Context, session VPNSession) error {
-	_, err := s.DB.ExecContext(ctx, `
+	var persistedID uuid.UUID
+	err := s.DB.QueryRowContext(ctx, `
 		INSERT INTO vpn_sessions(
 			id, device_id, certificate_id, server_epoch, connection_id, common_name,
 			source_ip, vpn_ip, started_at, last_sampled_at, bytes_in, bytes_out, source, confidence)
@@ -42,12 +47,21 @@ func (s *Store) UpsertVPNSession(ctx context.Context, session VPNSession) error 
 			bytes_in = EXCLUDED.bytes_in,
 			bytes_out = EXCLUDED.bytes_out,
 			source_ip = EXCLUDED.source_ip,
-			vpn_ip = EXCLUDED.vpn_ip`,
+			vpn_ip = EXCLUDED.vpn_ip
+		RETURNING id`,
 		session.ID, session.DeviceID, session.CertificateID, session.ServerEpoch,
 		session.ConnectionID, session.CommonName, session.SourceIP, session.VPNIP,
 		session.StartedAt, session.LastSampledAt, session.BytesIn, session.BytesOut,
-		session.Source, session.Confidence)
-	return err
+		session.Source, session.Confidence).Scan(&persistedID)
+	if err != nil {
+		return err
+	}
+	if session.LastSampledAt != nil {
+		if err := s.UpsertTrafficSample(ctx, persistedID, *session.LastSampledAt, session.BytesIn, session.BytesOut, session.ServerEpoch); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // EndVPNSession marks a session as ended.
@@ -110,34 +124,6 @@ func (s *Store) scanSessions(rows *sql.Rows) ([]VPNSession, error) {
 	return result, rows.Err()
 }
 
-// TrafficSummary aggregates bytes for a time window.
-type TrafficSummary struct {
-	Window   string `json:"window"`
-	BytesIn  int64  `json:"bytes_in"`
-	BytesOut int64  `json:"bytes_out"`
-	Sessions int    `json:"sessions"`
-}
-
-// TrafficSummaryStats returns traffic totals for the given window.
-func (s *Store) TrafficSummaryStats(ctx context.Context, window string) (TrafficSummary, error) {
-	interval := "24 hours"
-	switch window {
-	case "week":
-		interval = "7 days"
-	case "month":
-		interval = "30 days"
-	}
-	var summary TrafficSummary
-	err := s.DB.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(bytes_in), 0), COALESCE(SUM(bytes_out), 0), COUNT(*)
-		FROM vpn_sessions
-		WHERE COALESCE(started_at, last_sampled_at) >= now() - ($1 || ' days')::interval`,
-		map[string]string{"24 hours": "1", "7 days": "7", "30 days": "30"}[interval]).
-		Scan(&summary.BytesIn, &summary.BytesOut, &summary.Sessions)
-	summary.Window = window
-	return summary, err
-}
-
 // RecordConnectionEvent appends an event to the connection event log.
 func (s *Store) RecordConnectionEvent(ctx context.Context, sessionID uuid.UUID, eventKey, eventType string, eventAt time.Time, source, confidence string, payload any) error {
 	body, _ := json.Marshal(payload)
@@ -148,7 +134,6 @@ func (s *Store) RecordConnectionEvent(ctx context.Context, sessionID uuid.UUID, 
 		uuid.New(), sessionID, eventKey, eventType, eventAt, source, confidence, body)
 	return err
 }
-
 
 // FindLatestSessionByCN returns the most recent session for a common name,
 // used to associate hook events with the snapshot-tracked session.
@@ -181,4 +166,24 @@ func (s *Store) EndSessionByCN(ctx context.Context, cn, reason string) error {
 		cn, reason)
 	return err
 }
+
 var _ = errors.Is
+
+// UpsertTrafficSample persists one aggregate snapshot for an existing session.
+// Sampling is idempotent per session and second, so collector retries cannot
+// create duplicate aggregate points.
+func (s *Store) UpsertTrafficSample(ctx context.Context, sessionID uuid.UUID, sampledAt time.Time, bytesIn, bytesOut int64, epoch string) error {
+	if sampledAt.IsZero() {
+		sampledAt = time.Now().UTC()
+	}
+	sampledAt = sampledAt.UTC().Truncate(time.Second)
+	_, err := s.DB.ExecContext(ctx, `
+		INSERT INTO traffic_samples(id, session_id, sampled_at, bytes_in, bytes_out, epoch)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		ON CONFLICT (session_id, sampled_at) DO UPDATE SET
+			bytes_in = EXCLUDED.bytes_in,
+			bytes_out = EXCLUDED.bytes_out,
+			epoch = EXCLUDED.epoch`,
+		uuid.New(), sessionID, sampledAt, bytesIn, bytesOut, epoch)
+	return err
+}

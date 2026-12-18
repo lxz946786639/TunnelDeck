@@ -1,15 +1,12 @@
-import Contact from "../Contact";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronDown, Download, ExternalLink, Package } from "lucide-react";
 import { Button, Card, CardHeader, PageHeader, Tabs } from "../../ds/primitives";
-import { Bytes, DemoBadge } from "../../ds/status";
-import { useToast } from "../../ds/overlay";
+import { EmptyState } from "../../ds/feedback";
 import { Link } from "../../lib/router";
 import { fmtDate } from "../../lib/format";
-import { record, type Client } from "../../state/system";
-import { useSession } from "../../state/session";
-import { EmptyState } from "../../ds/feedback";
+import Contact from "../Contact";
 import { clientDownloads } from "../portalApi";
+import type { ApiClientPackage } from "../../api/types";
 
 type P = "win" | "mac" | "mobile";
 const guides: Record<P, string[]> = {
@@ -61,26 +58,24 @@ const faqs = [
 ];
 
 export default function Help() {
-  const toast = useToast();
-  const { session } = useSession();
-  const clients = clientDownloads();
-  function get(p: Client) {
-    if (!session || !clientDownloads().some((c) => c.id === p.id)) return;
-    record(
-      session.login,
-      p.kind === "package" ? "安装包下载" : "外链获取",
-      p.platform + " · " + p.version,
-      `${p.id} · 摘要 ${p.sha.slice(0, 10)}… · ${p.size ? p.size + " 字节" : "HTTPS 链接"}`,
-      "演示请求",
-      "我的 VPN",
-    );
-    toast({
-      tone: "info",
-      title: p.kind === "package" ? "原型：未下载真实安装包" : "原型：未访问外部链接",
-      desc: "已记录获取请求的元数据。",
-    });
-  }
   const [tab, setTab] = useState<P>("win");
+  const [clients, setClients] = useState<ApiClientPackage[] | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let alive = true;
+    clientDownloads()
+      .then((items) => {
+        if (alive) setClients(items);
+      })
+      .catch((cause) => {
+        if (alive) setError(cause instanceof Error ? cause.message : "客户端列表读取失败");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   return (
     <>
       <PageHeader
@@ -89,53 +84,59 @@ export default function Help() {
       />
 
       <Card className="mb-4">
-        <CardHeader title="客户端下载" desc="仅显示管理员已发布的版本" extra={<DemoBadge />} />
-        <ul className="divide-y divide-line">
-          {!clients.length && (
-            <li>
-              <EmptyState compact title="暂无已发布客户端" />
-            </li>
-          )}
-          {clients.map((p) => (
-            <li key={p.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
-              <span className="flex size-9 items-center justify-center rounded-md bg-unk-soft text-ink-2">
-                {p.kind === "package" ? (
-                  <Package className="size-4" />
-                ) : (
-                  <ExternalLink className="size-4" />
-                )}
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium">{p.name}</p>
-                <p className="text-xs text-ink-3">
-                  {p.platform} · {p.version} · 发布于 {fmtDate(p.publishedAt)}
-                  {p.kind === "package" && p.size && (
-                    <>
-                      {" "}
-                      · <Bytes value={p.size} />
-                    </>
+        <CardHeader title="客户端下载" desc="仅显示管理员已发布的版本" />
+        {error ? (
+          <div className="p-4 text-sm text-bad">{error}</div>
+        ) : clients === null ? (
+          <div className="p-4">
+            <EmptyState compact title="加载中…" />
+          </div>
+        ) : (
+          <ul className="divide-y divide-line">
+            {!clients.length && (
+              <li>
+                <EmptyState compact title="暂无已发布客户端" />
+              </li>
+            )}
+            {clients.map((p) => (
+              <li key={p.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                <span className="flex size-9 items-center justify-center rounded-md bg-unk-soft text-ink-2">
+                  {p.kind === "package" ? (
+                    <Package className="size-4" />
+                  ) : (
+                    <ExternalLink className="size-4" />
                   )}
-                </p>
-                <p className="mt-1 text-sm text-ink-2 break-words">{p.description}</p>
-                <p className="mt-1 break-all font-mono text-xs text-ink-2">SHA-256 · {p.sha}</p>
-                {p.kind === "link" && <p className="mt-1 break-all text-xs text-brand">{p.url}</p>}
-              </div>
-              {p.kind === "package" ? (
-                <Button size="sm" icon={<Download className="size-3.5" />} onClick={() => get(p)}>
-                  下载
-                </Button>
-              ) : (
-                <Button
-                  size="sm"
-                  icon={<ExternalLink className="size-3.5" />}
-                  onClick={() => get(p)}
-                >
-                  打开链接
-                </Button>
-              )}
-            </li>
-          ))}
-        </ul>
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium">{p.name}</p>
+                  <p className="text-xs text-ink-3">
+                    {p.platform} · {p.version} · 发布于 {fmtDate(p.published_at)}
+                  </p>
+                  <p className="mt-1 text-sm text-ink-2 break-words">{p.description}</p>
+                  {p.sha256 && (
+                    <p className="mt-1 break-all font-mono text-xs text-ink-2">SHA-256 · {p.sha256}</p>
+                  )}
+                  {p.kind === "link" && p.external_url && (
+                    <p className="mt-1 break-all text-xs text-brand">{p.external_url}</p>
+                  )}
+                </div>
+                {p.kind === "package" ? (
+                  <a href={p.storage_ref ? "/api/v1/client-packages/" + p.id + "/download" : undefined}>
+                    <Button size="sm" icon={<Download className="size-3.5" />}>
+                      下载
+                    </Button>
+                  </a>
+                ) : p.external_url ? (
+                  <a href={p.external_url} target="_blank" rel="noreferrer">
+                    <Button size="sm" icon={<ExternalLink className="size-3.5" />}>
+                      打开链接
+                    </Button>
+                  </a>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
       </Card>
 
       <Card className="mb-4">

@@ -1,6 +1,6 @@
 import { useSession } from "../state/session";
 import { useToast } from "../ds/overlay";
-import { DemoBadge } from "../ds/status";
+
 import PasswordForm from "../shared/PasswordForm";
 import AuthFrame from "./AuthFrame";
 
@@ -9,7 +9,9 @@ export default function ChangePasswordPage() {
   const toast = useToast();
   return (
     <AuthFrame
-      tools={<DemoBadge />}
+
+      tools={<span />}
+
       title="首次登录，请修改密码"
       description={<>{session?.login} · 设置新密码后才能继续</>}
     >

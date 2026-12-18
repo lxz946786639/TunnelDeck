@@ -143,6 +143,22 @@ func (s *Store) SetUserState(ctx context.Context, id uuid.UUID, state domain.Acc
 	return err
 }
 
+// MarkAccountExpirePending records that expiry cleanup has started but has not
+// completed. Keeping this state out of the normal expired/active selection lets
+// the worker retry after a partial PKI, CRL or disconnect failure without
+// repeatedly selecting already-completed accounts.
+func (s *Store) MarkAccountExpirePending(ctx context.Context, id uuid.UUID) (bool, error) {
+	result, err := s.DB.ExecContext(ctx, `
+		UPDATE users SET state = 'expiring', updated_at = now()
+		WHERE id = $1 AND state IN ('active', 'first_login', 'expiring')
+		  AND valid_until IS NOT NULL AND valid_until <= now()`, id)
+	if err != nil {
+		return false, err
+	}
+	affected, err := result.RowsAffected()
+	return affected > 0, err
+}
+
 // UpdateUserAccount changes editable account attributes. It never touches the
 // password hash; password rotation goes through SetPassword.
 func (s *Store) UpdateUserAccount(ctx context.Context, id uuid.UUID, displayName string, role domain.Role, validUntil *time.Time, note string) error {
@@ -469,3 +485,73 @@ func (s *Store) ListOperations(ctx context.Context, limit int) ([]domain.Operati
 }
 
 func IsNotFound(err error) bool { return errors.Is(err, sql.ErrNoRows) }
+
+// ExpiringAccounts returns accounts whose validity window has passed. The
+// worker uses this to disable accounts and revoke every certificate they own.
+func (s *Store) ExpiringAccounts(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id FROM users
+		WHERE state IN ('active', 'first_login', 'expiring')
+		  AND valid_until IS NOT NULL AND valid_until <= now()
+		ORDER BY valid_until, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]uuid.UUID, 0)
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		result = append(result, id)
+	}
+	return result, rows.Err()
+}
+
+// DeviceCertificates returns active or expiring certificates owned by a user.
+func (s *Store) DeviceCertificates(ctx context.Context, userID uuid.UUID) ([]domain.Certificate, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT c.id, c.device_id, c.common_name, c.serial, c.fingerprint, c.state,
+			c.not_before, c.not_after, c.issued_at, c.renewed_from_id, c.revoked_at,
+			c.issued_policy_revision_id, c.config_ready, c.operation_id, c.metadata
+		FROM certificates c JOIN devices d ON d.id = c.device_id
+		WHERE d.user_id = $1 AND d.deleted_at IS NULL
+			AND c.state IN ('valid', 'expiring', 'expired')
+		ORDER BY c.issued_at, c.id`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]domain.Certificate, 0)
+	for rows.Next() {
+		var cert domain.Certificate
+		var state string
+		var metadata []byte
+		if err := rows.Scan(&cert.ID, &cert.DeviceID, &cert.CommonName, &cert.Serial,
+			&cert.Fingerprint, &state, &cert.NotBefore, &cert.NotAfter, &cert.IssuedAt,
+			&cert.RenewedFromID, &cert.RevokedAt, &cert.IssuedPolicyRevisionID,
+			&cert.ConfigReady, &cert.OperationID, &metadata); err != nil {
+			return nil, err
+		}
+		cert.State = domain.CertificateState(state)
+		_ = metadata
+		result = append(result, cert)
+	}
+	return result, rows.Err()
+}
+
+// ActiveSessionsForUser returns open sessions belonging to a user's devices.
+func (s *Store) ActiveSessionsForUser(ctx context.Context, userID uuid.UUID) ([]VPNSession, error) {
+	return s.ListUserSessions(ctx, userID, 100)
+}
+
+// SetDeviceStateForUser disables all non-deleted devices owned by a user. It is
+// used when an account's validity period has ended.
+func (s *Store) SetDeviceStateForUser(ctx context.Context, userID uuid.UUID, state domain.DeviceState) error {
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE devices SET state = $2, disabled_at = CASE WHEN $2 = 'disabled' THEN now() ELSE NULL END,
+			config_ready = CASE WHEN $2 = 'disabled' THEN false ELSE config_ready END
+		WHERE user_id = $1 AND deleted_at IS NULL`, userID, state)
+	return err
+}

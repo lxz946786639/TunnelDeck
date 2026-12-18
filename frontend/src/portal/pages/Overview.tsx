@@ -1,41 +1,41 @@
 import { ArrowRight, Wifi, WifiOff } from "lucide-react";
 import { Card, CardHeader, DescList, Mono } from "../../ds/primitives";
-import { Bytes, Freshness, Tag, accountStatusMeta, DemoBadge } from "../../ds/status";
+import { Bytes, Freshness, Tag, accountStatusMeta } from "../../ds/status";
 import { Banner, EmptyState, ErrorState, LoadingBlock, Skeleton } from "../../ds/feedback";
 import { Link } from "../../lib/router";
 import { TZ_LABEL, daysUntil, fmtDateTime, fmtDuration } from "../../lib/format";
-import { useProtoState } from "../../state/proto";
+
 import { useSession } from "../../state/session";
-import { waiting } from "../../state/fleet";
-import { unavailable } from "../portalApi";
+
 import Contact from "../Contact";
-import { myConnections, myProfile, MAX_DEVICES } from "../portalApi";
+
 import { usePortal } from "../store";
 import { CertTag, PlatformIcon, expiryText } from "./Devices";
+import type { PortalDevice } from "../store";
 
 export default function Overview() {
   const { session } = useSession();
-  const { state, setState } = useProtoState();
+
   const personal = usePortal();
-  const { stale, sample: statusAt } = personal;
-  const devices = state === "empty" ? [] : personal.devices,
-    requests = state === "empty" ? [] : personal.requests;
-  const me = myProfile(session!);
-  const conns = state === "empty" ? [] : myConnections(session!);
+  const { stale, sample: statusAt, error: loadError } = personal;
+  const devices: PortalDevice[] = personal.devices;
+  const requests = personal.requests;
+  const me = { login: session!.login, displayName: session!.displayName, status: "active" as const };
+  const conns = personal.sessions;
   const live = conns.find((c) => !c.endedAt);
   const liveDev = live && devices.find((d) => d.id === live.deviceId);
-  const active = devices.filter((d) => d.certStatus !== "revoked");
+  const active = devices.filter((d) => d.state !== "disabled" && !d.unissued && !d.failed);
   const expiringSoon = active.filter((d) => d.notAfter && daysUntil(d.notAfter) <= 30);
   const recent = conns.filter((c) => Date.parse(c.startedAt) >= Date.now() - 7 * 86400000);
-  const usable = active.filter((d) => !unavailable(session!, d.id));
+  const usable = active.filter((d) => d.config_ready);
   const online = new Set(conns.filter((c) => !c.endedAt).map((c) => c.deviceId)).size;
-  const pending = requests.filter(waiting);
+  const pending = requests.filter((r) => r.status === "pending");
   const reserved = pending.filter((t) => t.kind === "new_device").length;
   const monthIn = recent.reduce((s, c) => s + c.bytesIn, 0);
   const monthOut = recent.reduce((s, c) => s + c.bytesOut, 0);
   const am = accountStatusMeta[me.status];
-  const loading = state === "loading";
-  const error = state === "error";
+  const loading = personal.stale;
+  const error = !!personal.error;
 
   return (
     <>
@@ -48,7 +48,7 @@ export default function Overview() {
         !error &&
         expiringSoon.map((d) => {
           const req = requests.find(
-            (r) => r.deviceId === d.id && r.kind === "reissue" && waiting(r),
+            (r) => r.deviceId === d.id && r.kind === "reissue" && r.status === "pending",
           );
           return (
             <Banner
@@ -88,19 +88,14 @@ export default function Overview() {
           <ErrorState
             compact
             title="无法获取连接状态"
-            requestId="req-91a0c3fe"
-            onRetry={() => setState("normal")}
+            onRetry={() => void personal.refresh()}
           />
         ) : (
           <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center">
             <span
               className={
                 "flex size-12 shrink-0 items-center justify-center rounded-full " +
-                (stale
-                  ? "bg-unk-soft text-unk"
-                  : live
-                    ? "bg-ok-soft text-ok"
-                    : "bg-unk-soft text-ink-3")
+                (stale ? "bg-unk-soft text-unk" : live ? "bg-ok-soft text-ok" : "bg-unk-soft text-ink-3")
               }
             >
               {live && !stale ? <Wifi className="size-6" /> : <WifiOff className="size-6" />}
@@ -139,20 +134,12 @@ export default function Overview() {
       {!loading && !error && (
         <Card className="mb-4 grid grid-cols-2 gap-y-5 py-5 sm:grid-cols-4">
           {[
-            [
-              "VPN 可用性",
-              !usable.length ? "暂无可用设备" : stale ? "未知" : "可用",
-              "/portal/devices",
-            ],
+            ["VPN 可用性", !usable.length ? "暂无可用设备" : stale ? "未知" : "可用", "/portal/devices"],
             ["在线设备", stale ? "未知" : online + " 台", "/portal/devices"],
             ["设备名额（含预占）", `${active.length + reserved} / 3`, "/portal/devices"],
             ["待处理申请", pending.length + " 项", "/portal/devices?requests"],
           ].map(([label, value, to]) => (
-            <Link
-              key={label}
-              to={to}
-              className="border-line px-4 even:border-l hover:text-brand sm:not-first:border-l"
-            >
+            <Link key={label} to={to} className="border-line px-4 even:border-l hover:text-brand sm:not-first:border-l">
               <p className="text-xs text-ink-3">{label}</p>
               <p className="mt-1 text-lg font-semibold">{value}</p>
             </Link>
@@ -176,13 +163,7 @@ export default function Overview() {
                 cols={1}
                 items={[
                   { label: "登录名", value: <Mono>{me.login}</Mono> },
-                  {
-                    label: "账号类型",
-                    value:
-                      me.accountType === "temp"
-                        ? `临时账号 · ${fmtDateTime(me.expiresAt)} 到期`
-                        : "长期账号",
-                  },
+                  { label: "账号类型", value: "长期账号" },
                   {
                     label: "账号状态",
                     value: (
@@ -203,7 +184,7 @@ export default function Overview() {
         <Card>
           <CardHeader
             title="设备与证书"
-            desc={`已占用 ${active.length + reserved} / ${MAX_DEVICES} 个设备名额`}
+            desc={`已登记 ${active.length + reserved} 个设备`}
             extra={
               <Link to="/portal/devices" className="text-sm text-brand hover:underline">
                 管理
@@ -213,8 +194,8 @@ export default function Overview() {
           {loading ? (
             <LoadingBlock rows={3} />
           ) : error ? (
-            <ErrorState compact onRetry={() => setState("normal")} />
-          ) : state === "empty" || !devices.length ? (
+            <ErrorState compact onRetry={() => void personal.refresh()} />
+          ) : !devices.length ? (
             <EmptyState compact title="还没有设备" />
           ) : (
             <ul className="divide-y divide-line">
@@ -222,10 +203,7 @@ export default function Overview() {
                 <li key={d.id} className="flex items-center gap-3 px-4 py-2.5">
                   <PlatformIcon p={d.platform} className="size-4 shrink-0 text-ink-3" />
                   <div className="min-w-0 flex-1">
-                    <Link
-                      className="block truncate text-sm text-brand"
-                      to={"/portal/devices/" + d.id}
-                    >
+                    <Link className="block truncate text-sm text-brand" to={"/portal/devices/" + d.id}>
                       {d.name}
                     </Link>
                     <p className="truncate text-xs text-ink-3">{expiryText(d)}</p>
@@ -238,28 +216,22 @@ export default function Overview() {
         </Card>
 
         <Card>
-          <CardHeader title="近 7 天流量" desc={TZ_LABEL} extra={<DemoBadge />} />
+          <CardHeader title="近 7 天流量" desc={TZ_LABEL} extra={<span className="text-xs text-ink-3">本人真实数据</span>} />
           {loading ? (
             <LoadingBlock rows={3} />
           ) : error ? (
-            <ErrorState compact onRetry={() => setState("normal")} />
+            <ErrorState compact onRetry={() => void personal.refresh()} />
           ) : (
             <div className="grid grid-cols-2 gap-3 p-4">
               <div className="rounded-md bg-subtle p-3">
                 <p className="text-xs text-ink-3">下行（接收）</p>
-                <p className="mt-1 text-xl font-semibold">
-                  {state === "empty" ? "0 B" : <Bytes value={monthIn} />}
-                </p>
+                <p className="mt-1 text-xl font-semibold">{<Bytes value={monthIn} />}</p>
               </div>
               <div className="rounded-md bg-subtle p-3">
                 <p className="text-xs text-ink-3">上行（发送）</p>
-                <p className="mt-1 text-xl font-semibold">
-                  {state === "empty" ? "0 B" : <Bytes value={monthOut} />}
-                </p>
+                <p className="mt-1 text-xl font-semibold">{<Bytes value={monthOut} />}</p>
               </div>
-              <p className="col-span-2 text-xs text-ink-3">
-                共 {recent.length} 次连接 · 悬停数值查看精确字节数
-              </p>
+              <p className="col-span-2 text-xs text-ink-3">共 {recent.length} 次连接 · 悬停数值查看精确字节数</p>
             </div>
           )}
         </Card>
@@ -269,10 +241,7 @@ export default function Overview() {
         <CardHeader
           title="最近连接"
           extra={
-            <Link
-              to="/portal/history"
-              className="inline-flex items-center gap-1 text-sm text-brand hover:underline"
-            >
+            <Link to="/portal/history" className="inline-flex items-center gap-1 text-sm text-brand hover:underline">
               全部记录 <ArrowRight className="size-3.5" />
             </Link>
           }
@@ -280,7 +249,7 @@ export default function Overview() {
         {loading ? (
           <LoadingBlock rows={3} />
         ) : error ? (
-          <ErrorState compact onRetry={() => setState("normal")} />
+          <ErrorState compact onRetry={() => void personal.refresh()} />
         ) : conns.length === 0 ? (
           <EmptyState compact title="暂无连接记录" desc="首次连接后会显示在这里" />
         ) : (
@@ -288,18 +257,14 @@ export default function Overview() {
             {conns.slice(0, 3).map((c) => {
               const d = devices.find((x) => x.id === c.deviceId);
               return (
-                <li
-                  key={c.id}
-                  className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 text-sm"
-                >
+                <li key={c.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 text-sm">
                   <span className="w-28 truncate">{d?.name}</span>
                   <span className="text-ink-2">{fmtDateTime(c.startedAt)}</span>
                   <span className="text-ink-3">
                     {c.endedAt
                       ? fmtDuration(
                           Math.round(
-                            (new Date(c.endedAt).getTime() - new Date(c.startedAt).getTime()) /
-                              1000,
+                            (new Date(c.endedAt).getTime() - new Date(c.startedAt).getTime()) / 1000,
                           ),
                         )
                       : stale

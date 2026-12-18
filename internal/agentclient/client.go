@@ -78,3 +78,19 @@ func (c Client) ApplyNetworkConfig(ctx context.Context, requestID string, payloa
 func (c Client) ApplyServerConfig(ctx context.Context, requestID string, payload map[string]any) (any, error) {
 	return c.call(ctx, requestID, "ApplyServerConfig", payload)
 }
+
+// ReadRecentLogs returns bounded, masked entries from the agent's allowlisted
+// OpenVPN log files.
+func (c Client) ReadRecentLogs(ctx context.Context, requestID string, payload map[string]any) (any, error) {
+	return c.call(ctx, requestID, "ReadRecentLogs", payload)
+}
+
+// RunPredefinedDiagnostic executes one fixed read-only diagnostic check.
+func (c Client) RunPredefinedDiagnostic(ctx context.Context, requestID, check string) (any, error) {
+	return c.call(ctx, requestID, "RunPredefinedDiagnostic", map[string]string{"check": check})
+}
+
+// RestartOpenVPN asks the agent to restart its managed OpenVPN process.
+func (c Client) RestartOpenVPN(ctx context.Context, requestID string) (any, error) {
+	return c.call(ctx, requestID, "RestartOpenVPN", map[string]any{})
+}
