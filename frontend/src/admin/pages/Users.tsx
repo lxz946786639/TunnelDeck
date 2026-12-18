@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { uuid } from "../../lib/uuid";
 import { FileUp, UserPlus, ShieldCheck, ArrowUpRight } from "lucide-react";
 import {
   Button,
@@ -44,7 +45,7 @@ const API_MODE = import.meta.env.VITE_API_MODE === "true" && import.meta.env.VIT
 const username = /^[A-Za-z][A-Za-z0-9._-]{1,31}$/;
 const future = (days = 7) => new Date(Date.now() + days * 86400000).toISOString();
 const blank = (): Account => ({
-  id: crypto.randomUUID(),
+  id: uuid(),
   login: "",
   displayName: "",
   role: "user",

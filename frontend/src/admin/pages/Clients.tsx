@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { uuid } from "../../lib/uuid";
 import { Plus, Package, ExternalLink } from "lucide-react";
 import {
   Button,
@@ -55,7 +56,7 @@ export default function Clients() {
     ticket.current++;
     edit(
       c || {
-        id: crypto.randomUUID(),
+        id: uuid(),
         name: "",
         version: "",
         platform: "Windows",
@@ -85,12 +86,17 @@ export default function Clients() {
       return warn("请选择有效安装包或 ZIP，大小不超过 128 MiB。");
     loading(true);
     try {
-      const buffer = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-      if (ticket.current === id)
-        patch({
-          size: file.size,
-          sha: Array.from(new Uint8Array(buffer), (n) => n.toString(16).padStart(2, "0")).join(""),
-        });
+      const arrayBuffer = await file.arrayBuffer();
+      if (typeof crypto !== "undefined" && crypto.subtle) {
+        const buffer = await crypto.subtle.digest("SHA-256", arrayBuffer);
+        if (ticket.current === id)
+          patch({
+            size: file.size,
+            sha: Array.from(new Uint8Array(buffer), (n) => n.toString(16).padStart(2, "0")).join(""),
+          });
+      } else if (ticket.current === id) {
+        patch({ size: file.size, sha: "" });
+      }
     } catch {
       if (ticket.current === id) warn("无法计算文件摘要，请重新选择。");
     } finally {

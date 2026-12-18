@@ -1,4 +1,5 @@
 import { useSyncExternalStore, type SetStateAction } from "react";
+import { uuid } from "../lib/uuid";
 import { ago, users, publishedClients, type User } from "../data/mock";
 
 // 当前浏览器标签页内的原型状态，不保存凭据、原始日志或安装包内容。
@@ -128,7 +129,7 @@ export function record(
   result = "成功",
   source = "管理台",
   operation?: string,
-  request = "req-" + crypto.randomUUID().slice(0, 12),
+  request = "req-" + uuid().slice(0, 12),
 ) {
   const row = {
     actor,

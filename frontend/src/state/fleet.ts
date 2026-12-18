@@ -6,6 +6,7 @@ import {
   type DeviceRequest,
   type Device,
 } from "../data/mock";
+import { uuid } from "../lib/uuid";
 import { fmtDateTime } from "../lib/format";
 import { demoSessions } from "../admin/vpn";
 import { localList } from "./system";
@@ -24,13 +25,13 @@ export type Asset = Device & {
   configReady?: boolean;
   memo?: string;
 };
-export const serial = () => crypto.randomUUID().slice(-12).toUpperCase().match(/../g)!.join(":");
+export const serial = () => uuid().slice(-12).toUpperCase().match(/../g)!.join(":");
 export const newAsset = (userId: string, name: string, platform: Device["platform"]): Asset => ({
   userId,
   name,
   platform,
-  id: crypto.randomUUID(),
-  certCN: "td-dev-" + crypto.randomUUID().slice(0, 8),
+  id: uuid(),
+  certCN: "td-dev-" + uuid().slice(0, 8),
   certSerial: "",
   certStatus: "pending",
   notAfter: "",

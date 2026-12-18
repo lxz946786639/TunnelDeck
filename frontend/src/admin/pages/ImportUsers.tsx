@@ -1,4 +1,5 @@
 import Papa from "papaparse";
+import { uuid } from "../../lib/uuid";
 import { useState } from "react";
 import { Button, Select, Checkbox } from "../../ds/primitives";
 import { Modal } from "../../ds/overlay";
@@ -75,7 +76,7 @@ export default function ImportUsers({ close, reset }: { close: () => void; reset
     freeze(rows);
     reset();
     const batch: Account[] = good.map((x) => ({
-      id: crypto.randomUUID(),
+      id: uuid(),
       login: x.login,
       displayName: x.name,
       role: x.role as Account["role"],
