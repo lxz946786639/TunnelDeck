@@ -71,7 +71,7 @@ services:
   tunneldeck-openvpn:
     build:
       context: .
-      dockerfile: Dockerfile.tunneldeck-openvpn
+      dockerfile: deploy/Dockerfile.tunneldeck-openvpn
     image: tunneldeck-openvpn:local
     container_name: tunneldeck-openvpn
     restart: unless-stopped
