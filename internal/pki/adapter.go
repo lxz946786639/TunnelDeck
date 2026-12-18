@@ -96,7 +96,7 @@ func parseSerialFingerprint(output, cn string) (serial, fingerprint string, ok b
 
 func validateArgs(args []string) error {
 	for _, arg := range args {
-		if strings.ContainsAny(arg, "\\r\\n") || arg == "" {
+		if strings.ContainsFunc(arg, func(r rune) bool { return r < 32 || r == 127 }) || arg == "" {
 			return errors.New("invalid PKI argument")
 		}
 	}
