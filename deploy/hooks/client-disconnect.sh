@@ -4,7 +4,12 @@
 set -eu
 
 SPOOL_DIR="${TUNNELDECK_HOOK_SPOOL:-/run/tunneldeck/hooks}"
-mkdir -p "$SPOOL_DIR" 2>/dev/null || true
+# The shared volume root is created by the agent (root); the unprivileged
+# OpenVPN user cannot create files inside it. Fall back to /tmp so the hook
+# never fails the connection when the spool is not writable.
+if ! mkdir -p "$SPOOL_DIR" 2>/dev/null || [ ! -w "$SPOOL_DIR" ]; then
+  SPOOL_DIR=/tmp
+fi
 
 COMMON_NAME="${common_name:-}"
 UNIX_TIME="${time_created:-$(date +%s)}"
