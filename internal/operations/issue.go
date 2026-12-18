@@ -319,6 +319,11 @@ func (st *issueState) freezePolicy(ctx context.Context) (domain.PolicyRevision, 
 	if err != nil {
 		return domain.PolicyRevision{}, err
 	}
+	// Reuse an existing revision when the same policy is submitted again.
+	// The UNIQUE(device_id, canonical_digest) index makes this safe.
+	if existing, err := st.issuer.Store.FindPolicyRevisionByDigest(ctx, st.device.ID, normalized.CanonicalID); err == nil {
+		return existing, nil
+	}
 	revision, err := st.issuer.Store.CreatePolicyRevision(ctx, store.IssuePolicyRevisionInput{
 		DeviceID:    st.device.ID,
 		Mode:        normalized.Mode,

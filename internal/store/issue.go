@@ -74,6 +74,29 @@ func broadcastAddr(prefix netip.Prefix) netip.Addr {
 	return netip.Addr{}
 }
 
+// FindPolicyRevisionByDigest returns an existing revision for a device with
+// the same canonical digest. Issuance reuses it instead of inserting a
+// duplicate when the same policy is submitted again.
+func (s *Store) FindPolicyRevisionByDigest(ctx context.Context, deviceID uuid.UUID, digest string) (domain.PolicyRevision, error) {
+	row := s.DB.QueryRowContext(ctx, `
+		SELECT id, device_id, version, schema_version, mode, route_cidrs, dns_servers,
+			bypass_dhcp, inherited, source, canonical_digest, created_by, created_at, applied_at, result
+		FROM routing_policy_revisions WHERE device_id = $1 AND canonical_digest = $2`, deviceID, digest)
+	var revision domain.PolicyRevision
+	var routes, dns []byte
+	var mode, source string
+	if err := row.Scan(&revision.ID, &revision.DeviceID, &revision.Version, &revision.SchemaVersion,
+		&mode, &routes, &dns, &revision.BypassDHCP, &revision.Inherited, &source,
+		&revision.CanonicalDigest, &revision.CreatedBy, &revision.CreatedAt, &revision.AppliedAt, &revision.Result); err != nil {
+		return domain.PolicyRevision{}, err
+	}
+	revision.Mode = domain.PolicyMode(mode)
+	revision.Source = domain.PolicySource(source)
+	_ = json.Unmarshal(routes, &revision.RouteCIDRs)
+	_ = json.Unmarshal(dns, &revision.DNSServers)
+	return revision, nil
+}
+
 // CreatePolicyRevision freezes a routing policy revision for a device. The
 // revision is immutable once written; the UNIQUE(device_id, version) index is
 // the serialization point.
