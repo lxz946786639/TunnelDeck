@@ -39,6 +39,7 @@ func main() {
 	worker := operations.NewWorker(db, operations.AgentExecutor{Agent: agentClient}, cfg.OperationPoll, cfg.OperationLease)
 	worker.Issuer = &operations.CertificateIssuer{Store: db, Agent: agentClient}
 	worker.Lifecycle = &operations.LifecycleExecutor{Store: db, Agent: agentClient}
+	worker.PolicyApply = &operations.PolicyApplyExecutor{Store: db, Agent: agentClient}
 	go worker.Run(ctx)
 	collector := &operations.Collector{Store: db, Agent: agentClient, Interval: 15 * time.Second}
 	go collector.Run(ctx)

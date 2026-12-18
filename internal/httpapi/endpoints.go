@@ -136,21 +136,26 @@ func (s *Server) adjustRoutingPolicy(w http.ResponseWriter, r *http.Request) {
 		Inherited:  input.Inherited,
 		Source:     string(domain.PolicySourceAdminCustom),
 	}
-	normalized, err := policy.Normalize(nil, nil, netip.Prefix{})
+	defaults, _ := s.Store.LatestNetworkDefaults(r.Context())
+	normalized, err := policy.Normalize(parsePrefixes(defaults.AllowedRoutes), parsePrefixes(defaults.AllowedDNS), netip.Prefix{})
 	if err != nil {
 		writeError(w, r, http.StatusBadRequest, "POLICY_INVALID", err.Error(), nil)
 		return
 	}
-	// Freeze a new revision for the proposed policy.
-	revision, err := s.Store.CreatePolicyRevision(r.Context(), store.IssuePolicyRevisionInput{
-		DeviceID: id, Mode: normalized.Mode, RouteCIDRs: normalized.RouteCIDRs,
-		DNSServers: normalized.DNSServers, BypassDHCP: normalized.BypassDHCP,
-		Inherited: normalized.Inherited, Source: domain.PolicySourceAdminCustom,
-		CanonicalID: normalized.CanonicalID, CreatedBy: &session.User.ID,
-	})
+	// Freeze a new revision for the proposed policy, reusing an existing
+	// revision with the same canonical digest when present.
+	revision, err := s.Store.FindPolicyRevisionByDigest(r.Context(), id, normalized.CanonicalID)
 	if err != nil {
-		writeError(w, r, http.StatusInternalServerError, "POLICY_REVISION_CREATE_FAILED", "策略版本创建失败", nil)
-		return
+		revision, err = s.Store.CreatePolicyRevision(r.Context(), store.IssuePolicyRevisionInput{
+			DeviceID: id, Mode: normalized.Mode, RouteCIDRs: normalized.RouteCIDRs,
+			DNSServers: normalized.DNSServers, BypassDHCP: normalized.BypassDHCP,
+			Inherited: normalized.Inherited, Source: domain.PolicySourceAdminCustom,
+			CanonicalID: normalized.CanonicalID, CreatedBy: &session.User.ID,
+		})
+		if err != nil {
+			writeError(w, r, http.StatusInternalServerError, "POLICY_REVISION_CREATE_FAILED", "策略版本创建失败", nil)
+			return
+		}
 	}
 	now := time.Now().UTC()
 	op := domain.Operation{ID: uuid.New(), Type: "certificate_policy_apply", TargetType: "device", TargetID: &id, State: "queued", RequestID: requestIDFromContext(r.Context()), CreatedAt: now, UpdatedAt: now}
@@ -192,7 +197,8 @@ func (s *Server) previewRoutingPolicy(w http.ResponseWriter, r *http.Request) {
 		DNSServers: input.DNSServers, BypassDHCP: input.BypassDHCP, Inherited: input.Inherited,
 		Source: string(domain.PolicySourceAdminCustom),
 	}
-	normalized, err := policy.Normalize(nil, nil, netip.Prefix{})
+	defaults, _ := s.Store.LatestNetworkDefaults(r.Context())
+	normalized, err := policy.Normalize(parsePrefixes(defaults.AllowedRoutes), parsePrefixes(defaults.AllowedDNS), netip.Prefix{})
 	if err != nil {
 		writeError(w, r, http.StatusBadRequest, "POLICY_INVALID", err.Error(), nil)
 		return
@@ -719,4 +725,26 @@ func deviceIDFromPath(path, prefix string) uuid.UUID {
 	}
 	id, _ := uuid.Parse(value)
 	return id
+}
+
+// parsePrefixes converts string CIDRs to netip.Prefix, skipping invalid ones.
+// Single IP addresses are converted to /32 prefixes so they can be used as
+// DNS allowlist entries.
+func parsePrefixes(values []string) []netip.Prefix {
+	result := make([]netip.Prefix, 0, len(values))
+	for _, raw := range values {
+		raw = strings.TrimSpace(raw)
+		if prefix, err := netip.ParsePrefix(raw); err == nil {
+			result = append(result, prefix)
+			continue
+		}
+		if addr, err := netip.ParseAddr(raw); err == nil {
+			bits := 32
+			if addr.Is6() {
+				bits = 128
+			}
+			result = append(result, netip.PrefixFrom(addr, bits))
+		}
+	}
+	return result
 }

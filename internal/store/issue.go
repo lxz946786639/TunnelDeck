@@ -347,3 +347,24 @@ func (s *Store) LatestPolicyRevision(ctx context.Context, deviceID uuid.UUID) (d
 	}
 	return rows[0], nil
 }
+
+// FindPolicyRevisionByID returns one policy revision by id.
+func (s *Store) FindPolicyRevisionByID(ctx context.Context, id uuid.UUID) (domain.PolicyRevision, error) {
+	row := s.DB.QueryRowContext(ctx, `
+		SELECT id, device_id, version, schema_version, mode, route_cidrs, dns_servers,
+			bypass_dhcp, inherited, source, canonical_digest, created_by, created_at, applied_at, result
+		FROM routing_policy_revisions WHERE id = $1`, id)
+	var revision domain.PolicyRevision
+	var routes, dns []byte
+	var mode, source string
+	if err := row.Scan(&revision.ID, &revision.DeviceID, &revision.Version, &revision.SchemaVersion,
+		&mode, &routes, &dns, &revision.BypassDHCP, &revision.Inherited, &source,
+		&revision.CanonicalDigest, &revision.CreatedBy, &revision.CreatedAt, &revision.AppliedAt, &revision.Result); err != nil {
+		return domain.PolicyRevision{}, err
+	}
+	revision.Mode = domain.PolicyMode(mode)
+	revision.Source = domain.PolicySource(source)
+	_ = json.Unmarshal(routes, &revision.RouteCIDRs)
+	_ = json.Unmarshal(dns, &revision.DNSServers)
+	return revision, nil
+}
