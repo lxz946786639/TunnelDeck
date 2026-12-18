@@ -1,0 +1,138 @@
+package profile
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+)
+
+// Options holds the deployment-specific fields needed to build a client
+// profile. All values are produced by the API layer (store + config), never
+// from user input, and are validated here.
+type Options struct {
+	// DeviceName is the profile file name (sanitized before use).
+	DeviceName string
+	// CommonName is the certificate CN. It is only used for validation here;
+	// the profile itself embeds the client key/cert, not the CN.
+	CommonName string
+	// RemoteHost and RemotePort describe the server endpoint.
+	RemoteHost string
+	RemotePort int
+	// Protocol is "tcp" or "udp".
+	Protocol string
+	// CASuffix is the PEM content of the CA certificate.
+	CASuffix string
+	// TLSCryptSuffix is the PEM content of the TLS-Auth key (empty when the
+	// server does not use tls-crypt).
+	TLSCryptSuffix string
+	// ClientCertSuffix and ClientKeySuffix are the PEM contents of the
+	// issued client certificate and key.
+	ClientCertSuffix string
+	ClientKeySuffix  string
+	// Cipher is the data channel cipher negotiated at deployment.
+	Cipher string
+	// RouteCIDRs are pushed to the client for split tunnel policies.
+	RouteCIDRs []string
+	// DNSServers are pushed to the client.
+	DNSServers []string
+	// Topology is the server topology (subnet is typical).
+	Topology string
+}
+
+var (
+	nameRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
+	hostRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.\-]{0,252}$`)
+	cidrRe   = regexp.MustCompile(`^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}/(3[0-2]|[12]?\d)$`)
+	ipRe     = regexp.MustCompile(`^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$`)
+	cipherRe = regexp.MustCompile(`^[A-Z0-9-]{3,32}$`)
+	// pemBlockRe validates a PEM block header.
+	pemBlockRe = regexp.MustCompile(`-----BEGIN [A-Za-z0-9 -]+-----`)
+)
+
+// Build renders the client profile. The output is a complete .ovpn file that
+// can be imported into TunnelDeck-issued configurations without extra edits.
+func Build(opts Options) ([]byte, error) {
+	if !nameRe.MatchString(opts.DeviceName) {
+		return nil, errors.New("device name is invalid")
+	}
+	if !hostRe.MatchString(opts.RemoteHost) {
+		return nil, errors.New("remote host is invalid")
+	}
+	if opts.RemotePort < 1 || opts.RemotePort > 65535 {
+		return nil, errors.New("remote port is invalid")
+	}
+	if opts.Protocol != "tcp" && opts.Protocol != "udp" {
+		return nil, errors.New("protocol is invalid")
+	}
+	if !pemBlockRe.MatchString(opts.CASuffix) {
+		return nil, errors.New("CA certificate is invalid")
+	}
+	if !pemBlockRe.MatchString(opts.ClientCertSuffix) {
+		return nil, errors.New("client certificate is invalid")
+	}
+	if !pemBlockRe.MatchString(opts.ClientKeySuffix) {
+		return nil, errors.New("client key is invalid")
+	}
+	if strings.Contains(opts.TLSCryptSuffix, "-----BEGIN") && !pemBlockRe.MatchString(opts.TLSCryptSuffix) {
+		return nil, errors.New("TLS crypt key is invalid")
+	}
+	if opts.Cipher == "" {
+		return nil, errors.New("cipher is required")
+	}
+	if !cipherRe.MatchString(opts.Cipher) {
+		return nil, errors.New("cipher is invalid")
+	}
+	if len(opts.RouteCIDRs) > 32 {
+		return nil, errors.New("too many routes")
+	}
+	for _, route := range opts.RouteCIDRs {
+		if !cidrRe.MatchString(route) {
+			return nil, fmt.Errorf("route CIDR %q is invalid", route)
+		}
+	}
+	if len(opts.DNSServers) > 8 {
+		return nil, errors.New("too many DNS servers")
+	}
+	for _, dns := range opts.DNSServers {
+		if !ipRe.MatchString(dns) {
+			return nil, fmt.Errorf("DNS server %q is invalid", dns)
+		}
+	}
+
+	var b strings.Builder
+	b.WriteString("client\n")
+	b.WriteString("dev tun\n")
+	fmt.Fprintf(&b, "remote %s %d\n", opts.RemoteHost, opts.RemotePort)
+	b.WriteString("proto " + opts.Protocol + "\n")
+	b.WriteString("resolv-retry infinite\n")
+	b.WriteString("nobind\n")
+	b.WriteString("persist-key\n")
+	b.WriteString("persist-tun\n")
+	fmt.Fprintf(&b, "cipher %s\n", opts.Cipher)
+	if opts.Topology == "subnet" {
+		b.WriteString("topology subnet\n")
+	}
+	b.WriteString("\n<ca>\n")
+	b.WriteString(strings.TrimRight(opts.CASuffix, "\n"))
+	b.WriteString("\n</ca>\n")
+	if opts.TLSCryptSuffix != "" {
+		b.WriteString("\n<tls-crypt>\n")
+		b.WriteString(strings.TrimRight(opts.TLSCryptSuffix, "\n"))
+		b.WriteString("\n</tls-crypt>\n")
+	}
+	b.WriteString("\n<cert>\n")
+	b.WriteString(strings.TrimRight(opts.ClientCertSuffix, "\n"))
+	b.WriteString("\n</cert>\n")
+	b.WriteString("\n<key>\n")
+	b.WriteString(strings.TrimRight(opts.ClientKeySuffix, "\n"))
+	b.WriteString("\n</key>\n")
+	for _, route := range opts.RouteCIDRs {
+		fmt.Fprintf(&b, "\nroute %s", route)
+	}
+	for _, dns := range opts.DNSServers {
+		fmt.Fprintf(&b, "\npush \"dhcp-option DNS %s\"", dns)
+	}
+	b.WriteString("\n")
+	return []byte(b.String()), nil
+}

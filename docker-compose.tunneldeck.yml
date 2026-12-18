@@ -1,0 +1,97 @@
+# TunnelDeck 生产部署 Compose（227）
+# 与旧 ovp 栈完全隔离：API 18082、OpenVPN 11194、management 8990
+# 部署目录 /opt/docker-data/TunnelDeck，PKI/CCD 均为独立目录
+
+services:
+  tunneldeck-postgres:
+    image: postgres:16-alpine
+    container_name: tunneldeck-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tunneldeck
+      POSTGRES_USER: tunneldeck
+      POSTGRES_PASSWORD: ${TUNNELDECK_DB_PASSWORD:?set TUNNELDECK_DB_PASSWORD in .env}
+    volumes:
+      - tunneldeck-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tunneldeck -d tunneldeck"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  tunneldeck-agent:
+    build:
+      context: .
+      dockerfile: Dockerfile.tunneldeck-agent
+    image: tunneldeck-agent:local
+    container_name: tunneldeck-agent
+    restart: unless-stopped
+    environment:
+      TUNNELDECK_ENV: production
+      TUNNELDECK_AGENT_SOCKET: /run/tunneldeck/agent.sock
+      TUNNELDECK_PKI_PATH: /var/lib/tunneldeck/pki
+      TUNNELDECK_CCD_PATH: /var/lib/tunneldeck/ccd
+      TUNNELDECK_EASYRSA_BIN: /usr/local/bin/easyrsa
+      TUNNELDECK_OPENVPN_MANAGEMENT: 127.0.0.1:8990
+    volumes:
+      - tunneldeck-socket:/run/tunneldeck
+      - tunneldeck-pki:/var/lib/tunneldeck/pki
+      - tunneldeck-ccd:/var/lib/tunneldeck/ccd
+
+  tunneldeck-api:
+    build:
+      context: .
+      dockerfile: Dockerfile.tunneldeck
+    image: tunneldeck-api:local
+    container_name: tunneldeck-api
+    restart: unless-stopped
+    environment:
+      TUNNELDECK_ENV: production
+      TUNNELDECK_API_LISTEN: 0.0.0.0:18082
+      TUNNELDECK_DATABASE_URL: postgres://tunneldeck:${TUNNELDECK_DB_PASSWORD:?set TUNNELDECK_DB_PASSWORD in .env}@tunneldeck-postgres:5432/tunneldeck?sslmode=disable
+      TUNNELDECK_BOOTSTRAP_PASSWORD: ${TUNNELDECK_BOOTSTRAP_PASSWORD:?set TUNNELDECK_BOOTSTRAP_PASSWORD in .env}
+      TUNNELDECK_COOKIE_SECURE: "true"
+      TUNNELDECK_MIGRATIONS_PATH: /app/migrations
+      TUNNELDECK_AGENT_SOCKET: /run/tunneldeck/agent.sock
+      TUNNELDECK_CLIENT_PROFILE_REMOTE_HOST: ${TUNNELDECK_CLIENT_PROFILE_REMOTE_HOST:?set TUNNELDECK_CLIENT_PROFILE_REMOTE_HOST in .env}
+      TUNNELDECK_CLIENT_PROFILE_REMOTE_PORT: "11194"
+      TUNNELDECK_CLIENT_PROFILE_PROTOCOL: tcp
+      TUNNELDECK_CLIENT_PROFILE_CIPHER: AES-128-CBC
+      TUNNELDECK_CLIENT_PROFILE_TOPOLOGY: subnet
+    ports:
+      - "18082:18082"
+    volumes:
+      - tunneldeck-socket:/run/tunneldeck
+    depends_on:
+      tunneldeck-postgres:
+        condition: service_healthy
+      tunneldeck-agent:
+        condition: service_started
+
+  tunneldeck-openvpn:
+    build:
+      context: .
+      dockerfile: Dockerfile.tunneldeck-openvpn
+    image: tunneldeck-openvpn:local
+    container_name: tunneldeck-openvpn
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    ports:
+      - "11194:1194/tcp"
+    volumes:
+      - ./conf/server.conf:/etc/openvpn/server.conf:ro
+      - tunneldeck-pki:/etc/openvpn/pki
+      - tunneldeck-ccd:/etc/openvpn/ccd
+      - tunneldeck-openvpn-log:/var/log/openvpn
+    command: ["openvpn", "--config", "/etc/openvpn/server.conf"]
+    depends_on:
+      tunneldeck-agent:
+        condition: service_started
+
+volumes:
+  tunneldeck-pg:
+  tunneldeck-socket:
+  tunneldeck-pki:
+  tunneldeck-ccd:
+  tunneldeck-openvpn-log:

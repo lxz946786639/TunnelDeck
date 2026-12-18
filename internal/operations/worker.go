@@ -38,13 +38,16 @@ type Executor interface {
 }
 
 type Worker struct {
-	Store        *store.Store
-	Executor     Executor
-	Issuer       *CertificateIssuer
-	Lifecycle    *LifecycleExecutor
-	PolicyApply  *PolicyApplyExecutor
-	Poll         time.Duration
-	Lease        time.Duration
+	Store                *store.Store
+	Executor             Executor
+	Issuer               *CertificateIssuer
+	Lifecycle            *LifecycleExecutor
+	PolicyApply          *PolicyApplyExecutor
+	ServerConfigApply    *ServerConfigApplyExecutor
+	ServerConfigRollback *ServerConfigRollbackExecutor
+	NetworkApply         *NetworkApplyExecutor
+	Poll                 time.Duration
+	Lease                time.Duration
 }
 
 func NewWorker(db *store.Store, executor Executor, poll, lease time.Duration) *Worker {
@@ -68,6 +71,15 @@ func (w *Worker) execute(ctx context.Context, op domain.Operation, input json.Ra
 	}
 	if op.Type == "certificate_policy_apply" && w.PolicyApply != nil {
 		return w.PolicyApply.Execute(ctx, op, input)
+	}
+	if op.Type == "server_config_apply" && w.ServerConfigApply != nil {
+		return w.ServerConfigApply.Execute(ctx, op, input)
+	}
+	if op.Type == "server_config_rollback" && w.ServerConfigRollback != nil {
+		return w.ServerConfigRollback.Execute(ctx, op, input)
+	}
+	if op.Type == "network_apply" && w.NetworkApply != nil {
+		return w.NetworkApply.Execute(ctx, op, input)
 	}
 	return w.Executor.Execute(ctx, op, input)
 }

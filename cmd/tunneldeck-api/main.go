@@ -40,6 +40,9 @@ func main() {
 	worker.Issuer = &operations.CertificateIssuer{Store: db, Agent: agentClient}
 	worker.Lifecycle = &operations.LifecycleExecutor{Store: db, Agent: agentClient}
 	worker.PolicyApply = &operations.PolicyApplyExecutor{Store: db, Agent: agentClient}
+	worker.ServerConfigApply = &operations.ServerConfigApplyExecutor{Store: db, Agent: agentClient}
+	worker.ServerConfigRollback = &operations.ServerConfigRollbackExecutor{Store: db, Agent: agentClient}
+	worker.NetworkApply = &operations.NetworkApplyExecutor{Store: db, Agent: agentClient}
 	go worker.Run(ctx)
 	collector := &operations.Collector{Store: db, Agent: agentClient, Interval: 15 * time.Second}
 	go collector.Run(ctx)

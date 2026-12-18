@@ -35,6 +35,12 @@ type Config struct {
 	BootstrapAdmin    string
 	BootstrapPassword string
 	Environment       string
+	// Client profile deployment defaults.
+	ClientProfileRemoteHost string
+	ClientProfileRemotePort int
+	ClientProfileProtocol   string
+	ClientProfileCipher     string
+	ClientProfileTopology   string
 }
 
 func Load() (Config, error) {
@@ -58,30 +64,35 @@ func LoadAgent() (Config, error) {
 
 func load() Config {
 	c := Config{
-		APIListen:         env("TUNNELDECK_API_LISTEN", "0.0.0.0:18080"),
-		AgentSocket:       env("TUNNELDECK_AGENT_SOCKET", "/run/tunneldeck/agent.sock"),
-		DatabaseURL:       os.Getenv("TUNNELDECK_DATABASE_URL"),
-		CookieName:        env("TUNNELDECK_COOKIE_NAME", "tunneldeck_session"),
-		CookieSecure:      envBool("TUNNELDECK_COOKIE_SECURE", true),
-		CSRFHeader:        env("TUNNELDECK_CSRF_HEADER", "X-CSRF-Token"),
-		SessionIdle:       envDuration("TUNNELDECK_SESSION_IDLE", 30*time.Minute),
-		SessionAbsolute:   envDuration("TUNNELDECK_SESSION_ABSOLUTE", 12*time.Hour),
-		LoginWindow:       envDuration("TUNNELDECK_LOGIN_WINDOW", 15*time.Minute),
-		LoginLimit:        envInt("TUNNELDECK_LOGIN_LIMIT", 5),
-		LoginLock:         envDuration("TUNNELDECK_LOGIN_LOCK", 15*time.Minute),
-		OperationPoll:     envDuration("TUNNELDECK_OPERATION_POLL", time.Second),
-		OperationLease:    envDuration("TUNNELDECK_OPERATION_LEASE", 30*time.Second),
-		OperationDeadline: envDuration("TUNNELDECK_OPERATION_DEADLINE", 30*time.Minute),
-		PKIPath:           env("TUNNELDECK_PKI_PATH", "/etc/openvpn/easyrsa"),
-		CCDPath:           env("TUNNELDECK_CCD_PATH", "/etc/openvpn/ccd"),
-		EasyRSABin:        env("TUNNELDECK_EASYRSA_BIN", "/usr/local/bin/easyrsa"),
-		OpenVPNManagement: env("TUNNELDECK_OPENVPN_MANAGEMENT", "127.0.0.1:8989"),
-		BackupPath:        env("TUNNELDECK_BACKUP_PATH", "/var/lib/tunneldeck/backups"),
-		MigrationsPath:    env("TUNNELDECK_MIGRATIONS_PATH", "./migrations"),
-		StaticPath:        env("TUNNELDECK_STATIC_PATH", "./frontend/static"),
-		BootstrapAdmin:    env("TUNNELDECK_BOOTSTRAP_ADMIN", "admin"),
-		BootstrapPassword: os.Getenv("TUNNELDECK_BOOTSTRAP_PASSWORD"),
-		Environment:       env("TUNNELDECK_ENV", "production"),
+		APIListen:               env("TUNNELDECK_API_LISTEN", "0.0.0.0:18080"),
+		AgentSocket:             env("TUNNELDECK_AGENT_SOCKET", "/run/tunneldeck/agent.sock"),
+		DatabaseURL:             os.Getenv("TUNNELDECK_DATABASE_URL"),
+		CookieName:              env("TUNNELDECK_COOKIE_NAME", "tunneldeck_session"),
+		CookieSecure:            envBool("TUNNELDECK_COOKIE_SECURE", true),
+		CSRFHeader:              env("TUNNELDECK_CSRF_HEADER", "X-CSRF-Token"),
+		SessionIdle:             envDuration("TUNNELDECK_SESSION_IDLE", 30*time.Minute),
+		SessionAbsolute:         envDuration("TUNNELDECK_SESSION_ABSOLUTE", 12*time.Hour),
+		LoginWindow:             envDuration("TUNNELDECK_LOGIN_WINDOW", 15*time.Minute),
+		LoginLimit:              envInt("TUNNELDECK_LOGIN_LIMIT", 5),
+		LoginLock:               envDuration("TUNNELDECK_LOGIN_LOCK", 15*time.Minute),
+		OperationPoll:           envDuration("TUNNELDECK_OPERATION_POLL", time.Second),
+		OperationLease:          envDuration("TUNNELDECK_OPERATION_LEASE", 30*time.Second),
+		OperationDeadline:       envDuration("TUNNELDECK_OPERATION_DEADLINE", 30*time.Minute),
+		PKIPath:                 env("TUNNELDECK_PKI_PATH", "/etc/openvpn/easyrsa"),
+		CCDPath:                 env("TUNNELDECK_CCD_PATH", "/etc/openvpn/ccd"),
+		EasyRSABin:              env("TUNNELDECK_EASYRSA_BIN", "/usr/local/bin/easyrsa"),
+		OpenVPNManagement:       env("TUNNELDECK_OPENVPN_MANAGEMENT", "127.0.0.1:8989"),
+		BackupPath:              env("TUNNELDECK_BACKUP_PATH", "/var/lib/tunneldeck/backups"),
+		MigrationsPath:          env("TUNNELDECK_MIGRATIONS_PATH", "./migrations"),
+		StaticPath:              env("TUNNELDECK_STATIC_PATH", "./frontend/static"),
+		BootstrapAdmin:          env("TUNNELDECK_BOOTSTRAP_ADMIN", "admin"),
+		BootstrapPassword:       os.Getenv("TUNNELDECK_BOOTSTRAP_PASSWORD"),
+		Environment:             env("TUNNELDECK_ENV", "production"),
+		ClientProfileRemoteHost: env("TUNNELDECK_CLIENT_PROFILE_REMOTE_HOST", ""),
+		ClientProfileRemotePort: envInt("TUNNELDECK_CLIENT_PROFILE_REMOTE_PORT", 0),
+		ClientProfileProtocol:   env("TUNNELDECK_CLIENT_PROFILE_PROTOCOL", ""),
+		ClientProfileCipher:     env("TUNNELDECK_CLIENT_PROFILE_CIPHER", ""),
+		ClientProfileTopology:   env("TUNNELDECK_CLIENT_PROFILE_TOPOLOGY", ""),
 	}
 	return c
 }
