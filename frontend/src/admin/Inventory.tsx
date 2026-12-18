@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useRef, useEffect, type ReactNode, type SetStateAction } from "react";
 import { type User } from "../data/mock";
 import { endRows, matches, type VpnRow } from "./vpn";
+import type { Connection } from "../data/mock";
 import { changeLock, TERMINAL, useOps, type Operation, type SubmitSpec } from "../state/ops";
 import { useSession } from "../state/session";
 import { useProtoState } from "../state/proto";
@@ -11,8 +12,8 @@ import { EmptyState } from "../ds/feedback";
 import { Select } from "../ds/primitives";
 
 import { directory, record, type Account } from "../state/system";
-import { createOperation, disableUser, listDevices, listUsers, watchOperation } from "../api/admin";
-import type { ApiDevice, ApiUser } from "../api/types";
+import { createOperation, disableUser, listDevices, listUsers, listSessions, listSessionHistory, watchOperation } from "../api/admin";
+import type { ApiDevice, ApiSession, ApiUser } from "../api/types";
 export type { Account };
 import { fleet, traffic, sampled, newAsset, serial, type Asset } from "../state/fleet";
 export { newAsset, serial, type Asset };
@@ -69,6 +70,27 @@ function mapDevice(device: ApiDevice): Asset {
   };
 }
 
+function mapSession(session: ApiSession, devices: Asset[]): VpnRow {
+  const device = devices.find((d) => d.id === session.device_id);
+  return {
+    id: session.id,
+    userId: device?.userId || "",
+    deviceId: session.device_id || "",
+    startedAt: session.started_at || session.last_sampled_at || "",
+    endedAt: session.ended_at,
+    sourceAddr: session.source_ip || "",
+    bytesIn: session.bytes_in,
+    bytesOut: session.bytes_out,
+    cn: session.common_name,
+    vpn: session.vpn_ip || "",
+    epoch: session.server_epoch,
+    client: session.connection_id,
+    byCN: false,
+    inferred: session.source !== "agent",
+    reason: session.end_reason || "",
+  };
+}
+
 function useInventoryState() {
   const localUsers = directory.useRows();
   const localDevices = fleet.useRows();
@@ -96,7 +118,23 @@ function useInventoryState() {
     if (API_MODE) setRemoteDevices((current) => typeof next === "function" ? next(current ?? devices) : next);
     else fleet.set(next);
   };
-  const [sessions, setSessions] = [traffic.useRows(), traffic.set] as const;
+  const [localSessions] = traffic.useRows();
+  const [remoteSessions, setRemoteSessions] = useState<VpnRow[] | null>(null);
+  useEffect(() => {
+    if (!API_MODE) return;
+    let alive = true;
+    void Promise.all([listSessions(), listSessionHistory()]).then(([active, history]) => {
+      if (!alive) return;
+      const mapped = [...active.items, ...history.items].map((s) => mapSession(s, remoteDevices ?? []));
+      setRemoteSessions(mapped);
+    }).catch(() => { if (alive) setRemoteSessions([]); });
+    return () => { alive = false; };
+  }, []);
+  const sessions = remoteSessions ?? localSessions;
+  const setSessions = (next: SetStateAction<VpnRow[]>) => {
+    if (API_MODE) setRemoteSessions((current) => typeof next === "function" ? next(current ?? sessions) : next);
+    else traffic.set(next);
+  };
   const [sample] = sampled.useRows();
   const setSample = (at: string) => sampled.set([at]);
   const [, tick] = useState(0);

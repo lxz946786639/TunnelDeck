@@ -85,3 +85,25 @@ export function watchOperation(id: string, onUpdate: (operation: ApiOperation) =
   void poll()
   return () => { stopped = true; if (timer) clearTimeout(timer) }
 }
+
+import type { ApiSession, ApiTrafficSummary, ApiAlert, ApiBackupRecord, ApiNetworkDefaults, ApiPoolUsage, ApiPolicyRevision, ApiClientPackage } from "./types"
+
+export const listSessions = () => apiFetch<{ items: ApiSession[]; next_cursor?: string }>("/sessions/active")
+export const listSessionHistory = () => apiFetch<{ items: ApiSession[]; next_cursor?: string }>("/sessions")
+export const trafficSummary = (window = "day") => apiFetch<{ summary: ApiTrafficSummary }>("/traffic/summary?window=" + window)
+export const listAlerts = (state = "") => apiFetch<{ items: ApiAlert[]; next_cursor?: string }>("/alerts" + (state ? "?state=" + state : ""))
+export const ackAlert = (id: string) => apiFetch<{ ok: boolean }>(`/alerts/${id}/ack`, { method: "POST" })
+export const resolveAlert = (id: string, note = "") => apiFetch<{ ok: boolean }>(`/alerts/${id}/resolve`, { method: "POST", body: JSON.stringify({ note }) })
+export const listBackups = () => apiFetch<{ items: ApiBackupRecord[]; next_cursor?: string }>("/backups")
+export const getNetworkDefaults = () => apiFetch<{ defaults: ApiNetworkDefaults }>("/network/defaults")
+export const saveNetworkDefaults = (defaults: ApiNetworkDefaults) => apiFetch<{ ok: boolean }>("/network/defaults", { method: "POST", body: JSON.stringify(defaults) })
+export const getPoolUsage = () => apiFetch<{ pool: ApiPoolUsage }>("/network/pool")
+export const getDeviceRoutingPolicy = (id: string) => apiFetch<{ device_id: string; active_policy?: ApiPolicyRevision; revisions?: ApiPolicyRevision[] }>(`/devices/${id}/routing-policy`)
+export const previewRoutingPolicy = (id: string, policy: Record<string, unknown>) => apiFetch<{ policy: Record<string, unknown>; conflicts?: unknown[] }>(`/devices/${id}/routing-policy/preview`, { method: "POST", body: JSON.stringify(policy) })
+export const applyRoutingPolicy = (id: string, policy: Record<string, unknown>) => apiFetch<{ operation_id: string; operation: ApiOperation; revision?: ApiPolicyRevision }>(`/devices/${id}/routing-policy`, { method: "POST", body: JSON.stringify(policy) })
+export const getDeviceIPAllocation = (id: string) => apiFetch<{ device_id: string; allocated: boolean; address?: string }>(`/devices/${id}/ip-allocation`)
+export const disconnectSession = (id: string) => apiFetch<{ operation_id: string; operation: ApiOperation }>(`/sessions/${id}/disconnect`, { method: "POST" })
+export const listClientPackages = (state = "") => apiFetch<{ items: ApiClientPackage[]; next_cursor?: string }>("/client-packages" + (state ? "?state=" + state : ""))
+export const createClientPackage = (input: Record<string, unknown>) => apiFetch<{ package: ApiClientPackage }>("/client-packages/upload", { method: "POST", body: JSON.stringify(input) })
+export const publishClientPackage = (id: string) => apiFetch<{ ok: boolean }>(`/client-packages/${id}/publish`, { method: "POST" })
+export const withdrawClientPackage = (id: string) => apiFetch<{ ok: boolean }>(`/client-packages/${id}/withdraw`, { method: "POST" })

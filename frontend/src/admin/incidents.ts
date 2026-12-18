@@ -1,10 +1,13 @@
 import { record } from "../state/system";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ago } from "../data/mock";
 import type { Severity } from "../ds/status";
 import type { Operation } from "../state/ops";
 import { useSession } from "../state/session";
+import { listAlerts, ackAlert, resolveAlert } from "../api/admin";
+import type { ApiAlert } from "../api/types";
 export const states = ["待确认", "已确认", "处理中", "已解决", "重新打开"] as const;
+const API_MODE = import.meta.env.VITE_API_MODE === "true" && import.meta.env.VITE_DEMO_MODE !== "true";
 type Status = (typeof states)[number];
 type Event = { status: Status; at: string; by: string; note: string };
 export type Incident = {
@@ -107,9 +110,39 @@ export function merge(rows: Incident[], item: Incident) {
         },
   );
 }
+function mapAlert(alert: ApiAlert): Incident {
+  const statusMap: Record<string, Status> = {
+    open: "待确认", acknowledged: "已确认", in_progress: "处理中", resolved: "已解决", reopened: "重新打开",
+  };
+  const levelMap: Record<string, Severity> = { critical: "critical", warning: "warning", info: "info" };
+  return {
+    id: alert.id,
+    title: alert.code,
+    source: alert.target_type,
+    category: alert.code,
+    severity: levelMap[alert.level] || "warning",
+    firstAt: alert.created_at,
+    lastAt: alert.last_seen_at,
+    count: alert.count,
+    status: statusMap[alert.state] || "待确认",
+    events: [],
+    tasks: [],
+  };
+}
+
 export function useIncidents(ops: Operation[]) {
   const { session } = useSession(),
-    [alerts, set] = useState(seed);
+    [localAlerts, set] = useState(seed);
+  const [remoteAlerts, setRemoteAlerts] = useState<Incident[] | null>(null);
+  useEffect(() => {
+    if (!API_MODE) return;
+    let alive = true;
+    void listAlerts().then((result) => {
+      if (alive) setRemoteAlerts(result.items.map(mapAlert));
+    }).catch(() => { if (alive) setRemoteAlerts([]); });
+    return () => { alive = false; };
+  }, []);
+  const alerts = remoteAlerts ?? localAlerts;
   const processed = useState(() => new Set<string>())[0];
   const update = (id: string, status: Status, note = "") => {
     record(
@@ -118,6 +151,11 @@ export function useIncidents(ops: Operation[]) {
       id,
       `${alerts.find((a) => a.id === id)?.status} → ${status}`,
     );
+    if (API_MODE) {
+      void (status === "已解决" ? resolveAlert(id, note) : ackAlert(id)).catch(() => {});
+      setRemoteAlerts((xs) => xs?.map((r) => r.id === id ? { ...r, status } : r) ?? null);
+      return;
+    }
     set((xs) =>
       xs.map((r) =>
         r.id !== id
