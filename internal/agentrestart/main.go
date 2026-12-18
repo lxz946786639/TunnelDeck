@@ -73,8 +73,13 @@ func handleNATDiagnostic(requestPath, responsePath string) bool {
 	_ = os.Remove(responsePath)
 	body, err := os.ReadFile(requestPath)
 	if err != nil {
+		if os.IsNotExist(err) {
+			return false
+		}
+		fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot read NAT request:", err)
 		return false
 	}
+	fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: NAT diagnostic requested")
 	token := strings.TrimSpace(string(body))
 	if token == "" {
 		return false
@@ -104,6 +109,8 @@ func handleNATDiagnostic(requestPath, responsePath string) bool {
 	if err := os.Rename(temp, responsePath); err != nil {
 		_ = os.Remove(temp)
 		fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot publish NAT diagnostic:", err)
+		return true
 	}
+	fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: NAT diagnostic published")
 	return true
 }
