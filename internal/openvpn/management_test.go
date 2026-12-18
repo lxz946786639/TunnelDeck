@@ -13,7 +13,8 @@ func TestParseStatusLines(t *testing.T) {
 		"CLIENT_LIST,device-a,192.0.2.10:50000,10.8.0.6,,1234,5678,2026-12-18 08:00:00,1797595308,UNDEF,128,0,AES-256-GCM",
 		"END",
 	}
-	result := Snapshot{CapturedAt: time.Now().UTC()}
+	captured := time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC)
+	result := Snapshot{CapturedAt: captured}
 	var layout *clientListLayout
 	for _, line := range lines {
 		if layout == nil {
@@ -24,7 +25,7 @@ func TestParseStatusLines(t *testing.T) {
 		}
 		parseStatusLine(&result, line, layout)
 	}
-	if result.Epoch != "OpenVPN 2.7.10" || len(result.Sessions) != 1 {
+	if result.Version != "OpenVPN 2.7.10" || len(result.Sessions) != 1 {
 		t.Fatalf("unexpected snapshot: %#v", result)
 	}
 	if result.Sessions[0].CID != 128 || result.Sessions[0].BytesIn != 1234 || result.Sessions[0].BytesOut != 5678 {
@@ -46,7 +47,8 @@ func TestParseStatusLinesLegacy12Column(t *testing.T) {
 		"HEADER,CLIENT_LIST,Common Name,Real Address,Virtual Address,Bytes Received,Bytes Sent,Connected Since,Connected Since (time_t),Username,Client ID,Peer ID,Data Channel Cipher",
 		"CLIENT_LIST,device-b,192.0.2.11:50001,10.8.0.7,2222,3333,2026-12-18 09:00:00,1797596000,UNDEF,129,0,AES-256-GCM",
 	}
-	result := Snapshot{CapturedAt: time.Now().UTC()}
+	captured := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
+	result := Snapshot{CapturedAt: captured}
 	var layout *clientListLayout
 	for _, line := range lines {
 		if layout == nil {
