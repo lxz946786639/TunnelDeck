@@ -6,7 +6,7 @@ JAR=/tmp/td-e2e-cookies.txt
 rm -f "$JAR"
 
 echo "== 1. login as admin =="
-LOGIN=$(curl -s -c "$JAR" -H 'Content-Type: application/json' -d '{"username":"admin","password":"Td2026!Deploy#227"}' "$BASE/api/v1/auth/login")
+LOGIN=$(curl -s -c "$JAR" -H 'Content-Type: application/json' -d '{"username":"admin","password":"Td2026!Prod#227x"}' "$BASE/api/v1/auth/login")
 echo "$LOGIN" | head -c 300; echo
 CSRF=$(echo "$LOGIN" | sed -n 's/.*"csrf_token":"\([^"]*\)".*/\1/p')
 if [ -z "$CSRF" ]; then echo "NO_CSRF - abort"; exit 1; fi
@@ -22,7 +22,7 @@ if [ -z "$DEV_ID" ]; then echo "NO_DEVICE_ID - abort"; exit 1; fi
 echo "device_id=$DEV_ID"
 
 echo "== 3. issue certificate (inherit defaults, full tunnel) =="
-ISSUE=$(curl -s -H "Cookie: tunneldeck_session=$COOKIE" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -H 'Idempotency-Key: e2e-issue-001' -d "{\"device_id\":\"$DEV_ID\",\"policy\":{\"mode\":\"full_tunnel\",\"inherited\":true}}" "$BASE/api/v1/certificates/issue")
+ISSUE=$(curl -s -H "Cookie: tunneldeck_session=$COOKIE" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -H "Idempotency-Key: e2e-issue-$(date +%s)" -d "{\"device_id\":\"$DEV_ID\",\"policy\":{\"mode\":\"full_tunnel\",\"inherited\":true}}" "$BASE/api/v1/certificates/issue")
 echo "$ISSUE" | head -c 400; echo
 OP_ID=$(echo "$ISSUE" | sed -n 's/.*"operation_id":"\([^"]*\)".*/\1/p' | head -1)
 if [ -z "$OP_ID" ]; then echo "NO_OPERATION - abort"; exit 1; fi
@@ -44,7 +44,7 @@ echo "== 5. device detail (config ready?) =="
 curl -s -H "Cookie: tunneldeck_session=$COOKIE" "$BASE/api/v1/devices/$DEV_ID" | head -c 700; echo
 
 echo "== 6. profile download =="
-curl -s -H "Cookie: tunneldeck_session=$COOKIE" -o /tmp/td-e2e-profile.ovpn -w 'http_code=%{http_code} size=%{size_download}\n' "$BASE/api/v1/devices/$DEV_ID/profile-download"
+curl -s -X POST -H "Cookie: tunneldeck_session=$COOKIE" -H "X-CSRF-Token: $CSRF" -o /tmp/td-e2e-profile.ovpn -w 'http_code=%{http_code} size=%{size_download}\n' "$BASE/api/v1/devices/$DEV_ID/profile-download"
 head -12 /tmp/td-e2e-profile.ovpn 2>/dev/null
 echo "cert blocks: $(grep -c 'BEGIN CERTIFICATE' /tmp/td-e2e-profile.ovpn 2>/dev/null)"
 echo "== done =="
