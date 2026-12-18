@@ -1,0 +1,10 @@
+{
+  "description": "为管理员提供 OpenVPN 用户、设备证书、连接流量、网络配置与运维审计管理；用户可在独立门户查看设备状态、历史记录并提交申请。",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}

@@ -1,0 +1,120 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+@import 'tailwindcss';
+
+/*
+ * TunnelDeck 设计令牌
+ * 中性色：画布 / 表面 / 边框 / 文字三级
+ * 主色：蓝（仅主操作、链接、选中）
+ * 状态色：绿=正常/成功，琥珀=警告/过期/待核实，红=故障/危险，灰=未知/未配置
+ */
+@theme {
+  --font-sans: 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+
+  --color-canvas: #f4f5f7;
+  --color-surface: #ffffff;
+  --color-subtle: #f8f9fb;
+  --color-line: #e3e6eb;
+  --color-line-strong: #cfd4db;
+  --color-ink: #1d2129;
+  --color-ink-2: #4e5561;
+  --color-ink-3: #8a919c;
+
+  --color-brand: #2458d6;
+  --color-brand-hover: #1c48b5;
+  --color-brand-soft: #eaf0fd;
+  --color-brand-line: #b9cbf5;
+
+  --color-ok: #1f8a4c;
+  --color-ok-soft: #e8f5ed;
+  --color-ok-line: #b5dcc4;
+  --color-warn: #a86400;
+  --color-warn-soft: #fdf3e2;
+  --color-warn-line: #efd29e;
+  --color-bad: #c43b3b;
+  --color-bad-hover: #a92f2f;
+  --color-bad-soft: #fcecec;
+  --color-bad-line: #efbcbc;
+  --color-unk: #6b7280;
+  --color-unk-soft: #f0f1f3;
+  --color-unk-line: #d5d8dd;
+
+  --color-sidebar: #16202f;
+  --color-sidebar-2: #1e2a3c;
+  --color-sidebar-ink: #aeb8c7;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04);
+  --shadow-pop: 0 6px 24px rgba(16, 24, 40, 0.12), 0 1px 3px rgba(16, 24, 40, 0.08);
+  --shadow-drawer: -8px 0 32px rgba(16, 24, 40, 0.14);
+
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+
+  --animate-spin-slow: spin 1.2s linear infinite;
+  --animate-shimmer: shimmer 1.4s ease-in-out infinite;
+
+  @keyframes shimmer {
+    0%,
+    100% {
+      opacity: 0.55;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 1.55;
+    font-feature-settings: 'tnum' 1;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  :where(a, button, input, select, textarea, summary, [role='button'], [role='tab']):focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+.auth-panel input {
+  height: 46px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.auth-panel input::placeholder {color:#94a1b5}
+.auth-panel label {font-size:14px}
+.auth-panel button[type=submit] {height:46px;border-radius:8px;font-size:16px}
+.auth-panel input[aria-invalid=true] {box-shadow:0 0 0 2px var(--color-bad-soft)}

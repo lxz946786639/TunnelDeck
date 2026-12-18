@@ -1,0 +1,69 @@
+// 统一的时间与流量格式化。所有时间按 Asia/Shanghai（UTC+08:00）显示。
+export const TZ_LABEL = 'UTC+08:00 北京时间'
+
+const dtf = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+})
+
+function parts(d: Date) {
+  const p = Object.fromEntries(dtf.formatToParts(d).map((x) => [x.type, x.value]))
+  return p as Record<string, string>
+}
+
+export function fmtDateTime(iso?: string | null, withSeconds = false): string {
+  if (!iso) return '—'
+  const p = parts(new Date(iso))
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}${withSeconds ? ':' + p.second : ''}`
+}
+
+export function fmtDate(iso?: string | null): string {
+  if (!iso) return '—'
+  const p = parts(new Date(iso))
+  return `${p.year}-${p.month}-${p.day}`
+}
+
+export function fmtRelative(iso: string, now = Date.now()): string {
+  const diff = Math.round((now - new Date(iso).getTime()) / 1000)
+  const abs = Math.abs(diff)
+  const suffix = diff >= 0 ? '前' : '后'
+  if (abs < 60) return diff >= 0 ? '刚刚' : '即将'
+  if (abs < 3600) return `${Math.floor(abs / 60)} 分钟${suffix}`
+  if (abs < 86400) return `${Math.floor(abs / 3600)} 小时${suffix}`
+  return `${Math.floor(abs / 86400)} 天${suffix}`
+}
+
+export function daysUntil(iso: string, now = Date.now()): number {
+  return Math.floor((new Date(iso).getTime() - now) / 86400000)
+}
+
+export function fmtDuration(sec: number): string {
+  if (sec < 60) return `${sec} 秒`
+  const h = Math.floor(sec / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  if (h === 0) return `${m} 分钟`
+  if (h < 24) return `${h} 小时 ${m} 分`
+  return `${Math.floor(h / 24)} 天 ${h % 24} 小时`
+}
+
+const UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+export function fmtBytes(n?: number | null): string {
+  if (n == null) return '未知'
+  let v = n
+  let i = 0
+  while (v >= 1024 && i < UNITS.length - 1) {
+    v /= 1024
+    i++
+  }
+  return `${v >= 100 || i === 0 ? v.toFixed(0) : v.toFixed(v >= 10 ? 1 : 2)} ${UNITS[i]}`
+}
+
+export function fmtExactBytes(n: number): string {
+  return `${n.toLocaleString('zh-CN')} 字节`
+}
