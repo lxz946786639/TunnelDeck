@@ -26,7 +26,7 @@ func TestBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := string(out)
-	for _, want := range []string{"client\n", "remote vpn.example.com 11194\n", "proto tcp\n", "cipher AES-128-CBC\n", "<ca>\n", "<tls-crypt>\n", "<cert>\n", "<key>\n", "route 192.168.1.0/24\n", "push \"dhcp-option DNS 1.1.1.1\"\n", "topology subnet\n"} {
+	for _, want := range []string{"client\n", "remote vpn.example.com 11194\n", "proto tcp\n", "cipher AES-128-CBC\n", "<ca>\n", "<tls-auth>\n", "<cert>\n", "<key>\n", "route 192.168.1.0/24\n", "push \"dhcp-option DNS 1.1.1.1\"\n", "topology subnet\n", "key-direction 1\n"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q", want)
 		}

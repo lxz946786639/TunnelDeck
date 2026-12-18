@@ -59,7 +59,25 @@ func (a Adapter) run(ctx context.Context, args ...string) (Result, error) {
 	}
 	command := exec.CommandContext(ctx, a.Binary, args...)
 	command.Dir = a.PKIDir
-	command.Env = append(os.Environ(), "EASYRSA_BATCH=1", "EASYRSA_PKI="+a.PKIDir)
+	// Easy-RSA 3.2.5 layout rules (verified against the 3.2.5 script):
+	//   - Without --tmp-dir it fails with "easyrsa_mktemp - Temporary
+	//     session undefined", so pass an explicit scratch dir.
+	//   - default_vars() derives EASYRSA_PKI as "$EASYRSA/pki" where
+	//     EASYRSA defaults to $PWD, so a relative or doubled path breaks
+	//     the temp-file move. Point EASYRSA at the PKI's parent and pass
+	//     the absolute PKI path via --pki-dir so the derived default
+	//     resolves to the same directory.
+	tmpDir := filepath.Join(a.PKIDir, "tmp")
+	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
+		return Result{}, fmt.Errorf("easyrsa tmp dir unavailable: %w", err)
+	}
+	command.Env = append(os.Environ(),
+		"EASYRSA_BATCH=1",
+		"EASYRSA="+filepath.Dir(a.PKIDir),
+		"EASYRSA_PKI="+a.PKIDir,
+		"EASYRSA_TEMP_DIR="+tmpDir,
+	)
+	args = append([]string{"--pki-dir=" + a.PKIDir, "--tmp-dir=" + tmpDir}, args...)
 	var output limitedBuffer
 	command.Stdout, command.Stderr = &output, &output
 	err := command.Run()
