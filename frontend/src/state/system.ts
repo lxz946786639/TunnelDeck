@@ -8,7 +8,10 @@ export function localList<T>(key: string, seed: T[]) {
   let rows = seed;
   try {
     const saved = sessionStorage.getItem(storageKey);
-    if (saved) rows = JSON.parse(saved);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) rows = parsed;
+    }
   } catch {}
   const listeners = new Set<() => void>();
   const read = () => rows;
