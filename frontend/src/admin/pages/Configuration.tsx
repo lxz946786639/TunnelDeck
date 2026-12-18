@@ -12,6 +12,7 @@ import {
   Button,
   Card,
   CardHeader,
+  DescList,
   Field,
   Input,
   PageHeader,
@@ -24,9 +25,19 @@ import { DemoBadge, Tag, OpStatusTag, Unverified } from "../../ds/status";
 import { DataTable, FilterBar } from "../../ds/table";
 import { useProtoState } from "../../state/proto";
 import { useOps, type SubmitSpec } from "../../state/ops";
+import { useSession } from "../../state/session";
 import { fmtDateTime } from "../../lib/format";
 import { useInventory, Filter, valid } from "../Inventory";
 import { useConfig, changes, display, type Version, type Draft } from "../ConfigStore";
+import {
+  applied,
+  defaultsFrom,
+  diff as policyDiff,
+  globalPush,
+  policyState,
+  summary,
+  type Policy,
+} from "../../state/policy";
 import {
   pool,
   prefix,
@@ -184,11 +195,39 @@ export default function Configuration({ service }: { service: boolean }) {
     apply,
     readAt,
   } = useConfig();
-  const { users, devices, pending, sessions, stale, refresh } = useInventory(),
+  const { session } = useSession();
+  const { users, devices, setDevices, pending, run, sessions, stale, refresh } = useInventory(),
     { openOp, ops } = useOps(),
     { state, setState } = useProtoState(),
     toast = useToast();
   const eligible = devices.filter(valid);
+  const defaults = defaultsFrom(values, demo);
+  const defaultPolicy = defaults
+    ? {
+        ...defaults,
+        inherited: true,
+        dnsInherited: true,
+        dhcp: false,
+        source: "服务端默认" as const,
+      }
+    : null;
+  const policyUsage = {
+    full: devices.filter((d) => applied(d)?.mode === "full").length,
+    split: devices.filter((d) => applied(d)?.mode === "split").length,
+    waiting: devices.filter((d) => policyState(d, sessions, stale).label === "已应用，待重连")
+      .length,
+    notReady: devices.filter((d) => d.configReady === false || !applied(d)).length,
+  };
+  const batchTargets = defaultPolicy
+    ? eligible.filter((d) => {
+        const current = applied(d);
+        return (
+          !current ||
+          JSON.stringify(policyDiff(current, defaultPolicy)) !==
+            JSON.stringify(["与当前版本一致（仍会生成新版本记录）"])
+        );
+      })
+    : [];
   const [tab, select] = useState<Kind>(service ? "OpenVPN" : ip),
     [device, pick] = useState(eligible[0]?.id || ""),
     [editor, edit] = useState<Draft | null>(null),
@@ -196,10 +235,14 @@ export default function Configuration({ service }: { service: boolean }) {
     [checked, pass] = useState(false),
     [confirm, ask] = useState(false),
     [version, view] = useState<Version | null>(null),
-    [outcome, simulate] = useState<NonNullable<SubmitSpec["outcome"]>>("success");
+    [outcome, simulate] = useState<NonNullable<SubmitSpec["outcome"]>>("success"),
+    [batchOpen, setBatchOpen] = useState(false),
+    [batchOutcome, setBatchOutcome] = useState<"success" | "partial">("success");
   const label = (id: string) => {
     const d = devices.find((x) => x.id === id);
-    return d ? `${users.find((u) => u.id === d.userId)?.login} · ${d.name}` : "设备待核实";
+    return d
+      ? `${d.userId ? users.find((u) => u.id === d.userId)?.login : "独立设备"} · ${d.name}`
+      : "设备待核实";
   };
   const list = (kind: Kind, id: string): FieldSpec[] =>
     kind === ip
@@ -293,6 +336,73 @@ export default function Configuration({ service }: { service: boolean }) {
       ))}
     </Select>
   );
+  function applyDefaultToDevices() {
+    if (!defaultPolicy || !session || !batchTargets.length || locked) return;
+    const keys = batchTargets.flatMap((d) => [d.id, ...(d.userId ? [d.userId] : [])]);
+    run(
+      keys,
+      {
+        title: `应用全局默认策略 · ${batchTargets.length} 台设备`,
+        category: "策略应用",
+        auditAction: "批量应用默认策略",
+        auditTarget: `${batchTargets.length} 台设备 · 全局默认路由/DNS`,
+        auditDiff: "逐设备创建策略版本；保存默认值不会自动回写已有设备",
+        target: batchTargets
+          .map(
+            (d) =>
+              `${d.name} · ${d.userId ? users.find((u) => u.id === d.userId)?.login : "独立设备"}`,
+          )
+          .join("、"),
+        steps: [
+          "预检全局默认策略与允许范围",
+          "逐设备创建新策略版本",
+          "备份并写入目标 CCD",
+          "回读配置并提交应用版本",
+        ],
+        items: batchTargets.map(
+          (d) =>
+            `${d.name} · ${d.userId ? users.find((u) => u.id === d.userId)?.login : "独立设备"} · ${summary(defaultPolicy)}`,
+        ),
+        itemsStep: 1,
+        outcome: batchOutcome === "partial" ? "partial" : "success",
+        itemFail: batchOutcome === "partial" ? [batchTargets.length - 1] : undefined,
+      },
+      (op) => {
+        if (!defaultPolicy) return;
+        setDevices((xs) =>
+          xs.map((d) => {
+            const i = batchTargets.findIndex((target) => target.id === d.id);
+            if (i < 0 || op.items?.[i]?.status === "failed") return d;
+            const at = op.updatedAt;
+            const version = Math.max(0, ...(d.policies ?? []).map((p) => p.version)) + 1;
+            const policy: Policy = {
+              ...defaultPolicy,
+              version,
+              by: session.login,
+              at,
+              reason: "应用默认策略",
+              result: "已应用",
+              appliedAt: at,
+            };
+            return {
+              ...d,
+              policies: [
+                policy,
+                ...(d.policies ?? []).map((p) =>
+                  p.version === d.appliedPolicy ? { ...p, result: "已被替代" as const } : p,
+                ),
+              ],
+              issuedPolicy: version,
+              appliedPolicy: version,
+              configReady: true,
+              events: [`${fmtDateTime(at)} · 批量应用默认策略 v${version}`, ...(d.events ?? [])],
+            };
+          }),
+        );
+      },
+    );
+    setBatchOpen(false);
+  }
   return (
     <>
       <PageHeader
@@ -398,6 +508,120 @@ export default function Configuration({ service }: { service: boolean }) {
             value={tab}
             onChange={select}
           />
+        )}
+        {!service && tab === dns && (
+          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+            <Card>
+              <CardHeader
+                title="全局默认策略"
+                desc="仅供后续签发时选择“继承服务端默认”，保存不会回写已签发设备。"
+                extra={
+                  <Button
+                    disabled={locked || !batchTargets.length}
+                    onClick={() => setBatchOpen(true)}
+                  >
+                    应用到已有设备
+                  </Button>
+                }
+              />
+              <DescList
+                items={[
+                  {
+                    label: "默认流量模式",
+                    value: defaultPolicy ? summary(defaultPolicy) : <Unverified kind="待核实" />,
+                  },
+                  {
+                    label: "默认路由",
+                    value: defaultPolicy?.routes.join("、") || "不额外推送业务网段",
+                  },
+                  { label: "默认 DNS", value: defaultPolicy?.dns.join("、") || "不推送 DNS" },
+                  { label: "待应用设备", value: `${batchTargets.length} 台` },
+                ]}
+              />
+              <p className="mt-3 text-xs text-ink-2">
+                修改默认值只影响后续“继承默认”的新证书；已有设备需要单独执行批量应用。
+              </p>
+            </Card>
+            <Card>
+              <CardHeader
+                title="策略使用概览"
+                desc="按当前生效策略统计，设备级策略版本保留独立快照。"
+              />
+              <div className="grid grid-cols-2 gap-4 text-sm">
+                <div>
+                  <p className="text-xs text-ink-2">全流量</p>
+                  <strong className="text-xl">{policyUsage.full}</strong> 台
+                </div>
+                <div>
+                  <p className="text-xs text-ink-2">指定网段</p>
+                  <strong className="text-xl">{policyUsage.split}</strong> 台
+                </div>
+                <div>
+                  <p className="text-xs text-ink-2">待重连</p>
+                  <strong className="text-xl text-warn">{policyUsage.waiting}</strong> 台
+                </div>
+                <div>
+                  <p className="text-xs text-ink-2">策略未就绪</p>
+                  <strong className="text-xl text-bad">{policyUsage.notReady}</strong> 台
+                </div>
+              </div>
+            </Card>
+            <Card className="lg:col-span-2">
+              <CardHeader
+                title="允许范围与全局推送检查"
+                desc="签发与策略调整只能使用批准的路由和 DNS。"
+              />
+              <div className="grid gap-3 text-sm sm:grid-cols-3">
+                <div>
+                  <p className="text-xs text-ink-2">批准路由</p>
+                  <p className="mt-1 font-mono">{demo ? routes.slice(1).join("、") : "待核实"}</p>
+                </div>
+                <div>
+                  <p className="text-xs text-ink-2">批准 DNS</p>
+                  <p className="mt-1 font-mono">
+                    {demo
+                      ? values.dns + (values.secondary !== "未配置" ? "、" + values.secondary : "")
+                      : "待核实"}
+                  </p>
+                </div>
+                <div>
+                  {values.push === globalPush ? (
+                    <Tag tone="bad">发现全局推送冲突</Tag>
+                  ) : (
+                    <Tag tone={demo ? "ok" : "warn"}>{demo ? "未发现冲突" : "待核实"}</Tag>
+                  )}
+                  <p className="mt-1 text-xs text-ink-2">
+                    {values.push === globalPush
+                      ? "请前往服务配置处理全局路由/DNS推送。"
+                      : "全局推送不会替代设备级策略。"}
+                  </p>
+                </div>
+              </div>
+            </Card>
+            <Card className="lg:col-span-2">
+              <CardHeader
+                title="NAT / 转发覆盖"
+                desc="已推送路由不等于已允许访问；NAT 是全局能力，不随证书复制。"
+              />
+              {demo ? (
+                <div className="flex flex-wrap items-center gap-3 text-sm">
+                  <Tag tone={values.forward === "开启" ? "ok" : "bad"}>
+                    {values.forward === "开启" ? "转发已开启" : "转发未开启"}
+                  </Tag>
+                  <span>源 VPN：{values.source}</span>
+                  <span>批准目的网段：{values.destination}</span>
+                  <span>出口：{values.mode === "地址伪装" ? "地址伪装" : "未转换"}</span>
+                  {values.forward === "开启" && values.mode === "地址伪装" ? (
+                    <Tag tone="ok">演示覆盖可用</Tag>
+                  ) : (
+                    <Tag tone="bad">签发预检会阻断</Tag>
+                  )}
+                </div>
+              ) : (
+                <Unverified kind="待核实" note="现场转发与 NAT 覆盖尚未确认" />
+              )}
+            </Card>
+          </div>
         )}
         {state === "loading" ? (
           <Card>
@@ -578,6 +802,69 @@ export default function Configuration({ service }: { service: boolean }) {
           />
         </Card>
       </div>
+      {batchOpen && (
+        <Modal
+          open
+          width={720}
+          title="应用全局默认策略到已有设备"
+          desc="逐设备预览和执行任务；保存全局默认值本身不会自动修改已有设备。"
+          onClose={() => setBatchOpen(false)}
+          footer={
+            <>
+              <Button onClick={() => setBatchOpen(false)}>取消</Button>
+              <Button
+                variant="primary"
+                disabled={!batchTargets.length || !defaultPolicy || locked}
+                onClick={applyDefaultToDevices}
+              >
+                确认提交任务
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-4">
+            <div className="rounded-md border border-line bg-subtle p-3 text-sm">
+              <p className="font-medium">
+                新策略：{defaultPolicy ? summary(defaultPolicy) : "待核实"}
+              </p>
+              <p className="mt-1 text-xs text-ink-2">
+                {defaultPolicy?.routes.join("、") || "不额外推送业务网段"} · DNS{" "}
+                {defaultPolicy?.dns.join("、") || "不推送 DNS"}
+              </p>
+            </div>
+            {batchTargets.length ? (
+              <div className="divide-y divide-line rounded-md border border-line">
+                {batchTargets.map((d) => (
+                  <div key={d.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+                    <span className="min-w-0 flex-1">
+                      {d.name} ·{" "}
+                      {d.userId ? users.find((u) => u.id === d.userId)?.login : "独立设备"}
+                    </span>
+                    <span className="text-xs text-ink-2">
+                      {summary(applied(d))} → {defaultPolicy ? summary(defaultPolicy) : "待核实"}
+                    </span>
+                    <Tag tone="warn">可能需重连</Tag>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <EmptyState compact title="没有需要应用的设备" />
+            )}
+            <Field label="评审演示 · 模拟逐项结果">
+              <Select
+                value={batchOutcome}
+                onChange={(e) => setBatchOutcome(e.target.value as "success" | "partial")}
+              >
+                <option value="success">全部设备通过</option>
+                <option value="partial">最后一项失败，保留逐项结果</option>
+              </Select>
+            </Field>
+            <Banner tone="warn">
+              应用只更新设备客户端配置，不保证正在建立的连接自动切换；任务完成后仍需设备重连。
+            </Banner>
+          </div>
+        </Modal>
+      )}
       {version && (
         <Modal
           open

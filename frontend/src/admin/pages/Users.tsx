@@ -29,6 +29,7 @@ import {
   Filter,
   now,
   Records,
+  serial,
   Status,
   useInventory,
   type Account,
@@ -58,8 +59,8 @@ const validity = (u: Account) =>
   );
 const shut = [
   "撤销 Web 会话，阻止登录与配置下载",
-  "逐台断开 VPN、吊销证书，发布并核验 CRL",
-  "恢复账号不会恢复证书，须重新签发。",
+  "仅处理该用户名下的用户设备：逐台断开 VPN、吊销证书，发布并核验 CRL",
+  "独立设备不属于本次范围，不受用户停用、到期或恢复影响。",
 ];
 export default function Users({ system = false }: { system?: boolean } = {}) {
   const { path, navigate } = useRouter(),
@@ -197,7 +198,8 @@ export default function Users({ system = false }: { system?: boolean } = {}) {
     const disable = kind === "停用",
       restore = kind === "恢复",
       reset = kind === "重置密码",
-      list = devices.filter((d) => d.userId === a.id && d.certStatus !== "revoked");
+      list = devices.filter((d) => d.userId === a.id && d.certStatus !== "revoked"),
+      restoreTargets = devices.filter((d) => d.userId === a.id);
     if ((disable && blocked(a)) || pending(a.id)) return;
     simulate(false);
     ask({
@@ -206,7 +208,11 @@ export default function Users({ system = false }: { system?: boolean } = {}) {
       impact: disable
         ? [...shut, `涉及 ${list.length} 台设备：${list.map((d) => d.name).join("、") || "无"}`]
         : restore
-          ? ["恢复本地登录权限；已到期临时账号延长 7 天。", "原证书不恢复，请重新签发后再下载。"]
+          ? [
+              "恢复本地登录权限；已到期临时账号延长 7 天。",
+              `仅重新签发仍归属该用户的 ${restoreTargets.length} 台设备，并沿用设备当前路由/DNS策略。`,
+              "独立设备不受本次恢复影响。",
+            ]
           : [
               "仅重置本地登录密码，不影响 VPN 证书。",
               "撤销 Web 会话，下次登录强制修改密码。原型不生成或展示密码。",
@@ -226,15 +232,27 @@ export default function Users({ system = false }: { system?: boolean } = {}) {
           {
             title: `${kind} · ${a.login}`,
             auditAction: reset ? "密码重置" : "恢复账号",
-            auditDiff: reset ? "旧会话已撤销，下次登录必须改密" : "账号恢复，证书需重新签发",
+            auditDiff: reset
+              ? "旧会话已撤销，下次登录必须改密"
+              : "账号恢复，仅重新签发归属该用户的设备并沿用当前路由/DNS策略",
             category: "账号",
             target: a.login,
             steps: restore
-              ? ["核验账号与吊销结果", "恢复本地账号", "确认旧证书不可用"]
+              ? [
+                  "核验账号与归属设备",
+                  "恢复本地账号",
+                  `逐台重新签发 ${restoreTargets.length} 台用户设备并沿用当前路由/DNS策略`,
+                  "核验 CCD / CRL / 配置下载状态",
+                  "确认独立设备不在本次范围",
+                ]
               : ["重置本地登录凭据", "撤销 Web 会话", "核验首次改密标记"],
+            items: restore
+              ? restoreTargets.map((d) => `${d.name} · ${d.certCN || "未签发"} · 当前策略沿用`)
+              : undefined,
+            itemsStep: restore ? 2 : undefined,
           },
           (op) => {
-            if (op.status === "succeeded")
+            if (op.status === "succeeded" || op.status === "partially_failed")
               setUsers((xs) =>
                 xs.map((x) =>
                   x.id === a.id
@@ -251,6 +269,38 @@ export default function Users({ system = false }: { system?: boolean } = {}) {
                     : x,
                 ),
               );
+            if (restore && (op.status === "succeeded" || op.status === "partially_failed")) {
+              const t = op.updatedAt;
+              setDevices((xs) =>
+                xs.map((d) => {
+                  const i = restoreTargets.findIndex((target) => target.id === d.id);
+                  if (i < 0 || op.items?.[i]?.status === "failed") return d;
+                  const policy =
+                    d.policies?.find((p) => p.version === d.issuedPolicy) ?? d.policies?.[0];
+                  const end = Math.min(
+                    Date.parse(a.expiresAt || "9999-01-01"),
+                    Date.parse(t) + 365 * 86400000,
+                  );
+                  return {
+                    ...d,
+                    unissued: false,
+                    failed: false,
+                    disconnected: true,
+                    certSerial: serial(),
+                    certStatus: end - Date.parse(t) <= 30 * 86400000 ? "expiring" : "valid",
+                    notBefore: t,
+                    notAfter: new Date(end).toISOString(),
+                    configReady: true,
+                    issuedPolicy: policy?.version ?? d.issuedPolicy,
+                    appliedPolicy: policy?.version ?? d.appliedPolicy,
+                    events: [
+                      `${fmtDateTime(t)} · 恢复后重新签发，沿用策略${policy ? ` v${policy.version}` : ""}`,
+                      ...(d.events ?? []),
+                    ],
+                  };
+                }),
+              );
+            }
           },
         );
       },
@@ -453,21 +503,24 @@ export default function Users({ system = false }: { system?: boolean } = {}) {
                 ]}
               />
             ) : tab === "设备摘要" ? (
-              own.length ? (
-                own.map((d) => (
-                  <Link
-                    key={d.id}
-                    className="flex items-center justify-between border-b border-line py-2"
-                    to={"/admin/devices?id=" + d.id}
-                  >
-                    {d.name} · {d.platform}
-                    <Cert d={d} />
-                    <ArrowUpRight size={15} />
-                  </Link>
-                ))
-              ) : (
-                <EmptyState />
-              )
+              <>
+                <p className="text-xs text-ink-2">仅显示归属该用户的设备，不含独立设备。</p>
+                {own.length ? (
+                  own.map((d) => (
+                    <Link
+                      key={d.id}
+                      className="flex items-center justify-between border-b border-line py-2"
+                      to={"/admin/devices?id=" + d.id}
+                    >
+                      {d.name} · {d.platform}
+                      <Cert d={d} />
+                      <ArrowUpRight size={15} />
+                    </Link>
+                  ))
+                ) : (
+                  <EmptyState />
+                )}
+              </>
             ) : tab === "申请" ? (
               requests.length ? (
                 requests.map((r) => (
