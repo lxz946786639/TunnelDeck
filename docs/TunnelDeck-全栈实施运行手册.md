@@ -30,6 +30,34 @@ OpenVPN fixture 使用 openvpn profile，并保持停用状态，直到阶段 0 
 
 ## 当前接口范围
 
-已实现：登录、登出、当前用户、改密、用户列表和创建、停用/恢复、管理员设备列表和创建、设备详情、设备停用/恢复、普通用户设备列表、任务读取、统一错误响应、CSRF、请求 ID 和静态 SPA fallback。
+### 已实现（阶段 1-10）
 
-Agent 已实现固定 RPC 协议、健康读取、CCD 读取、CCD 原子写入、管理端按 CID 断开入口和预定义诊断占位。Easy-RSA 证书生命周期、OpenVPN management 状态采集、操作 worker、告警、网络应用和备份恢复仍需按方案后续阶段接入，未伪装成已完成。
+**认证与账号**：登录、登出、当前用户、改密、用户列表/创建/编辑/停用/恢复、重置密码、CSV 导入预览/应用、最后管理员保护、登录限速。
+
+**设备与证书**：设备列表/详情/创建/停用/恢复、独立设备支持、12 步证书签发编排、续期/轮换/吊销/CRL 发布、配置未就绪状态、管理员下载审计。
+
+**路由策略**：策略预览/应用、版本历史、固定 IP 分配、NAT 状态、全局默认值、推送冲突检查、策略版本复用。
+
+**网络管理**：地址池使用率、全局默认路由/DNS、白名单校验、NAT 链状态、批量应用任务。
+
+**连接与流量**：活动/历史会话、流量统计、用户会话/流量（portal）、连接事件采集。
+
+**告警与运维**：告警列表/确认/解决、备份记录、日志查询（审计事件源）、诊断检查（agent/db/openvpn/pki/ccd）。
+
+**客户端包**：包列表/创建/发布/撤回、事件记录。
+
+**任务系统**：统一任务状态机（queued/running/succeeded/failed/rolled_back/partially_failed/manual_recovery_required/cancelled）、租约恢复、幂等重试、多步骤部分失败、策略应用执行器。
+
+### Agent RPC
+
+已实现：`ReadHealth`、`ReadStatus`、`IssueCertificate`、`RenewCertificate`、`RotateCertificate`、`RevokeCertificate`、`GenerateAndPublishCRL`、`WriteCcd`、`ReadCcd`、`DisconnectSession`、`ApplyServerConfig`、`ApplyNetworkConfig`、`ReadRecentLogs`、`RunPredefinedDiagnostic`。
+
+### 待生产环境验证（阶段 0）
+
+- OpenVPN 2.7.10 management 实际输出格式
+- Easy-RSA 3.2.5 真实签发行为
+- `client-kill` 断开会话可靠性
+- 生产网络环境 NAT/iptables 链
+- 旧 PKI/CCD 废止清单
+
+详见 `docs/TunnelDeck-阶段0-基线验证报告.md`。
