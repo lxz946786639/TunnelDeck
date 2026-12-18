@@ -78,3 +78,122 @@ export type ApiError = {
   }
 }
 
+
+export type ApiSession = {
+  id: string
+  device_id?: string
+  certificate_id?: string
+  server_epoch: string
+  connection_id: string
+  common_name: string
+  source_ip?: string
+  vpn_ip?: string
+  started_at?: string
+  ended_at?: string
+  last_sampled_at?: string
+  bytes_in: number
+  bytes_out: number
+  end_reason?: string
+  source: string
+  confidence: string
+}
+
+export type ApiTrafficSummary = {
+  window: string
+  bytes_in: number
+  bytes_out: number
+  sessions: number
+}
+
+export type ApiAlert = {
+  id: string
+  code: string
+  level: string
+  fingerprint: string
+  target_type: string
+  target_id?: string
+  detail?: Record<string, unknown>
+  state: string
+  count: number
+  last_seen_at: string
+  created_at: string
+}
+
+export type ApiBackupRecord = {
+  id: string
+  components?: Record<string, unknown>
+  storage_ref: string
+  sha256: string
+  encrypted: boolean
+  state: string
+  created_at: string
+}
+
+export type ApiNetworkDefaults = {
+  route_cidrs: string[]
+  dns_servers: string[]
+  allowed_routes: string[]
+  allowed_dns: string[]
+  nat_enabled: boolean
+  nat_chain: string
+  forward_enabled: boolean
+  updated_at?: string
+}
+
+export type ApiPoolUsage = {
+  pool_id: string
+  name: string
+  cidr: string
+  total: number
+  used: number
+  available: number
+  usage_ratio: number
+}
+
+export type ApiPolicyRevision = {
+  id: string
+  device_id: string
+  version: number
+  schema_version: number
+  mode: string
+  route_cidrs: string[]
+  dns_servers: string[]
+  bypass_dhcp: boolean
+  inherited: boolean
+  source: string
+  canonical_digest: string
+  created_by?: string
+  created_at: string
+  applied_at?: string
+  result?: string
+}
+
+export type ApiDeviceRequest = {
+  id: string
+  user_id: string
+  device_id?: string
+  kind: string
+  device_name: string
+  platform: string
+  reason: string
+  state: string
+  reviewed_by?: string
+  reviewed_at?: string
+  created_at: string
+}
+
+export type ApiClientPackage = {
+  id: string
+  platform: string
+  name: string
+  version: string
+  kind: string
+  storage_ref: string
+  external_url: string
+  sha256: string
+  description: string
+  state: string
+  created_by: string
+  created_at: string
+  published_at?: string
+}

@@ -21,7 +21,17 @@ const (
 	StateSucceeded              = "succeeded"
 	StateFailed                 = "failed"
 	StateManualRecoveryRequired = "manual_recovery_required"
+	StatePartiallyFailed        = "partially_failed"
+	StateRolledBack             = "rolled_back"
+	StateRollbackRunning        = "rollback_running"
+	StateCancelled              = "cancelled"
 )
+
+// TerminalStates lists operation states that stop further processing.
+var TerminalStates = []string{
+	StateSucceeded, StateFailed, StateRolledBack, StatePartiallyFailed,
+	StateManualRecoveryRequired, StateCancelled,
+}
 
 type Executor interface {
 	Execute(context.Context, domain.Operation, json.RawMessage) (any, error)
@@ -110,6 +120,56 @@ func (w *Worker) runOne(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
+// RunMultiStep executes an operation with multiple tracked steps and supports
+// partial failure. Each step is recorded in operation_steps. If some steps
+// succeed and others fail, the operation is marked partially_failed.
+func (w *Worker) RunMultiStep(ctx context.Context, op domain.Operation, steps []MultiStep, executeStep func(ctx context.Context, step MultiStep, index int) (any, error)) error {
+	results := make([]StepResult, 0, len(steps))
+	failed := 0
+	for i, step := range steps {
+		if err := ensureStep(ctx, w.Store.DB, op.ID, i, step.Name); err != nil {
+			return err
+		}
+		result, err := executeStep(ctx, step, i)
+		if err != nil {
+			failed++
+			_ = finishStep(ctx, w.Store.DB, op.ID, i, "failed", safeError(err), nil)
+			results = append(results, StepResult{Name: step.Name, State: "failed", Error: safeError(err)})
+			if step.Critical {
+				state := StateFailed
+				if errors.Is(err, ErrConfigNotReady) {
+					state = StateManualRecoveryRequired
+				}
+				_ = w.Store.UpdateOperation(ctx, op.ID, state, i, "STEP_FAILED", safeError(err), map[string]any{"results": results})
+				return err
+			}
+			continue
+		}
+		_ = finishStep(ctx, w.Store.DB, op.ID, i, "succeeded", "", result)
+		results = append(results, StepResult{Name: step.Name, State: "succeeded", Result: result})
+	}
+	if failed > 0 {
+		_ = w.Store.UpdateOperation(ctx, op.ID, StatePartiallyFailed, len(steps), "PARTIAL_FAILURE", fmt.Sprintf("%d step(s) failed", failed), map[string]any{"results": results})
+		return fmt.Errorf("operation completed with %d failed step(s)", failed)
+	}
+	_ = w.Store.UpdateOperation(ctx, op.ID, StateSucceeded, len(steps), "", "", map[string]any{"results": results})
+	return nil
+}
+
+// MultiStep describes one step in a multi-step operation.
+type MultiStep struct {
+	Name     string
+	Critical bool
+}
+
+// StepResult records the outcome of one step.
+type StepResult struct {
+	Name   string `json:"name"`
+	State  string `json:"state"`
+	Error  string `json:"error,omitempty"`
+	Result any    `json:"result,omitempty"`
+}
+
 func claim(ctx context.Context, db *sql.DB, lease time.Duration) (domain.Operation, json.RawMessage, bool, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -163,7 +223,7 @@ func safeError(err error) string {
 
 func ValidateType(operationType string) error {
 	switch operationType {
-	case "agent_health", "agent_status", "certificate_issue", "certificate_renew", "certificate_rotate", "certificate_revoke", "crl_publish", "ccd_write", "ccd_read", "session_disconnect":
+	case "agent_health", "agent_status", "certificate_issue", "certificate_renew", "certificate_rotate", "certificate_revoke", "crl_publish", "ccd_write", "ccd_read", "session_disconnect", "certificate_policy_apply", "server_config_apply", "server_config_rollback", "network_apply":
 		return nil
 	default:
 		return fmt.Errorf("unsupported operation type: %s", operationType)

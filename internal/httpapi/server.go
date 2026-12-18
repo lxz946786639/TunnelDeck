@@ -60,6 +60,27 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/alerts/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.alertAction)))
 	protected.Handle("/api/v1/backups", requireRole(domain.RoleAdmin, http.HandlerFunc(s.backups)))
 
+	// Phase 9 endpoints
+	protected.HandleFunc("GET /api/v1/me/sessions", s.mySessions)
+	protected.HandleFunc("GET /api/v1/me/traffic", s.myTraffic)
+	protected.Handle("/api/v1/me/device-requests", requireRole(domain.RoleUser, http.HandlerFunc(s.myDeviceRequests)))
+	protected.Handle("/api/v1/me/devices/", requireRole(domain.RoleUser, http.HandlerFunc(s.myDeviceProfileSub)))
+	protected.Handle("/api/v1/sessions/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.sessionDisconnect)))
+	protected.Handle("/api/v1/server/config/revisions", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigRevisions)))
+	protected.Handle("/api/v1/server/config/preview", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigPreview)))
+	protected.Handle("/api/v1/server/config/apply", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigApply)))
+	protected.Handle("/api/v1/server/config/rollback", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigRollback)))
+	protected.Handle("/api/v1/network/nat", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkNAT)))
+	protected.Handle("/api/v1/network/apply", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkApply)))
+	protected.Handle("/api/v1/logs", requireRole(domain.RoleAdmin, http.HandlerFunc(s.logs)))
+	protected.Handle("/api/v1/diagnostics/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.diagnostics)))
+	protected.Handle("/api/v1/client-packages", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientPackages)))
+	protected.Handle("/api/v1/client-packages/upload", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientPackageCreate)))
+	protected.Handle("/api/v1/client-packages/link", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientPackageCreate)))
+	protected.Handle("/api/v1/client-packages/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientPackageSub)))
+	protected.Handle("/api/v1/users/import/preview", requireRole(domain.RoleAdmin, http.HandlerFunc(s.userImportPreview)))
+	protected.Handle("/api/v1/users/import/apply", requireRole(domain.RoleAdmin, http.HandlerFunc(s.userImportApply)))
+
 	mux.Handle("/api/v1/", withRequestID(s.withCSRF(s.withSession(protected))))
 	return withRequestID(s.withStatic(mux))
 }
@@ -419,6 +440,14 @@ func (s *Server) deviceAction(w http.ResponseWriter, r *http.Request) {
 	if len(parts) == 0 || parts[0] == "" {
 		writeError(w, r, 404, "NOT_FOUND", "接口不存在", nil)
 		return
+	}
+	// Route Phase 9 sub-paths to their handlers.
+	if len(parts) >= 2 {
+		switch parts[1] {
+		case "routing-policy", "ip-allocation", "profile-download":
+			s.deviceSub(w, r)
+			return
+		}
 	}
 	id, err := uuid.Parse(parts[0])
 	if err != nil {

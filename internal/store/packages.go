@@ -1,0 +1,211 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+// ClientPackage mirrors one row of the client_packages table.
+type ClientPackage struct {
+	ID          uuid.UUID  `json:"id"`
+	Platform    string     `json:"platform"`
+	Name        string     `json:"name"`
+	Version     string     `json:"version"`
+	Kind        string     `json:"kind"`
+	StorageRef  string     `json:"storage_ref"`
+	ExternalURL string     `json:"external_url"`
+	SHA256      string     `json:"sha256"`
+	Description string     `json:"description"`
+	State       string     `json:"state"`
+	CreatedBy   uuid.UUID  `json:"created_by"`
+	CreatedAt   time.Time  `json:"created_at"`
+	PublishedAt *time.Time `json:"published_at,omitempty"`
+}
+
+// CreateClientPackage stores a new client package record.
+func (s *Store) CreateClientPackage(ctx context.Context, pkg ClientPackage) error {
+	_, err := s.DB.ExecContext(ctx, `
+		INSERT INTO client_packages(id, platform, name, version, kind, storage_ref, external_url, sha256, description, state, created_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'draft',$10)`,
+		pkg.ID, pkg.Platform, pkg.Name, pkg.Version, pkg.Kind, pkg.StorageRef, pkg.ExternalURL, pkg.SHA256, pkg.Description, pkg.CreatedBy)
+	return err
+}
+
+// ListClientPackages returns packages filtered by state.
+func (s *Store) ListClientPackages(ctx context.Context, state string, limit int) ([]ClientPackage, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	query := `
+		SELECT id, platform, name, version, kind, storage_ref, external_url, sha256, description, state, created_by, created_at, published_at
+		FROM client_packages`
+	args := make([]any, 0, 2)
+	if state != "" {
+		query += ` WHERE state = $1`
+		args = append(args, state)
+	}
+	query += ` ORDER BY created_at DESC, id DESC LIMIT $` + itoaLimit(len(args)+1)
+	args = append(args, limit)
+	rows, err := s.DB.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]ClientPackage, 0)
+	for rows.Next() {
+		var pkg ClientPackage
+		if err := rows.Scan(&pkg.ID, &pkg.Platform, &pkg.Name, &pkg.Version, &pkg.Kind, &pkg.StorageRef, &pkg.ExternalURL, &pkg.SHA256, &pkg.Description, &pkg.State, &pkg.CreatedBy, &pkg.CreatedAt, &pkg.PublishedAt); err != nil {
+			return nil, err
+		}
+		result = append(result, pkg)
+	}
+	return result, rows.Err()
+}
+
+// FindClientPackage returns one package by id.
+func (s *Store) FindClientPackage(ctx context.Context, id uuid.UUID) (ClientPackage, error) {
+	var pkg ClientPackage
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT id, platform, name, version, kind, storage_ref, external_url, sha256, description, state, created_by, created_at, published_at
+		FROM client_packages WHERE id = $1`, id).
+		Scan(&pkg.ID, &pkg.Platform, &pkg.Name, &pkg.Version, &pkg.Kind, &pkg.StorageRef, &pkg.ExternalURL, &pkg.SHA256, &pkg.Description, &pkg.State, &pkg.CreatedBy, &pkg.CreatedAt, &pkg.PublishedAt)
+	return pkg, err
+}
+
+// PublishClientPackage marks a draft package as published.
+func (s *Store) PublishClientPackage(ctx context.Context, id uuid.UUID) error {
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE client_packages SET state = 'published', published_at = now() WHERE id = $1 AND state = 'draft'`, id)
+	return err
+}
+
+// WithdrawClientPackage marks a published package as withdrawn.
+func (s *Store) WithdrawClientPackage(ctx context.Context, id uuid.UUID) error {
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE client_packages SET state = 'withdrawn' WHERE id = $1 AND state = 'published'`, id)
+	return err
+}
+
+// RecordClientPackageEvent appends a package event.
+func (s *Store) RecordClientPackageEvent(ctx context.Context, packageID uuid.UUID, userID *uuid.UUID, eventType, result string) error {
+	_, err := s.DB.ExecContext(ctx, `
+		INSERT INTO client_package_events(id, package_id, user_id, event_type, result)
+		VALUES ($1,$2,$3,$4,$5)`, uuid.New(), packageID, userID, eventType, result)
+	return err
+}
+
+// ServerConfigRevision mirrors one row of the server_config_revisions table.
+type ServerConfigRevision struct {
+	ID         uuid.UUID  `json:"id"`
+	Version    int        `json:"version"`
+	Values     any        `json:"values"`
+	Diff       any        `json:"diff"`
+	Precheck   any        `json:"precheck"`
+	State      string     `json:"state"`
+	PreviousID *uuid.UUID `json:"previous_id,omitempty"`
+	CreatedBy  *uuid.UUID `json:"created_by,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	AppliedAt  *time.Time `json:"applied_at,omitempty"`
+}
+
+// CreateServerConfigRevision stores a new server config revision.
+func (s *Store) CreateServerConfigRevision(ctx context.Context, rev ServerConfigRevision) error {
+	values, _ := json.Marshal(rev.Values)
+	diff, _ := json.Marshal(rev.Diff)
+	precheck, _ := json.Marshal(rev.Precheck)
+	_, err := s.DB.ExecContext(ctx, `
+		INSERT INTO server_config_revisions(id, version, values, diff, precheck, state, previous_id, created_by)
+		VALUES ($1, COALESCE((SELECT MAX(version) FROM server_config_revisions), 0) + 1, $2, $3, $4, 'draft', $5, $6)`,
+		rev.ID, values, diff, precheck, rev.PreviousID, rev.CreatedBy)
+	return err
+}
+
+// ListServerConfigRevisions returns newest revisions.
+func (s *Store) ListServerConfigRevisions(ctx context.Context, limit int) ([]ServerConfigRevision, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id, version, values, diff, precheck, state, previous_id, created_by, created_at, applied_at
+		FROM server_config_revisions ORDER BY version DESC, id DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]ServerConfigRevision, 0)
+	for rows.Next() {
+		var rev ServerConfigRevision
+		var values, diff, precheck []byte
+		if err := rows.Scan(&rev.ID, &rev.Version, &values, &diff, &precheck, &rev.State, &rev.PreviousID, &rev.CreatedBy, &rev.CreatedAt, &rev.AppliedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(values, &rev.Values)
+		_ = json.Unmarshal(diff, &rev.Diff)
+		_ = json.Unmarshal(precheck, &rev.Precheck)
+		result = append(result, rev)
+	}
+	return result, rows.Err()
+}
+
+// FindServerConfigRevision returns one revision by id.
+func (s *Store) FindServerConfigRevision(ctx context.Context, id uuid.UUID) (ServerConfigRevision, error) {
+	var rev ServerConfigRevision
+	var values, diff, precheck []byte
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT id, version, values, diff, precheck, state, previous_id, created_by, created_at, applied_at
+		FROM server_config_revisions WHERE id = $1`, id).
+		Scan(&rev.ID, &rev.Version, &values, &diff, &precheck, &rev.State, &rev.PreviousID, &rev.CreatedBy, &rev.CreatedAt, &rev.AppliedAt)
+	if err != nil {
+		return ServerConfigRevision{}, err
+	}
+	_ = json.Unmarshal(values, &rev.Values)
+	_ = json.Unmarshal(diff, &rev.Diff)
+	_ = json.Unmarshal(precheck, &rev.Precheck)
+	return rev, nil
+}
+
+// MarkServerConfigApplied marks a revision as applied.
+func (s *Store) MarkServerConfigApplied(ctx context.Context, id uuid.UUID) error {
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE server_config_revisions SET state = 'applied', applied_at = now() WHERE id = $1`, id)
+	return err
+}
+
+// MarkServerConfigRolledBack marks a revision as rolled back.
+func (s *Store) MarkServerConfigRolledBack(ctx context.Context, id uuid.UUID) error {
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE server_config_revisions SET state = 'rolled_back' WHERE id = $1`, id)
+	return err
+}
+
+// LatestServerConfig returns the newest applied revision values.
+func (s *Store) LatestServerConfig(ctx context.Context) (ServerConfigRevision, error) {
+	var rev ServerConfigRevision
+	var values, diff, precheck []byte
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT id, version, values, diff, precheck, state, previous_id, created_by, created_at, applied_at
+		FROM server_config_revisions WHERE state = 'applied' ORDER BY version DESC LIMIT 1`).
+		Scan(&rev.ID, &rev.Version, &values, &diff, &precheck, &rev.State, &rev.PreviousID, &rev.CreatedBy, &rev.CreatedAt, &rev.AppliedAt)
+	if err != nil {
+		return ServerConfigRevision{}, err
+	}
+	_ = json.Unmarshal(values, &rev.Values)
+	_ = json.Unmarshal(diff, &rev.Diff)
+	_ = json.Unmarshal(precheck, &rev.Precheck)
+	return rev, nil
+}
+
+func itoaLimit(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	digits := ""
+	for n > 0 {
+		digits = string(rune('0'+n%10)) + digits
+		n /= 10
+	}
+	return digits
+}
