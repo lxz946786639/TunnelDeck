@@ -28,11 +28,12 @@ type Executor interface {
 }
 
 type Worker struct {
-	Store    *store.Store
-	Executor Executor
-	Issuer   *CertificateIssuer
-	Poll     time.Duration
-	Lease    time.Duration
+	Store     *store.Store
+	Executor  Executor
+	Issuer    *CertificateIssuer
+	Lifecycle *LifecycleExecutor
+	Poll      time.Duration
+	Lease     time.Duration
 }
 
 func NewWorker(db *store.Store, executor Executor, poll, lease time.Duration) *Worker {
@@ -50,6 +51,9 @@ func NewWorker(db *store.Store, executor Executor, poll, lease time.Duration) *W
 func (w *Worker) execute(ctx context.Context, op domain.Operation, input json.RawMessage) (any, error) {
 	if op.Type == "certificate_issue" && w.Issuer != nil {
 		return w.Issuer.Execute(ctx, op, input)
+	}
+	if (op.Type == "certificate_renew" || op.Type == "certificate_rotate" || op.Type == "certificate_revoke" || op.Type == "crl_publish") && w.Lifecycle != nil {
+		return w.Lifecycle.Execute(ctx, op, input)
 	}
 	return w.Executor.Execute(ctx, op, input)
 }

@@ -51,6 +51,14 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/devices/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.deviceAction)))
 	protected.Handle("/api/v1/certificates/issuance-preview", requireRole(domain.RoleAdmin, http.HandlerFunc(s.issuancePreview)))
 	protected.Handle("/api/v1/certificates/issue", requireRole(domain.RoleAdmin, http.HandlerFunc(s.certificateIssue)))
+	protected.Handle("/api/v1/network/defaults", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkDefaults)))
+	protected.Handle("/api/v1/network/pool", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkPool)))
+	protected.Handle("/api/v1/sessions/active", requireRole(domain.RoleAdmin, http.HandlerFunc(s.activeSessions)))
+	protected.Handle("/api/v1/sessions", requireRole(domain.RoleAdmin, http.HandlerFunc(s.sessionHistory)))
+	protected.Handle("/api/v1/traffic/summary", requireRole(domain.RoleAdmin, http.HandlerFunc(s.trafficSummary)))
+	protected.Handle("/api/v1/alerts", requireRole(domain.RoleAdmin, http.HandlerFunc(s.alerts)))
+	protected.Handle("/api/v1/alerts/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.alertAction)))
+	protected.Handle("/api/v1/backups", requireRole(domain.RoleAdmin, http.HandlerFunc(s.backups)))
 
 	mux.Handle("/api/v1/", withRequestID(s.withCSRF(s.withSession(protected))))
 	return withRequestID(s.withStatic(mux))
@@ -643,6 +651,174 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"operation_id": op.ID, "operation": op})
 }
 
+
+
+// networkDefaults returns or saves the global routing and DNS defaults.
+func (s *Server) networkDefaults(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		defaults, err := s.Store.LatestNetworkDefaults(r.Context())
+		if err != nil {
+			writeError(w, r, http.StatusInternalServerError, "NETWORK_DEFAULTS_FAILED", "全局默认读取失败", nil)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"defaults": defaults})
+		return
+	}
+	if r.Method != http.MethodPost {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	var input struct {
+		RouteCIDRs     []string `json:"route_cidrs"`
+		DNSServers     []string `json:"dns_servers"`
+		AllowedRoutes  []string `json:"allowed_routes"`
+		AllowedDNS     []string `json:"allowed_dns"`
+		NATEnabled     bool     `json:"nat_enabled"`
+		NATChain       string   `json:"nat_chain"`
+		ForwardEnabled bool     `json:"forward_enabled"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	session, _ := sessionFromContext(r.Context())
+	defaults := store.NetworkDefaults{
+		RouteCIDRs: input.RouteCIDRs, DNSServers: input.DNSServers,
+		AllowedRoutes: input.AllowedRoutes, AllowedDNS: input.AllowedDNS,
+		NATEnabled: input.NATEnabled, NATChain: input.NATChain, ForwardEnabled: input.ForwardEnabled,
+	}
+	if err := s.Store.SaveNetworkDefaults(r.Context(), defaults, &session.User.ID); err != nil {
+		writeError(w, r, http.StatusInternalServerError, "NETWORK_DEFAULTS_SAVE_FAILED", "全局默认保存失败", nil)
+		return
+	}
+	s.audit(r, &session.User.ID, "network.defaults_saved", "system", nil, "succeeded", nil)
+	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true})
+}
+
+// networkPool returns address pool usage statistics.
+func (s *Server) networkPool(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	usage, err := s.Store.PoolUsageStats(r.Context())
+	if err != nil {
+		writeError(w, r, http.StatusNotFound, "POOL_NOT_FOUND", "地址池不存在", nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"pool": usage})
+}
+
+// activeSessions returns current VPN sessions.
+func (s *Server) activeSessions(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	sessions, err := s.Store.ActiveVPNSessions(r.Context(), queryLimit(r))
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "SESSIONS_FAILED", "连接列表读取失败", nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": sessions, "next_cursor": nil})
+}
+
+// sessionHistory returns recent VPN sessions.
+func (s *Server) sessionHistory(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	sessions, err := s.Store.HistoryVPNSessions(r.Context(), queryLimit(r))
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "SESSIONS_FAILED", "历史连接读取失败", nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": sessions, "next_cursor": nil})
+}
+
+// trafficSummary returns traffic totals for a time window.
+func (s *Server) trafficSummary(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	window := r.URL.Query().Get("window")
+	if window == "" {
+		window = "day"
+	}
+	summary, err := s.Store.TrafficSummaryStats(r.Context(), window)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "TRAFFIC_FAILED", "流量统计读取失败", nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"summary": summary})
+}
+
+// alerts returns recent alerts.
+func (s *Server) alerts(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	state := r.URL.Query().Get("state")
+	items, err := s.Store.ListAlerts(r.Context(), state, queryLimit(r))
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "ALERTS_FAILED", "告警列表读取失败", nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+// alertAction acknowledges or resolves an alert.
+func (s *Server) alertAction(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/api/v1/alerts/")
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) == 0 || parts[0] == "" {
+		writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
+		return
+	}
+	id, err := uuid.Parse(parts[0])
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "告警标识无效", nil)
+		return
+	}
+	session, _ := sessionFromContext(r.Context())
+	if len(parts) == 2 && parts[1] == "ack" && r.Method == http.MethodPost {
+		if err := s.Store.AcknowledgeAlert(r.Context(), id, session.User.ID); err != nil {
+			writeError(w, r, http.StatusInternalServerError, "ALERT_ACK_FAILED", "告警确认失败", nil)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	if len(parts) == 2 && parts[1] == "resolve" && r.Method == http.MethodPost {
+		var input struct {
+			Note string `json:"note"`
+		}
+		_ = decodeJSON(w, r, &input)
+		if err := s.Store.ResolveAlert(r.Context(), id, session.User.ID, input.Note); err != nil {
+			writeError(w, r, http.StatusInternalServerError, "ALERT_RESOLVE_FAILED", "告警解决失败", nil)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
+}
+
+// backups returns recent backup records.
+func (s *Server) backups(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	items, err := s.Store.ListBackupRecords(r.Context(), queryLimit(r))
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "BACKUPS_FAILED", "备份列表读取失败", nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
 
 func queryLimit(r *http.Request) int {
 	value, _ := strconv.Atoi(r.URL.Query().Get("limit"))
