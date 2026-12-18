@@ -168,12 +168,19 @@ func (st *issueState) run(ctx context.Context) (any, error) {
 		return nil, err
 	}
 
+	// Re-read the certificate to report the real config_ready state after
+	// the CCD write and read-back steps have completed.
+	configReady := st.cert.ConfigReady
+	if record, err := st.issuer.Store.FindCertificateByCN(ctx, st.in.CommonName); err == nil {
+		configReady = record.ConfigReady
+		st.cert = record
+	}
 	return map[string]any{
 		"device_id":     st.device.ID,
 		"common_name":   st.cert.CommonName,
 		"serial":        st.cert.Serial,
 		"policy_id":     st.policy.ID,
-		"config_ready":  st.cert.ConfigReady,
+		"config_ready":  configReady,
 		"fixed_ip":      st.ip,
 	}, nil
 }
