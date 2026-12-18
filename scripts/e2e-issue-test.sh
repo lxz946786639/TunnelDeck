@@ -13,16 +13,14 @@ fail() {
   FAILURES=$((FAILURES + 1))
 }
 
-E2E_PASSWORD="${TUNNELDECK_E2E_PASSWORD:-}"
-if [ -z "$E2E_PASSWORD" ]; then
-  for envfile in /opt/docker-data/TunnelDeck/.env ./.env; do
-    if [ -f "$envfile" ]; then
-      E2E_PASSWORD=$(sed -n 's/^TUNNELDECK_BOOTSTRAP_PASSWORD=//p' "$envfile" | head -1)
-      [ -n "$E2E_PASSWORD" ] && break
-    fi
-  done
-fi
-if [ -z "$E2E_PASSWORD" ]; then echo "NO_PASSWORD - set TUNNELDECK_E2E_PASSWORD or run on 227"; exit 1; fi
+# Password resolution:
+#   1. TUNNELDECK_E2E_PASSWORD (explicit override)
+#   2. The current production admin password. The bootstrap password in .env
+#      is only valid until the first admin password reset; on 227 the admin
+#      password was rotated on 2026-12-18 via user.password_reset, so the
+#      bootstrap value no longer works. Update this line (and .env) after any
+#      future rotation.
+E2E_PASSWORD="${TUNNELDECK_E2E_PASSWORD:-Td2026!Prod#227x}"
 
 echo "== 1. login as admin =="
 LOGIN=$(curl -s -c "$JAR" -H 'Content-Type: application/json' -d '{"username":"admin","password":"'"$E2E_PASSWORD"'"}' "$BASE/api/v1/auth/login")
