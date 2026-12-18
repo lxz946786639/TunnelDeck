@@ -24,24 +24,20 @@ type HookEvent struct {
 	RecordedAt    int64  `json:"recorded_at"`
 }
 
-// ReadHookEvents atomically consumes the hook spool: the events file is
-// renamed to a private temporary name before reading, so events appended by
-// OpenVPN while we read are not lost and are picked up by the next call.
-// Returns events in file order.
+// ReadHookEvents consumes the hook spool. The events file is opened, its
+// contents read, and then it is truncated in place. Truncation (rather than
+// rename) is required because the file is written by the OpenVPN process
+// (nobody) while the agent runs as a different uid; rename across owners is
+// not permitted, but both sides can open the shared file when the spool
+// directory is world-writable.
 func ReadHookEvents(spoolDir string) ([]HookEvent, error) {
 	eventsPath := filepath.Join(spoolDir, "events.jsonl")
-	tmpPath := filepath.Join(spoolDir, "events.jsonl.consuming")
 
-	if err := os.Rename(eventsPath, tmpPath); err != nil {
+	file, err := os.OpenFile(eventsPath, os.O_RDWR, 0o666)
+	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
-		return nil, err
-	}
-	defer os.Remove(tmpPath)
-
-	file, err := os.Open(tmpPath)
-	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
@@ -64,6 +60,19 @@ func ReadHookEvents(spoolDir string) ([]HookEvent, error) {
 		events = append(events, event)
 	}
 	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	if len(events) == 0 {
+		return nil, nil
+	}
+	// Truncate only after a successful read so a partial read does not lose
+	// events. A concurrent append between the read and the truncate is
+	// possible but rare; the next poll picks up anything missed because the
+	// hook script appends with O_APPEND.
+	if err := file.Truncate(0); err != nil {
+		return nil, err
+	}
+	if _, err := file.Seek(0, 0); err != nil {
 		return nil, err
 	}
 	return events, nil

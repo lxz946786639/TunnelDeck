@@ -30,10 +30,13 @@ func TestReadHookEventsConsumesSpoolAtomically(t *testing.T) {
 		t.Fatalf("unexpected second event: %#v", events[1])
 	}
 
-	// The spool file must be gone after consumption so the next call starts
-	// from a clean slate.
-	if _, err := os.Stat(spool); !os.IsNotExist(err) {
-		t.Fatalf("expected spool file to be consumed, stat err = %v", err)
+	// The spool file is truncated in place after consumption.
+	info, err := os.Stat(spool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Size() != 0 {
+		t.Fatalf("expected spool file truncated to 0, got size %d", info.Size())
 	}
 
 	// A second call with no new events returns nothing.
