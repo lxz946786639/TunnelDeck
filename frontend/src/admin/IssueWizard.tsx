@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { uuid } from "../lib/uuid";
 import { Button, Field, Input, Select, Textarea } from "../ds/primitives";
 import { Banner } from "../ds/feedback";
 import { Modal } from "../ds/overlay";
@@ -61,7 +62,7 @@ export default function IssueWizard({
   const [draft, setDraft] = useState<PolicyDraft>(() => draftFrom(existing && applied(existing)));
   const [scenario, setScenario] = useState("");
   const [outcome, setOutcome] = useState("");
-  const cn = useMemo(() => "td-dev-" + crypto.randomUUID().slice(0, 8), []);
+  const cn = useMemo(() => "td-dev-" + uuid().slice(0, 8), []);
   const rotation = purpose === "密钥轮换";
   const options = devices.filter((d) => issuable(d) && !pending(d.id));
   const owner =

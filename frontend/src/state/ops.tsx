@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { uuid } from "../lib/uuid";
 import { fmtDate } from "../lib/format";
 import type { OpStatus } from "../ds/status";
 import { ago } from "../data/mock";
@@ -57,7 +58,7 @@ export const TERMINAL: OpStatus[] = [
 const now = () => new Date().toISOString();
 
 const nextId = () => {
-  return `op-${fmtDate(now()).replaceAll("-", "")}-${crypto.randomUUID().slice(0, 8)}`;
+  return `op-${fmtDate(now()).replaceAll("-", "")}-${uuid().slice(0, 8)}`;
 };
 
 const done = (name: string, min: number, detail?: string): OpStep => ({

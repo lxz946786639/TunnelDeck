@@ -1,4 +1,5 @@
 import { directory, published, validLink, record } from "../state/system";
+import { uuid } from "../lib/uuid";
 // “我的 VPN”门户的数据访问层（原型）。
 // 每个函数都以会话中的 userId 为唯一过滤条件，门户代码不直接访问全量数据，
 // 也不提供任何获取他人资料、全局任务、日志或审计的方法。
@@ -82,7 +83,7 @@ export function submitRequest(s: Session, r: Draft) {
     open.some((t) => t.deviceId === r.deviceId)
   )
     return "设备不可用或已有申请";
-  const id = crypto.randomUUID();
+  const id = uuid();
   queue.set((xs) => [
     { ...r, id, userId: s.userId, createdAt: new Date().toISOString(), status: "pending" },
     ...xs,
