@@ -13,9 +13,10 @@ REASON="${reason:-}"
 BYTES_RECEIVED="${bytes_received:-0}"
 BYTES_SENT="${bytes_sent:-0}"
 
-printf '{"event":"disconnected","common_name":"%s","unix_time":%s,"duration":%s,"reason":"%s","bytes_received":%s,"bytes_sent":%s,"recorded_at":%s}\n' \
+if printf '{"event":"disconnected","common_name":"%s","unix_time":%s,"duration":%s,"reason":"%s","bytes_received":%s,"bytes_sent":%s,"recorded_at":%s}\n' \
     "$COMMON_NAME" "$UNIX_TIME" "$DISCONNECT_TIME" "$REASON" "$BYTES_RECEIVED" "$BYTES_SENT" "$(date +%s)" \
-    >> "$SPOOL_DIR/events.jsonl"
-chmod 666 "$SPOOL_DIR/events.jsonl" 2>/dev/null || true
+    >> "$SPOOL_DIR/events.jsonl" 2>/dev/null; then
+  chmod 666 "$SPOOL_DIR/events.jsonl" 2>/dev/null || true
+fi
 
 exit 0
