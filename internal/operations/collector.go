@@ -35,10 +35,10 @@ func (c *Collector) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			if err := c.collect(ctx); err != nil {
-			if err := c.processHookEvents(ctx); err != nil {
-				log.Printf("connection collector hooks: %v", err)
+			log.Printf("connection collector: %v", err)
 			}
-				log.Printf("connection collector: %v", err)
+			if err := c.processHookEvents(ctx); err != nil {
+			log.Printf("connection collector hooks: %v", err)
 			}
 		}
 	}
