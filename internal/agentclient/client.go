@@ -58,3 +58,19 @@ func (c Client) ReadCCD(ctx context.Context, requestID string, commonName string
 func (c Client) DisconnectSession(ctx context.Context, requestID string, cid int) (any, error) {
 	return c.call(ctx, requestID, "DisconnectSession", map[string]int{"cid": cid})
 }
+
+// ReadClientMaterial returns the client certificate, key, CA and TLS crypt
+// material from the agent PKI directory for profile generation.
+func (c Client) ReadClientMaterial(ctx context.Context, requestID, commonName string) (any, error) {
+	return c.call(ctx, requestID, "ReadClientMaterial", map[string]string{"common_name": commonName})
+}
+
+// ApplyNetworkConfig validates and reports the structured network config.
+func (c Client) ApplyNetworkConfig(ctx context.Context, requestID string, payload map[string]any) (any, error) {
+	return c.call(ctx, requestID, "ApplyNetworkConfig", payload)
+}
+
+// ApplyServerConfig applies a structured server config revision.
+func (c Client) ApplyServerConfig(ctx context.Context, requestID string, payload map[string]any) (any, error) {
+	return c.call(ctx, requestID, "ApplyServerConfig", payload)
+}
