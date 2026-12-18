@@ -1,0 +1,318 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"time"
+
+	"github.com/google/uuid"
+
+	"ovpn-admin/internal/domain"
+)
+
+// IssuePolicyRevisionInput is the frozen policy payload handed to the
+// orchestrator. It is validated before the revision row is written.
+type IssuePolicyRevisionInput struct {
+	DeviceID      uuid.UUID
+	Mode          domain.PolicyMode
+	RouteCIDRs    []string
+	DNSServers    []string
+	BypassDHCP    bool
+	Inherited     bool
+	Source        domain.PolicySource
+	CanonicalID   string
+	CreatedBy     *uuid.UUID
+}
+
+// IssueCertificateInput is the persisted certificate record created after a
+// successful Easy-RSA run.
+type IssueCertificateInput struct {
+	DeviceID       uuid.UUID
+	CommonName     string
+	Serial         string
+	Fingerprint    string
+	IssuedPolicyID uuid.UUID
+	OperationID    uuid.UUID
+	NotBefore      time.Time
+	NotAfter       time.Time
+	RenewedFromID  *uuid.UUID
+	Metadata       map[string]any
+}
+
+// IssueAddressPool is the minimal pool view used by allocation.
+type IssueAddressPool struct {
+	ID       uuid.UUID
+	Name     string
+	CIDR     string
+	ServerIP string
+	DynStart *string
+	DynEnd   *string
+}
+
+var errNoPool = errors.New("no active address pool")
+
+// broadcastAddr computes the broadcast address of an IPv4 prefix.
+func broadcastAddr(prefix netip.Prefix) netip.Addr {
+	if prefix.Addr().Is4() {
+		mask := prefix.Bits()
+		addr := prefix.Addr().As4()
+		broadcast := make([]byte, 4)
+		for i := range broadcast {
+			shift := uint(mask - 8*i - 8)
+			if shift < 32 {
+				broadcast[i] = addr[i] | (0xFF >> shift)
+			} else {
+				broadcast[i] = 0xFF
+			}
+		}
+		return netip.AddrFrom4([4]byte{broadcast[0], broadcast[1], broadcast[2], broadcast[3]})
+	}
+	return netip.Addr{}
+}
+
+// CreatePolicyRevision freezes a routing policy revision for a device. The
+// revision is immutable once written; the UNIQUE(device_id, version) index is
+// the serialization point.
+func (s *Store) CreatePolicyRevision(ctx context.Context, in IssuePolicyRevisionInput) (domain.PolicyRevision, error) {
+	id := uuid.New()
+	row := s.DB.QueryRowContext(ctx, `
+		INSERT INTO routing_policy_revisions(
+			id, device_id, version, schema_version, mode, route_cidrs, dns_servers,
+			bypass_dhcp, inherited, source, canonical_digest, created_by, result)
+		VALUES ($1, $2,
+			(SELECT COALESCE(MAX(version), 0) + 1 FROM routing_policy_revisions WHERE device_id = $2),
+			1, $3, $4, $5, $6, $7, $8, $9, $10, 'pending')
+		RETURNING id, device_id, version, schema_version, mode, route_cidrs, dns_servers,
+			bypass_dhcp, inherited, source, canonical_digest, created_by, created_at, applied_at, result`,
+		id, in.DeviceID, string(in.Mode), in.RouteCIDRs, in.DNSServers, in.BypassDHCP,
+		in.Inherited, string(in.Source), in.CanonicalID, in.CreatedBy)
+	var revision domain.PolicyRevision
+	var routes, dns []byte
+	var mode, source string
+	if err := row.Scan(&revision.ID, &revision.DeviceID, &revision.Version, &revision.SchemaVersion,
+		&mode, &routes, &dns, &revision.BypassDHCP, &revision.Inherited, &source,
+		&revision.CanonicalDigest, &revision.CreatedBy, &revision.CreatedAt, &revision.AppliedAt, &revision.Result); err != nil {
+		return domain.PolicyRevision{}, err
+	}
+	revision.Mode = domain.PolicyMode(mode)
+	revision.Source = domain.PolicySource(source)
+	_ = json.Unmarshal(routes, &revision.RouteCIDRs)
+	_ = json.Unmarshal(dns, &revision.DNSServers)
+	return revision, nil
+}
+
+// CreateCertificateRecord stores a certificate row after the Easy-RSA run
+// verified. config_ready stays false until the CCD write and read-back pass.
+func (s *Store) CreateCertificateRecord(ctx context.Context, in IssueCertificateInput) (domain.Certificate, error) {
+	id := uuid.New()
+	metadata, _ := json.Marshal(in.Metadata)
+	if metadata == nil {
+		metadata = json.RawMessage("{}")
+	}
+	row := s.DB.QueryRowContext(ctx, `
+		INSERT INTO certificates(
+			id, device_id, common_name, serial, fingerprint, state, not_before, not_after,
+			issued_policy_revision_id, operation_id, config_ready, renewed_from_id, metadata)
+		VALUES ($1, $2, $3, $4, $5, 'valid', $6, $7, $8, $9, false, $10, $11)
+		RETURNING id, device_id, common_name, serial, fingerprint, state, not_before, not_after,
+			issued_at, renewed_from_id, revoked_at, issued_policy_revision_id, config_ready, operation_id`,
+		id, in.DeviceID, in.CommonName, in.Serial, in.Fingerprint, in.NotBefore, in.NotAfter,
+		in.IssuedPolicyID, in.OperationID, in.RenewedFromID, metadata)
+	var cert domain.Certificate
+	var state string
+	if err := row.Scan(&cert.ID, &cert.DeviceID, &cert.CommonName, &cert.Serial, &cert.Fingerprint,
+		&state, &cert.NotBefore, &cert.NotAfter, &cert.IssuedAt, &cert.RenewedFromID,
+		&cert.RevokedAt, &cert.IssuedPolicyRevisionID, &cert.ConfigReady, &cert.OperationID); err != nil {
+		return domain.Certificate{}, err
+	}
+	cert.State = domain.CertificateState(state)
+	return cert, nil
+}
+
+// FindCertificateByCN returns the newest certificate row for a common name.
+func (s *Store) FindCertificateByCN(ctx context.Context, cn string) (domain.Certificate, error) {
+	row := s.DB.QueryRowContext(ctx, `
+		SELECT id, device_id, common_name, serial, fingerprint, state, not_before, not_after,
+			issued_at, renewed_from_id, revoked_at, issued_policy_revision_id, config_ready, operation_id
+		FROM certificates WHERE common_name = $1
+		ORDER BY issued_at DESC LIMIT 1`, cn)
+	var cert domain.Certificate
+	var state string
+	if err := row.Scan(&cert.ID, &cert.DeviceID, &cert.CommonName, &cert.Serial, &cert.Fingerprint,
+		&state, &cert.NotBefore, &cert.NotAfter, &cert.IssuedAt, &cert.RenewedFromID,
+		&cert.RevokedAt, &cert.IssuedPolicyRevisionID, &cert.ConfigReady, &cert.OperationID); err != nil {
+		return domain.Certificate{}, err
+	}
+	cert.State = domain.CertificateState(state)
+	return cert, nil
+}
+
+// MarkCertificateConfigReady flips the certificate config_ready flag only
+// after the CCD write and read-back verification pass.
+func (s *Store) MarkCertificateConfigReady(ctx context.Context, certificateID uuid.UUID) error {
+	_, err := s.DB.ExecContext(ctx, "UPDATE certificates SET config_ready = true WHERE id = $1", certificateID)
+	return err
+}
+
+// SetDeviceConfigReady updates the device config_ready flag and optional CN.
+func (s *Store) SetDeviceConfigReady(ctx context.Context, deviceID uuid.UUID, ready bool, cn string) error {
+	if cn == "" {
+		_, err := s.DB.ExecContext(ctx, "UPDATE devices SET config_ready = $2 WHERE id = $1", deviceID, ready)
+		return err
+	}
+	_, err := s.DB.ExecContext(ctx, "UPDATE devices SET config_ready = $2, current_cn = $3 WHERE id = $1", deviceID, ready, cn)
+	return err
+}
+
+// SetDeviceActivePolicy points the device at its active policy revision.
+func (s *Store) SetDeviceActivePolicy(ctx context.Context, deviceID, revisionID uuid.UUID) error {
+	_, err := s.DB.ExecContext(ctx, "UPDATE devices SET active_routing_policy_revision_id = $2 WHERE id = $1", deviceID, revisionID)
+	return err
+}
+
+// MarkPolicyRevisionApplied marks a revision applied after the CCD read-back.
+func (s *Store) MarkPolicyRevisionApplied(ctx context.Context, revisionID uuid.UUID) error {
+	_, err := s.DB.ExecContext(ctx, "UPDATE routing_policy_revisions SET result = 'applied', applied_at = now() WHERE id = $1", revisionID)
+	return err
+}
+
+// MarkPolicyRevisionFailed marks a revision failed when issuance aborted.
+func (s *Store) MarkPolicyRevisionFailed(ctx context.Context, revisionID uuid.UUID) error {
+	_, err := s.DB.ExecContext(ctx, "UPDATE routing_policy_revisions SET result = 'failed' WHERE id = $1", revisionID)
+	return err
+}
+
+// FindDefaultPool returns the first active address pool, used for dynamic
+// allocation and fixed IP validation.
+func (s *Store) FindDefaultPool(ctx context.Context) (IssueAddressPool, error) {
+	var pool IssueAddressPool
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT id, name, cidr::text, server_address::text, dynamic_start::text, dynamic_end::text
+		FROM address_pools WHERE state = 'active' ORDER BY created_at LIMIT 1`).
+		Scan(&pool.ID, &pool.Name, &pool.CIDR, &pool.ServerIP, &pool.DynStart, &pool.DynEnd)
+	if errors.Is(err, sql.ErrNoRows) {
+		return IssueAddressPool{}, errNoPool
+	}
+	if err != nil {
+		return IssueAddressPool{}, err
+	}
+	return pool, nil
+}
+
+// ReserveIPAllocation reserves or activates an IP for a device inside the
+// default pool. Fixed addresses are validated against the pool CIDR and
+// reserved network/broadcast addresses.
+func (s *Store) ReserveIPAllocation(ctx context.Context, deviceID uuid.UUID, address string) (string, error) {
+	pool, err := s.FindDefaultPool(ctx)
+	if err != nil {
+		return "", err
+	}
+	network, err := netip.ParsePrefix(pool.CIDR)
+	if err != nil {
+		return "", err
+	}
+	parsed, err := netip.ParseAddr(address)
+	if err != nil {
+		return "", fmt.Errorf("invalid IP address")
+	}
+	if !network.Contains(parsed) {
+		return "", fmt.Errorf("address is outside the pool")
+	}
+	masked := network.Masked()
+	networkAddr := masked.Addr()
+	broadcast := broadcastAddr(masked)
+	if parsed == networkAddr || (broadcast.IsValid() && parsed == broadcast) {
+		return "", fmt.Errorf("address is reserved network or broadcast address")
+	}
+	id := uuid.New()
+	_, err = s.DB.ExecContext(ctx, `
+		INSERT INTO ip_allocations(id, pool_id, device_id, address, kind, state)
+		VALUES ($1, $2, $3, $4, 'static', 'active')`,
+		id, pool.ID, deviceID, address)
+	if err != nil {
+		return "", err
+	}
+	return parsed.String(), nil
+}
+
+// ReleaseIPAllocation releases the active allocation for a device.
+func (s *Store) ReleaseIPAllocation(ctx context.Context, deviceID uuid.UUID) error {
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE ip_allocations SET state = 'released', released_at = now()
+		WHERE device_id = $1 AND state IN ('reserved', 'active')`, deviceID)
+	return err
+}
+
+// FindActiveIPAllocation returns the device active allocation, if any.
+func (s *Store) FindActiveIPAllocation(ctx context.Context, deviceID uuid.UUID) (string, bool, error) {
+	var address string
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT address::text FROM ip_allocations
+		WHERE device_id = $1 AND state IN ('reserved', 'active') LIMIT 1`, deviceID).Scan(&address)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return address, true, nil
+}
+
+// SupersedeCertificates marks previous valid certificates for a device as
+// revoked when a rotation replaces the CN.
+func (s *Store) SupersedeCertificates(ctx context.Context, deviceID uuid.UUID, keepCN string) error {
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE certificates SET state = 'revoked', revoked_at = now()
+		WHERE device_id = $1 AND common_name <> $2 AND state IN ('valid', 'expiring', 'expired')`,
+		deviceID, keepCN)
+	return err
+}
+
+// ListPolicyRevisions returns the policy history for a device, newest first.
+func (s *Store) ListPolicyRevisions(ctx context.Context, deviceID uuid.UUID, limit int) ([]domain.PolicyRevision, error) {
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id, device_id, version, schema_version, mode, route_cidrs, dns_servers,
+			bypass_dhcp, inherited, source, canonical_digest, created_by, created_at, applied_at, result
+		FROM routing_policy_revisions WHERE device_id = $1
+		ORDER BY version DESC LIMIT $2`, deviceID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]domain.PolicyRevision, 0)
+	for rows.Next() {
+		var revision domain.PolicyRevision
+		var routes, dns []byte
+		var mode, source string
+		if err := rows.Scan(&revision.ID, &revision.DeviceID, &revision.Version, &revision.SchemaVersion,
+			&mode, &routes, &dns, &revision.BypassDHCP, &revision.Inherited, &source,
+			&revision.CanonicalDigest, &revision.CreatedBy, &revision.CreatedAt, &revision.AppliedAt, &revision.Result); err != nil {
+			return nil, err
+		}
+		revision.Mode = domain.PolicyMode(mode)
+		revision.Source = domain.PolicySource(source)
+		_ = json.Unmarshal(routes, &revision.RouteCIDRs)
+		_ = json.Unmarshal(dns, &revision.DNSServers)
+		result = append(result, revision)
+	}
+	return result, rows.Err()
+}
+
+// LatestPolicyRevision returns the newest revision for a device.
+func (s *Store) LatestPolicyRevision(ctx context.Context, deviceID uuid.UUID) (domain.PolicyRevision, error) {
+	rows, err := s.ListPolicyRevisions(ctx, deviceID, 1)
+	if err != nil {
+		return domain.PolicyRevision{}, err
+	}
+	if len(rows) == 0 {
+		return domain.PolicyRevision{}, sql.ErrNoRows
+	}
+	return rows[0], nil
+}
