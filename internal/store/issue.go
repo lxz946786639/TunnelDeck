@@ -79,6 +79,14 @@ func broadcastAddr(prefix netip.Prefix) netip.Addr {
 // the serialization point.
 func (s *Store) CreatePolicyRevision(ctx context.Context, in IssuePolicyRevisionInput) (domain.PolicyRevision, error) {
 	id := uuid.New()
+	routeCIDRs := in.RouteCIDRs
+	if routeCIDRs == nil {
+		routeCIDRs = []string{}
+	}
+	dnsServers := in.DNSServers
+	if dnsServers == nil {
+		dnsServers = []string{}
+	}
 	row := s.DB.QueryRowContext(ctx, `
 		INSERT INTO routing_policy_revisions(
 			id, device_id, version, schema_version, mode, route_cidrs, dns_servers,
@@ -88,7 +96,7 @@ func (s *Store) CreatePolicyRevision(ctx context.Context, in IssuePolicyRevision
 			1, $3, $4, $5, $6, $7, $8, $9, $10, 'pending')
 		RETURNING id, device_id, version, schema_version, mode, route_cidrs, dns_servers,
 			bypass_dhcp, inherited, source, canonical_digest, created_by, created_at, applied_at, result`,
-		id, in.DeviceID, string(in.Mode), in.RouteCIDRs, in.DNSServers, in.BypassDHCP,
+		id, in.DeviceID, string(in.Mode), routeCIDRs, dnsServers, in.BypassDHCP,
 		in.Inherited, string(in.Source), in.CanonicalID, in.CreatedBy)
 	var revision domain.PolicyRevision
 	var routes, dns []byte
