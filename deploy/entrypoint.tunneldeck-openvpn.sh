@@ -13,6 +13,10 @@ REQUEST_POLL="${TUNNELDECK_RESTART_POLL:-1}"
 
 mkdir -p "$HOOK_SPOOL" 2>/dev/null || true
 chmod 1777 "$HOOK_SPOOL" 2>/dev/null || true
+# OpenVPN drops privileges to nobody: the shared spool directory must stay
+# writable by that user even when the agent created it as root.
+chown -R 65534:65534 "$HOOK_SPOOL" 2>/dev/null || true
+find "$HOOK_SPOOL" -type f -exec chmod 666 {} + 2>/dev/null || true
 mkdir -p "$CONTROL_DIR" 2>/dev/null || true
 chmod 700 "$CONTROL_DIR" 2>/dev/null || true
 

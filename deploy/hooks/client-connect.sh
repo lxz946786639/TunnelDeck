@@ -15,9 +15,10 @@ BYTES_RECEIVED="${bytes_received:-0}"
 BYTES_SENT="${bytes_sent:-0}"
 REAL_ADDRESS="${ifconfig_pool_remote_ip:-}"
 
-printf '{"event":"connected","common_name":"%s","unix_time":%s,"bytes_received":%s,"bytes_sent":%s,"remote_ip":"%s","recorded_at":%s}\n' \
+if printf '{"event":"connected","common_name":"%s","unix_time":%s,"bytes_received":%s,"bytes_sent":%s,"remote_ip":"%s","recorded_at":%s}\n' \
     "$COMMON_NAME" "$UNIX_TIME" "$BYTES_RECEIVED" "$BYTES_SENT" "$REAL_ADDRESS" "$(date +%s)" \
-    >> "$SPOOL_DIR/events.jsonl"
-chmod 666 "$SPOOL_DIR/events.jsonl" 2>/dev/null || true
+    >> "$SPOOL_DIR/events.jsonl" 2>/dev/null; then
+  chmod 666 "$SPOOL_DIR/events.jsonl" 2>/dev/null || true
+fi
 
 exit 0
