@@ -4,6 +4,7 @@ build/
 .cache/
 .env*
 !.env.production
+.build/
 .vite/
 vite.config.*.timestamp-*
 *.tsbuildinfo

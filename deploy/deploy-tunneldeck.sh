@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# TunnelDeck 一键更新脚本（在 227 部署目录执行，如 /opt/docker-data/TunnelDeck）
+#
+# 用法:
+#   ./deploy/deploy-tunneldeck.sh                # 交互选择要更新的组件
+#   ./deploy/deploy-tunneldeck.sh api            # 只更新 API（含前端）
+#   ./deploy/deploy-tunneldeck.sh agent openvpn  # 更新 agent + openvpn
+#   ./deploy/deploy-tunneldeck.sh all            # 全部
+#   ./deploy/deploy-tunneldeck.sh api --host-go  # Go 二进制本地交叉编译（最快，需本机 Go）
+#   ./deploy/deploy-tunneldeck.sh api --no-cache # 强制无缓存重建
+#   ./deploy/deploy-tunneldeck.sh status|logs|restart [服务...]
+#
+# 组件: api | agent | openvpn | postgres | all
+set -euo pipefail
+
+DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$DEPLOY_DIR"
+COMPOSE="docker compose -f docker-compose.tunneldeck.yml"
+API_PORT="${TUNNELDECK_API_PORT:-18084}"
+
+HOST_GO=false
+NO_CACHE=false
+SERVICES=()
+
+for arg in "$@"; do
+  case "$arg" in
+    api|agent|openvpn|postgres|all) SERVICES+=("$arg") ;;
+    --host-go) HOST_GO=true ;;
+    --no-cache) NO_CACHE=true ;;
+    status|logs|restart)
+      CMD="$arg"
+      shift_args=1
+      ;;
+    -h|--help)
+      sed -n '2,16p' "${BASH_SOURCE[0]}"
+      exit 0
+      ;;
+    *) echo "未知参数: $arg（可用: api agent openvpn postgres all --host-go --no-cache status logs restart）"; exit 1 ;;
+  esac
+done
+
+# 无组件参数时交互选择
+if [ ${#SERVICES[@]} -eq 0 ] && [ -z "${CMD:-}" ]; then
+  echo "TunnelDeck 更新 — 请选择要更新的组件（输入序号，空格分隔，回车确认）:"
+  echo "  1) api      Web API + 前端页面"
+  echo "  2) agent    VPN 控制代理"
+  echo "  3) openvpn  OpenVPN 服务"
+  echo "  4) postgres 数据库（一般不需要更新）"
+  echo "  5) all      全部"
+  read -r -p "> " choice
+  case "$choice" in
+    *1*) SERVICES+=(api) ;;
+    *2*) SERVICES+=(agent) ;;
+    *3*) SERVICES+=(openvpn) ;;
+    *4*) SERVICES+=(postgres) ;;
+    *5*) SERVICES+=(all) ;;
+    *) echo "未选择任何组件"; exit 0 ;;
+  esac
+fi
+
+expand_all() {
+  local out=()
+  for s in "${SERVICES[@]}"; do
+    if [ "$s" = "all" ]; then out=(api agent openvpn); else out+=("$s"); fi
+  done
+  SERVICES=("${out[@]}")
+}
+expand_all
+
+has() { local x; for x in "${SERVICES[@]}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
+
+BUILD_ARGS=()
+$NO_CACHE && BUILD_ARGS+=(--no-cache)
+
+sync_files() {
+  # 把本机修改过的部署相关文件同步到部署目录（脚本在部署目录内运行时为空操作）
+  local repo_root
+  repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+  if [ "$repo_root" != "$DEPLOY_DIR" ]; then
+    echo "== 同步源文件到 $DEPLOY_DIR =="
+    for f in docker-compose.tunneldeck.yml Dockerfile.tunneldeck Dockerfile.tunneldeck-agent \
+             deploy/Dockerfile.tunneldeck-openvpn deploy/entrypoint.tunneldeck-openvpn.sh; do
+      [ -f "$repo_root/$f" ] && cp -f "$repo_root/$f" "$DEPLOY_DIR/$f"
+    done
+    [ -d "$repo_root/deploy/hooks" ] && cp -rf "$repo_root/deploy/hooks/." "$DEPLOY_DIR/deploy/hooks/"
+    [ -d "$repo_root/conf" ] && cp -f "$repo_root/conf/server.conf" "$DEPLOY_DIR/conf/server.conf"
+    [ -d "$repo_root/migrations" ] && cp -rf "$repo_root/migrations/." "$DEPLOY_DIR/migrations/"
+    for d in cmd internal; do
+      [ -d "$repo_root/$d" ] && cp -rf "$repo_root/$d/." "$DEPLOY_DIR/$d/"
+    done
+    [ -f "$repo_root/go.mod" ] && cp -f "$repo_root/go.mod" "$repo_root/go.sum" "$DEPLOY_DIR/"
+    [ -f "$repo_root/EasyRSA-3.2.5.tgz" ] && cp -f "$repo_root/EasyRSA-3.2.5.tgz" "$DEPLOY_DIR/"
+    if [ -d "$repo_root/frontend/static" ]; then
+      mkdir -p "$DEPLOY_DIR/frontend"
+      cp -rf "$repo_root/frontend/static/." "$DEPLOY_DIR/frontend/static/"
+    fi
+  fi
+}
+
+build_api() {
+  if $HOST_GO; then
+    # 本地交叉编译 Go 二进制 + 复用 frontend/static，Docker 只做打包，秒级
+    command -v go >/dev/null || { echo "错误: 本机未安装 go，无法使用 --host-go"; exit 1; }
+    echo "== 本地构建前端（如需要）=="
+    if [ ! -d frontend/static/assets ] || [ -n "$(find frontend/src -newer frontend/static/index.html 2>/dev/null | head -1)" ]; then
+      (cd frontend && pnpm install --frozen-lockfile && pnpm build)
+    fi
+    echo "== 本地交叉编译 Go (linux/amd64) =="
+    mkdir -p .build
+    (CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o .build/tunneldeck-api ./cmd/tunneldeck-api)
+    echo "== Docker 打包（仅拷贝层）=="
+    cat > .build/Dockerfile.api.host <<'EOF'
+FROM docker.m.daocloud.io/library/debian:bookworm-slim
+RUN useradd --system --home-dir /var/lib/tunneldeck --create-home --shell /usr/sbin/nologin tunneldeck
+WORKDIR /app
+COPY tunneldeck-api /app/tunneldeck-api
+COPY migrations /app/migrations
+COPY frontend/static /app/frontend/static
+USER tunneldeck
+EXPOSE 18080
+ENTRYPOINT ["/app/tunneldeck-api"]
+EOF
+    cp Dockerfile.tunneldeck .build/Dockerfile.tunneldeck.bak
+    cp .build/Dockerfile.api.host Dockerfile.tunneldeck
+    $COMPOSE build "${BUILD_ARGS[@]}" tunneldeck-api
+    mv .build/Dockerfile.tunneldeck.bak Dockerfile.tunneldeck
+  else
+    sync_files
+    echo "== Docker 内构建 api（前端使用 frontend/static 已提交产物）=="
+    $COMPOSE build "${BUILD_ARGS[@]}" tunneldeck-api
+  fi
+}
+
+build_agent() { sync_files; echo "== 构建 agent =="; $COMPOSE build "${BUILD_ARGS[@]}" tunneldeck-agent; }
+build_openvpn() { sync_files; echo "== 构建 openvpn =="; $COMPOSE build "${BUILD_ARGS[@]}" tunneldeck-openvpn; }
+
+# ---- 辅助命令 ----
+case "${CMD:-}" in
+  status) $COMPOSE ps; exit 0 ;;
+  logs)   $COMPOSE logs -f --tail=100 "${SERVICES[@]}"; exit 0 ;;
+  restart) $COMPOSE restart "${SERVICES[@]}"; exit 0 ;;
+esac
+
+# ---- 构建 ----
+has api && build_api
+has agent && build_agent
+has openvpn && build_openvpn
+has postgres && echo "== postgres 使用官方镜像，无需构建；如需重建容器: $COMPOSE up -d --force-recreate tunneldeck-postgres"
+
+# ---- 重启 ----
+echo "== 重启所选服务 =="
+TARGETS=()
+has api && TARGETS+=(tunneldeck-api)
+has agent && TARGETS+=(tunneldeck-agent)
+has openvpn && TARGETS+=(tunneldeck-openvpn)
+if [ ${#TARGETS[@]} -gt 0 ]; then
+  $COMPOSE up -d --force-recreate "${TARGETS[@]}"
+fi
+
+# ---- 健康检查 ----
+echo "== 健康检查 =="
+for i in $(seq 1 30); do
+  if curl -sf "http://127.0.0.1:${API_PORT}/health/live" >/dev/null 2>&1; then
+    echo "API 健康检查通过"
+    break
+  fi
+  [ "$i" = 30 ] && { echo "警告: API 健康检查超时，请查看日志: $COMPOSE logs tunneldeck-api"; }
+  sleep 2
+done
+$COMPOSE ps
+echo "== 完成 =="
