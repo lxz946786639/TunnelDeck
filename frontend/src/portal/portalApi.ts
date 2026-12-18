@@ -4,6 +4,7 @@ import { directory, published, validLink, record } from "../state/system";
 // 也不提供任何获取他人资料、全局任务、日志或审计的方法。
 import { fleet, queue, traffic, sampled, waiting, type Ticket } from "../state/fleet";
 import type { Session } from "../state/session";
+import { myDevices as fetchMyDevices } from "../api/portal";
 
 export function myProfile(s: Session) {
   const u = directory.read().find((x) => x.id === s.userId)!;
@@ -21,6 +22,10 @@ export function myDevices(s: Session) {
     .read()
     .filter((d) => d.userId === s.userId)
     .map(({ events, history, ...d }) => d);
+}
+
+export async function loadMyDevices() {
+  return (await fetchMyDevices()).items
 }
 export function myConnections(s: Session) {
   const ids = new Set(myDevices(s).map((d) => d.id));

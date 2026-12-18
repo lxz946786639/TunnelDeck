@@ -23,6 +23,9 @@ import {
 import { useConfig } from "./ConfigStore";
 import { active, count, newAsset, now, serial, useInventory, valid, type Asset } from "./Inventory";
 import { PolicyEditor, PolicyFacts, Prechecks, ScenarioSelect, ownerLabel } from "./PolicyForm";
+import { createDevice } from "../api/admin";
+
+const API_MODE = import.meta.env.VITE_API_MODE === "true" && import.meta.env.VITE_DEMO_MODE !== "true";
 
 export type IssuePreset = {
   kind: "standalone" | "existing" | "user";
@@ -117,7 +120,18 @@ export default function IssueWizard({
     else {
       d = { ...newAsset(kind === "user" ? uid : "", name.trim(), platform), certCN: cn };
       if (isStandalone && memo.trim()) d.memo = memo.trim();
-      setDevices((xs) => [d, ...xs]);
+      if (API_MODE) {
+        void createDevice({ user_id: kind === "user" ? uid : null, name: name.trim(), platform, note: isStandalone ? memo.trim() : "" })
+          .then((result) => {
+            const mapped = result.device;
+            setDevices((xs) => [{ ...d, id: mapped.id }, ...xs]);
+          })
+          .catch(() => {
+            setDevices((xs) => [d, ...xs]);
+          });
+      } else {
+        setDevices((xs) => [d, ...xs]);
+      }
     }
     const at = now();
     const policy: Policy = {

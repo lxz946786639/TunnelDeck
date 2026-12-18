@@ -16,12 +16,12 @@ export default function ChangePasswordPage() {
       <PasswordForm
         first
         onCancel={logout}
-        onSave={() => {
-          completePasswordChange();
+        onSave={async (current, next) => {
+          await completePasswordChange(current, next);
           toast({
             tone: "ok",
-            title: "首次改密演示已完成",
-            desc: "未保存密码，VPN 证书不受影响。",
+            title: "密码已更新",
+            desc: "请继续使用当前账号访问 TunnelDeck。",
           });
         }}
       />

@@ -100,7 +100,7 @@ function Certificate({ device }: { device: Asset }) {
               </p>
             </>
           ) : (
-            <Unverified kind="未设置" />
+            <Unverified kind="未配置" />
           )}
         </div>
         <div className="rounded-md border border-line p-3 text-sm">

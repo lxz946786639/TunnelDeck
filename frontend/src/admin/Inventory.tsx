@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useRef, useEffect, type ReactNode } from "react";
+import { createContext, useContext, useState, useRef, useEffect, type ReactNode, type SetStateAction } from "react";
 import { type User } from "../data/mock";
 import { endRows, matches, type VpnRow } from "./vpn";
 import { changeLock, TERMINAL, useOps, type Operation, type SubmitSpec } from "../state/ops";
@@ -11,6 +11,8 @@ import { EmptyState } from "../ds/feedback";
 import { Select } from "../ds/primitives";
 
 import { directory, record, type Account } from "../state/system";
+import { createOperation, disableUser, listDevices, listUsers, watchOperation } from "../api/admin";
+import type { ApiDevice, ApiUser } from "../api/types";
 export type { Account };
 import { fleet, traffic, sampled, newAsset, serial, type Asset } from "../state/fleet";
 export { newAsset, serial, type Asset };
@@ -30,17 +32,77 @@ export const active = (u: Account) => ["active", "first_login"].includes(u.statu
 export const expiring = (d: Asset) =>
   valid(d) && Date.parse(d.notAfter) <= Date.now() + 30 * 86400000;
 type Job = { audit?: (op: Operation) => void; keys: string[]; finish?: (op: Operation) => void };
+const API_MODE = import.meta.env.VITE_API_MODE === "true" && import.meta.env.VITE_DEMO_MODE !== "true";
+
+function mapUser(user: ApiUser): Account {
+  return {
+    id: user.id,
+    login: user.username,
+    displayName: user.display_name,
+    role: user.role,
+    accountType: user.account_type,
+    expiresAt: user.valid_until,
+    status: user.state as Account["status"],
+    createdAt: user.created_at,
+    note: user.note,
+  };
+}
+
+function mapDevice(device: ApiDevice): Asset {
+  return {
+    id: device.id,
+    userId: device.user_id || "",
+    name: device.name,
+    platform: device.platform as Asset["platform"],
+    certCN: device.current_cn || "",
+    certSerial: "",
+    certStatus: device.config_ready ? "valid" : "pending",
+    notBefore: device.created_at,
+    notAfter: "",
+    fixedIp: null,
+    lastSeenAt: device.last_seen_at,
+    configReady: device.config_ready,
+    unissued: device.state === "pending",
+    failed: device.state === "failed",
+    disconnected: device.state !== "active",
+    memo: device.note,
+  };
+}
+
 function useInventoryState() {
-  const users = directory.useRows(),
-    setUsers = directory.set;
-  const [devices, setDevices] = [fleet.useRows(), fleet.set] as const;
+  const localUsers = directory.useRows();
+  const localDevices = fleet.useRows();
+  const [remoteUsers, setRemoteUsers] = useState<Account[] | null>(null);
+  const [remoteDevices, setRemoteDevices] = useState<Asset[] | null>(null);
+  useEffect(() => {
+    if (!API_MODE) return;
+    let alive = true;
+    void Promise.all([listUsers(), listDevices()]).then(([userResult, deviceResult]) => {
+      if (!alive) return;
+      setRemoteUsers(userResult.items.map(mapUser));
+      setRemoteDevices(deviceResult.items.map(mapDevice));
+    }).catch(() => {
+      if (alive) { setRemoteUsers([]); setRemoteDevices([]); }
+    });
+    return () => { alive = false; };
+  }, []);
+  const users = remoteUsers ?? localUsers;
+  const devices = remoteDevices ?? localDevices;
+  const setUsers = (next: SetStateAction<Account[]>) => {
+    if (API_MODE) setRemoteUsers((current) => typeof next === "function" ? next(current ?? users) : next);
+    else directory.set(next);
+  };
+  const setDevices = (next: SetStateAction<Asset[]>) => {
+    if (API_MODE) setRemoteDevices((current) => typeof next === "function" ? next(current ?? devices) : next);
+    else fleet.set(next);
+  };
   const [sessions, setSessions] = [traffic.useRows(), traffic.set] as const;
   const [sample] = sampled.useRows();
   const setSample = (at: string) => sampled.set([at]);
   const [, tick] = useState(0);
   const { state } = useProtoState(),
     { session } = useSession(),
-    { ops, submit, openOp } = useOps(),
+    { ops, submit, syncRemote, openOp } = useOps(),
     toast = useToast();
   const jobs = useRef(new Map<string, Job>());
   const seedApplied = useRef(false);
@@ -58,12 +120,42 @@ function useInventoryState() {
         : "离线";
   const records = (key: string) => ops.filter((o) => links[o.id]?.includes(key));
   const pending = (key: string) => records(key).find((o) => !TERMINAL.includes(o.status));
-  const run = (keys: string[], spec: SubmitSpec, finish?: Job["finish"], show = true) => {
+  const run = (keys: string[], spec: SubmitSpec, finish?: Job["finish"], show = true, apiType?: string, apiInput?: Record<string, unknown>) => {
     if (changeLock(ops)) {
       toast({ tone: "warn", title: "当前存在运维变更锁，未提交任务" });
       return "";
     }
-    const op = submit(spec, session!.login);
+    const remote = API_MODE && !!apiType;
+    const op = submit(spec, session!.login, remote);
+    if (remote && apiType) {
+      void createOperation({ type: apiType, target_type: spec.auditTarget ? "device" : "user", input: apiInput }, op.id)
+        .then((result) => {
+          const stop = watchOperation(result.operation_id, (remoteOp) => {
+            syncRemote(op.id, {
+              status: remoteOp.state as Operation["status"],
+              steps: remoteOp.steps?.length
+                ? remoteOp.steps.map((s) => ({
+                    name: s.name,
+                    status: s.state === "succeeded" ? "done" : s.state === "running" ? "running" : s.state === "failed" ? "failed" : s.state === "skipped" ? "skipped" : "pending",
+                    detail: s.detail || undefined,
+                  }))
+                : op.steps,
+            });
+            if (TERMINAL.includes(remoteOp.state as Operation["status"])) {
+              stop();
+              const job = jobs.current.get(op.id);
+              if (job) {
+                jobs.current.delete(op.id);
+                job.finish?.(op);
+                job.audit?.({ ...op, status: remoteOp.state as Operation["status"] });
+              }
+            }
+          });
+        })
+        .catch(() => {
+          toast({ tone: "bad", title: "任务提交失败，请重试" });
+        });
+    }
     // Only controlled labels and internal identifiers enter the audit stream.
     const account = spec.category === "账号";
     const target =
@@ -287,6 +379,7 @@ function useInventoryState() {
         setUsers((xs) =>
           xs.map((x) => (x.id === u.id ? { ...x, status: expiry ? "expired" : "disabled" } : x)),
         );
+        if (API_MODE) void disableUser(u.id).catch(() => {});
         setDevices((xs) =>
           xs.map((d) => {
             const i = targets.findIndex((t) => t.id === d.id);

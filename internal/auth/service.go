@@ -1,0 +1,193 @@
+package auth
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"golang.org/x/crypto/argon2"
+
+	"ovpn-admin/internal/config"
+	"ovpn-admin/internal/domain"
+	"ovpn-admin/internal/store"
+)
+
+const (
+	argonMemory   = 64 * 1024
+	argonTime     = 3
+	argonThreads  = 2
+	argonKeySize  = 32
+	argonSaltSize = 16
+)
+
+type Session struct {
+	ID        uuid.UUID
+	User      domain.User
+	Token     string
+	CSRFToken string
+}
+
+type Service struct {
+	Store  *store.Store
+	Config config.Config
+}
+
+func (s *Service) HashPassword(password string) (string, error) {
+	if len([]byte(password)) < 6 {
+		return "", errors.New("password must be at least 6 characters")
+	}
+	salt := make([]byte, argonSaltSize)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	hash := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeySize)
+	return fmt.Sprintf("$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s", argonMemory, argonTime, argonThreads, base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(hash)), nil
+}
+
+func (s *Service) VerifyPassword(encoded, password string) bool {
+	parts := strings.Split(encoded, "$")
+	if len(parts) != 6 || parts[1] != "argon2id" {
+		return false
+	}
+	params := strings.Split(parts[3], ",")
+	if len(params) != 3 {
+		return false
+	}
+	values := map[string]uint32{}
+	for _, param := range params {
+		pair := strings.SplitN(param, "=", 2)
+		if len(pair) != 2 {
+			return false
+		}
+		n, err := strconv.ParseUint(pair[1], 10, 32)
+		if err != nil {
+			return false
+		}
+		values[pair[0]] = uint32(n)
+	}
+	salt, err1 := base64.RawStdEncoding.DecodeString(parts[4])
+	expected, err2 := base64.RawStdEncoding.DecodeString(parts[5])
+	if err1 != nil || err2 != nil || values["m"] == 0 || values["t"] == 0 || values["p"] == 0 {
+		return false
+	}
+	actual := argon2.IDKey([]byte(password), salt, values["t"], values["m"], uint8(values["p"]), uint32(len(expected)))
+	return subtle.ConstantTimeCompare(actual, expected) == 1
+}
+
+func (s *Service) Bootstrap(ctx context.Context) error {
+	var count int
+	if err := s.Store.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM users").Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	password, err := s.HashPassword(s.Config.BootstrapPassword)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	u := domain.User{ID: uuid.New(), Username: s.Config.BootstrapAdmin, DisplayName: "系统管理员", Role: domain.RoleAdmin, AccountType: "long", State: domain.AccountFirstLogin, Temporary: false, MustChangePassword: true, CreatedAt: now, UpdatedAt: now}
+	return s.Store.CreateUser(ctx, u, password)
+}
+
+func (s *Service) Login(ctx context.Context, username, password, sourceIP, userAgent string) (Session, error) {
+	u, encoded, err := s.Store.FindUserByUsername(ctx, strings.TrimSpace(username))
+	if err != nil {
+		return Session{}, errors.New("login failed")
+	}
+	now := time.Now().UTC()
+	if u.ValidUntil != nil && !u.ValidUntil.After(now) {
+		return Session{}, errors.New("login failed")
+	}
+	if u.State != domain.AccountActive && u.State != domain.AccountFirstLogin {
+		return Session{}, errors.New("login failed")
+	}
+	var lockedUntil *time.Time
+	var locked sql.NullTime
+	if err := s.Store.DB.QueryRowContext(ctx, "SELECT failed_login_count, locked_until FROM users WHERE id = $1", u.ID).Scan(new(int), &locked); err == nil && locked.Valid && locked.Time.After(now) {
+		return Session{}, errors.New("login temporarily locked")
+	}
+	if !s.VerifyPassword(encoded, password) {
+		var failures int
+		_ = s.Store.DB.QueryRowContext(ctx, "SELECT failed_login_count FROM users WHERE id = $1", u.ID).Scan(&failures)
+		failures++
+		if failures >= s.Config.LoginLimit {
+			t := now.Add(s.Config.LoginLock)
+			lockedUntil = &t
+		}
+		_ = s.Store.UpdateLoginFailure(ctx, u.ID, failures, lockedUntil)
+		return Session{}, errors.New("login failed")
+	}
+	if err := s.Store.ClearLoginFailure(ctx, u.ID); err != nil {
+		return Session{}, err
+	}
+	token, err := config.NewToken(32)
+	if err != nil {
+		return Session{}, err
+	}
+	csrf, err := config.NewToken(24)
+	if err != nil {
+		return Session{}, err
+	}
+	id := uuid.New()
+	if err := s.Store.CreateSession(ctx, id, u.ID, token, csrf, now, now.Add(s.Config.SessionIdle), now.Add(s.Config.SessionAbsolute), sourceIP, userAgent); err != nil {
+		return Session{}, err
+	}
+	return Session{ID: id, User: u, Token: token, CSRFToken: csrf}, nil
+}
+
+func (s *Service) FromRequest(ctx context.Context, token string) (Session, string, error) {
+	if token == "" {
+		return Session{}, "", errors.New("unauthenticated")
+	}
+	sessionID, userID, csrfHash, err := s.Store.FindSession(ctx, token, s.Config.SessionIdle)
+	if err != nil {
+		return Session{}, "", errors.New("unauthenticated")
+	}
+	u, err := s.Store.FindUser(ctx, userID)
+	if err != nil {
+		_ = s.Store.RevokeSession(ctx, sessionID)
+		return Session{}, "", errors.New("unauthenticated")
+	}
+	if u.State != domain.AccountActive && u.State != domain.AccountFirstLogin {
+		_ = s.Store.RevokeSession(ctx, sessionID)
+		return Session{}, "", errors.New("unauthenticated")
+	}
+	return Session{ID: sessionID, User: u}, csrfHash, nil
+}
+
+func CSRFMatches(storedHashHex, value string) bool {
+	if value == "" {
+		return false
+	}
+	// The stored hash is hex encoded by the session lookup. Rehashing here keeps the comparison independent of cookie contents.
+	digest := sha256Bytes(value)
+	return subtle.ConstantTimeCompare([]byte(storedHashHex), []byte(fmt.Sprintf("%x", digest))) == 1
+}
+
+func sha256Bytes(value string) [32]byte {
+	var out [32]byte
+	h := sha256.New()
+	_, _ = h.Write([]byte(value))
+	copy(out[:], h.Sum(nil))
+	return out
+}
+
+func SourceIP(remote string) string {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		return remote
+	}
+	return host
+}

@@ -1,0 +1,60 @@
+package agentclient
+
+import (
+	"context"
+	"time"
+
+	"ovpn-admin/internal/agentprotocol"
+)
+
+// Client is the low privilege API side of the versioned Agent RPC. It exposes
+// only structured calls; callers never provide a shell command or filesystem path.
+type Client struct {
+	Network string
+	Address string
+	Timeout time.Duration
+}
+
+func (c Client) call(ctx context.Context, requestID, operation string, payload any) (any, error) {
+	return (agentprotocol.Client{Network: c.Network, Address: c.Address, Timeout: c.Timeout}).Call(ctx, requestID, operation, payload)
+}
+
+func (c Client) ReadHealth(ctx context.Context, requestID string) (any, error) {
+	return c.call(ctx, requestID, "ReadHealth", map[string]any{})
+}
+
+func (c Client) ReadStatus(ctx context.Context, requestID string) (any, error) {
+	return c.call(ctx, requestID, "ReadStatus", map[string]any{})
+}
+
+func (c Client) IssueCertificate(ctx context.Context, requestID, commonName string) (any, error) {
+	return c.call(ctx, requestID, "IssueCertificate", map[string]string{"common_name": commonName})
+}
+
+func (c Client) RenewCertificate(ctx context.Context, requestID, commonName string) (any, error) {
+	return c.call(ctx, requestID, "RenewCertificate", map[string]string{"common_name": commonName})
+}
+
+func (c Client) RotateCertificate(ctx context.Context, requestID, oldCommonName, newCommonName string) (any, error) {
+	return c.call(ctx, requestID, "RotateCertificate", map[string]string{"old_common_name": oldCommonName, "common_name": newCommonName})
+}
+
+func (c Client) RevokeCertificate(ctx context.Context, requestID, commonName string) (any, error) {
+	return c.call(ctx, requestID, "RevokeCertificate", map[string]string{"common_name": commonName})
+}
+
+func (c Client) GenerateAndPublishCRL(ctx context.Context, requestID string) (any, error) {
+	return c.call(ctx, requestID, "GenerateAndPublishCRL", map[string]any{})
+}
+
+func (c Client) WriteCCD(ctx context.Context, requestID string, payload map[string]any) (any, error) {
+	return c.call(ctx, requestID, "WriteCcd", payload)
+}
+
+func (c Client) ReadCCD(ctx context.Context, requestID string, commonName string) (any, error) {
+	return c.call(ctx, requestID, "ReadCcd", map[string]string{"common_name": commonName})
+}
+
+func (c Client) DisconnectSession(ctx context.Context, requestID string, cid int) (any, error) {
+	return c.call(ctx, requestID, "DisconnectSession", map[string]int{"cid": cid})
+}

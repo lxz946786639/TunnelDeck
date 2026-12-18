@@ -1,0 +1,2 @@
+ALTER TABLE operations
+  ADD COLUMN IF NOT EXISTS input JSONB NOT NULL DEFAULT '{}'::jsonb;
