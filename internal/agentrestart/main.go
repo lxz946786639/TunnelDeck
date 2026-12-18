@@ -102,7 +102,7 @@ func handleNATDiagnostic(requestPath, responsePath string) bool {
 		return true
 	}
 	temp := responsePath + ".tmp"
-	if err := os.WriteFile(temp, encoded, 0600); err != nil {
+	if err := os.WriteFile(temp, encoded, 0666); err != nil {
 		fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot write NAT diagnostic:", err)
 		return true
 	}
