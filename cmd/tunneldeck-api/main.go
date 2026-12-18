@@ -38,7 +38,12 @@ func main() {
 	agentClient := agentclient.Client{Network: "unix", Address: cfg.AgentSocket, Timeout: 15 * time.Second}
 	worker := operations.NewWorker(db, operations.AgentExecutor{Agent: agentClient}, cfg.OperationPoll, cfg.OperationLease)
 	worker.Issuer = &operations.CertificateIssuer{Store: db, Agent: agentClient}
+	worker.Lifecycle = &operations.LifecycleExecutor{Store: db, Agent: agentClient}
 	go worker.Run(ctx)
+	collector := &operations.Collector{Store: db, Agent: agentClient, Interval: 15 * time.Second}
+	go collector.Run(ctx)
+	alerter := &operations.Alerter{Store: db, Interval: 60 * time.Second}
+	go alerter.Run(ctx)
 	server := &http.Server{Addr: cfg.APIListen, Handler: httpapi.NewServer(cfg, db).Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {
 		<-ctx.Done()

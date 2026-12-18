@@ -1,0 +1,65 @@
+package store
+
+import (
+	"context"
+	"time"
+)
+
+// MarkCertificateRevoked marks the newest certificate for a common name as
+// revoked and clears the device config-ready flag.
+func (s *Store) MarkCertificateRevoked(ctx context.Context, cn string) error {
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE certificates SET state = 'revoked', revoked_at = now(), config_ready = false
+		WHERE id = (
+			SELECT id FROM certificates WHERE common_name = $1
+			ORDER BY issued_at DESC LIMIT 1
+		)`, cn)
+	return err
+}
+
+// MarkCertificateExpired marks certificates past their not_after date.
+func (s *Store) MarkCertificateExpired(ctx context.Context) (int64, error) {
+	result, err := s.DB.ExecContext(ctx, `
+		UPDATE certificates SET state = 'expired'
+		WHERE state IN ('valid', 'expiring') AND not_after IS NOT NULL AND not_after < now()`)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+// MarkCertificateExpiring marks certificates nearing expiry.
+func (s *Store) MarkCertificateExpiring(ctx context.Context, days int) (int64, error) {
+	result, err := s.DB.ExecContext(ctx, `
+		UPDATE certificates SET state = 'expiring'
+		WHERE state = 'valid' AND not_after IS NOT NULL
+			AND not_after <= now() + ($1 || ' days')::interval`, days)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+// ListExpiringCertificates returns certificates expiring within the given days.
+func (s *Store) ListExpiringCertificates(ctx context.Context, days int) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT common_name FROM certificates
+		WHERE state IN ('valid', 'expiring') AND not_after IS NOT NULL
+			AND not_after <= now() + ($1 || ' days')::interval
+		ORDER BY not_after`, days)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]string, 0)
+	for rows.Next() {
+		var cn string
+		if err := rows.Scan(&cn); err != nil {
+			return nil, err
+		}
+		result = append(result, cn)
+	}
+	return result, rows.Err()
+}
+
+var _ = time.Now
