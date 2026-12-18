@@ -1,34 +1,37 @@
-import { useRouter, Link } from "../../lib/router";
 import { useState } from "react";
 import {
   Activity,
   ArrowDown,
   ArrowUp,
+  Info,
   MonitorSmartphone,
   RefreshCw,
   UserRound,
   UserRoundSearch,
-  Info,
 } from "lucide-react";
-import { Button, Card, DescList, Input, PageHeader, SearchInput, Tabs } from "../../ds/primitives";
-import { Banner, LoadingBlock, EmptyState } from "../../ds/feedback";
+import { Button, Card, CardHeader, DescList, Field, Input, PageHeader, SearchInput, Tabs } from "../../ds/primitives";
+import { Banner, EmptyState, LoadingBlock } from "../../ds/feedback";
 import { ConfirmDialog, Drawer } from "../../ds/overlay";
-import { Bytes, DemoBadge, Freshness, OpStatusTag, Tag } from "../../ds/status";
 import { DataTable, FilterBar, type Column } from "../../ds/table";
-import { useProtoState } from "../../state/proto";
+import { Bytes, Freshness, OpStatusTag, Tag } from "../../ds/status";
 import { useOps } from "../../state/ops";
-import { fmtBytes, fmtDateTime, fmtDuration, TZ_LABEL } from "../../lib/format";
-import { Filter, useInventory } from "../Inventory";
-import { scope, speed, type VpnRow } from "../vpn";
-import { applied, policyState, summary } from "../../state/policy";
+import { useRouter, Link } from "../../lib/router";
+import { fmtDateTime, fmtDuration, TZ_LABEL } from "../../lib/format";
+import { listSessions, listSessionHistory, disconnectSession } from "../../api/admin";
+import { useInventory } from "../Inventory";
+import { sessionRow, type VpnRow } from "../vpn";
 import TrafficStats from "./TrafficStats";
+import type { ApiSession } from "../../api/types";
 
-const unknown = "待归属";
-const small = "mt-1 block text-xs text-slate-500";
-const source = (c: VpnRow) => (c.inferred ? "快照对账" : c.endedAt ? "代理事件" : "代理快照");
-const confidence = (c: VpnRow) => (c.inferred ? "中" : !c.deviceId ? "低" : "高");
-const ipNumber = (ip: string) => ip.split(".").reduce((a, b) => 256 * a + Number(b), 0);
-const asRate = (value?: number) => (value === undefined ? "—" : fmtBytes(value) + "/s");
+const unknown = "未知";
+const small = "mt-0.5 block text-xs text-ink-3";
+const confidence = (c: VpnRow) => (c.inferred ? "推断" : c.confidence || "实测");
+const source = (c: VpnRow) => (c.source ? c.source : "采集");
+const ipNumber = (addr: string) => {
+  const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)/.exec(addr || "");
+  return m ? Number(m[1]) * 2 ** 24 + Number(m[2]) * 2 ** 16 + Number(m[3]) * 2 ** 8 + Number(m[4]) : 0;
+};
+const asRate = (value?: number) => (value === undefined ? "—" : value + "/s");
 function Pair({ up, down, rate = false }: { up?: number; down?: number; rate?: boolean }) {
   return (
     <div className="space-y-1 whitespace-nowrap text-xs tabular-nums">
@@ -43,36 +46,55 @@ function Pair({ up, down, rate = false }: { up?: number; down?: number; rate?: b
     </div>
   );
 }
+
 export default function Connections() {
-  const { sessions, users, devices, stale, sample, refresh, pending, check, disconnect } =
-    useInventory();
-  const { openOp } = useOps(),
-    { state, setState } = useProtoState();
+  const { users, devices, stale, sample, refresh } = useInventory();
+  const { openOp } = useOps();
   const { path, navigate } = useRouter();
   const initialId = new URLSearchParams(path.split("?")[1]).get("id");
-  const [tab, choose] = useState(
-      sessions.find((c) => c.id === initialId)?.endedAt ? "history" : "live",
-    ),
-    [user, setUser] = useState(""),
-    [device, setDevice] = useState(""),
-    [ip, setIp] = useState(""),
-    [from, setFrom] = useState(""),
-    [to, setTo] = useState("");
-  const [detail, show] = useState(initialId || ""),
-    [targets, ask] = useState<VpnRow[]>([]),
-    [refreshing, setRefreshing] = useState(false);
+  const [tab, choose] = useState<"live" | "history" | "stats">("live");
+  const [rows, setRows] = useState<VpnRow[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [user, setUser] = useState("");
+  const [device, setDevice] = useState("");
+  const [ip, setIp] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [detail, show] = useState(initialId || "");
+  const [targets, ask] = useState<VpnRow[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  const load = async () => {
+    setRefreshing(true);
+    try {
+      const [liveResult, historyResult] = await Promise.all([listSessions(), listSessionHistory()]);
+      const all = [...liveResult.items, ...historyResult.items];
+      setRows(all.map((item: ApiSession) => sessionRow(item, devices.find((d) => d.id === item.device_id))));
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "会话读取失败");
+    } finally {
+      setRefreshing(false);
+      setLoading(false);
+    }
+  };
+
+  useState(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  });
+
   const realtime = tab === "live",
-    stats = tab === "stats",
-    empty = state === "empty",
-    unavailable = state === "error";
-  const rows = empty ? [] : sessions;
+    stats = tab === "stats";
   const live = rows.filter((c) => !c.endedAt),
     history = rows.filter((c) => c.endedAt);
   function owner(c: VpnRow) {
     const linked = devices.find((d) => d.id === c.deviceId);
     return linked && !linked.userId
       ? "独立设备"
-      : (users.find((u) => u.id === c.userId)?.login ?? unknown);
+      : (users.find((u) => u.id === (linked?.userId ?? c.userId))?.login ?? unknown);
   }
   function isIndependent(c: VpnRow) {
     return !!devices.find((d) => d.id === c.deviceId && !d.userId);
@@ -97,15 +119,6 @@ export default function Connections() {
   function deviceLabel(c: VpnRow) {
     return c.deviceId ? asset(c) + " / " + c.deviceId : unknown;
   }
-  function strategy(c: VpnRow) {
-    const linked = devices.find((d) => d.id === c.deviceId);
-    if (!linked) return null;
-    return {
-      linked,
-      state: policyState(linked, sessions, stale),
-      summary: summary(applied(linked)),
-    };
-  }
   function clear() {
     setUser("");
     setDevice("");
@@ -120,46 +133,28 @@ export default function Connections() {
     );
   }
   function refreshData() {
-    setRefreshing(true);
-    setTimeout(() => {
-      refresh();
-      setState("normal");
-      setRefreshing(false);
-    }, 400);
+    void load();
+    void refresh();
   }
-  const focus = targets[0],
-    problem =
-      focus &&
-      (check(targets) || (targets.some((c) => pending(c.deviceId)) && "设备正有其他任务执行中。"));
+
   function action(c: VpnRow) {
-    const job = pending(c.id) || pending(c.deviceId),
-      group = scope(sessions, c);
-    const reason = check(group);
-    return job ? (
-      <button
-        onClick={() => {
-          show("");
-          openOp(job.id);
-        }}
-      >
-        <OpStatusTag status={job.status} />
-      </button>
-    ) : (
-      <span title={reason}>
+    return (
+      <span>
         <Button
           size="sm"
           variant="danger-outline"
-          disabled={!!reason || refreshing}
+          disabled={stale || refreshing || busy}
           onClick={() => {
             show("");
-            ask(group);
+            ask([c]);
           }}
         >
-          断开{group.length > 1 ? ` (${group.length})` : ""}
+          断开
         </Button>
       </span>
     );
   }
+
   const cols: Column<VpnRow>[] = [
     {
       key: "user",
@@ -190,21 +185,6 @@ export default function Connections() {
           <span className={small + " font-mono"}>{c.cn}</span>
         </>
       ),
-    },
-    {
-      key: "policy",
-      title: "路由策略",
-      render: (c) => {
-        const p = strategy(c);
-        return p ? (
-          <>
-            <Tag tone={p.state.tone}>{p.state.label}</Tag>
-            <span className={small}>{p.summary}</span>
-          </>
-        ) : (
-          <span className="text-ink-3">待核对</span>
-        );
-      },
     },
     {
       key: "ip",
@@ -249,39 +229,11 @@ export default function Connections() {
   ];
   if (realtime) {
     cols[3].title = "开始 / 在线时长";
-    cols.splice(5, 0, {
-      key: "rate",
-      title: "当前速率 ↑ / ↓",
-      render: (c) => {
-        const r = speed(c, sample, stale);
-        return r.why ? (
-          <span>
-            —<span className={small}>{r.why}</span>
-          </span>
-        ) : (
-          <Pair rate up={r.up} down={r.down} />
-        );
-      },
+    cols.push({
+      key: "action",
+      title: "操作",
+      render: (c) => <div onClick={(e) => e.stopPropagation()}>{action(c)}</div>,
     });
-    cols.push(
-      {
-        key: "sample",
-        title: "最后采样",
-        render: (c) => (
-          <>
-            {fmtDateTime(sample, true).slice(11)}
-            <span className={small}>
-              {stale ? "状态未知" : !c.deviceId ? "无法核对" : c.byCN ? "同 CN 范围" : "单条会话"}
-            </span>
-          </>
-        ),
-      },
-      {
-        key: "action",
-        title: "操作",
-        render: (c) => <div onClick={(e) => e.stopPropagation()}>{action(c)}</div>,
-      },
-    );
   } else {
     cols[3].title = "开始 / 时长";
     cols.splice(4, 0, {
@@ -321,15 +273,29 @@ export default function Connections() {
     },
     { title: "待归属连接", n: live.filter((c) => !c.deviceId).length, icon: UserRoundSearch },
   ];
+  const focus = targets[0];
+  const doDisconnect = async () => {
+    if (!focus || busy) return;
+    setBusy(true);
+    try {
+      await disconnectSession(focus.id);
+      ask([]);
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "断开任务创建失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <>
       <PageHeader
         title="VPN 连接"
         meta={
           <>
-            <DemoBadge />
             <span className="text-xs text-ink-2">{TZ_LABEL}</span>
-            <Freshness at={sample} unavailable={unavailable} forceStale={stale} />
+            <Freshness at={sample} unavailable={!!error} forceStale={stale} />
           </>
         }
         actions={
@@ -353,13 +319,18 @@ export default function Connections() {
         ]}
       />
       <div className="space-y-4">
-        {stale && (
-          <Banner tone="warn" title={`${unavailable ? "控制代理不可用" : "快照已过期"} · 状态未知`}>
-            最后成功采集 {fmtDateTime(sample, true)}
-            。仅展示历史快照，不计为在线，已暂停速率计算和断开操作。
+        {error && (
+          <Banner tone="bad" title="会话读取失败">
+            {error} · <button className="underline" onClick={() => void load()}>重试</button>
           </Banner>
         )}
-        {state === "loading" ? (
+        {stale && (
+          <Banner tone="warn" title="快照已过期 · 状态未知">
+            最后成功采集 {fmtDateTime(sample, true)}
+            。仅展示历史快照，不计为在线，已暂停断开操作。
+          </Banner>
+        )}
+        {loading ? (
           <Card>
             <LoadingBlock rows={7} />
           </Card>
@@ -387,18 +358,32 @@ export default function Connections() {
             )}
             <Card className="overflow-hidden">
               <FilterBar>
-                <Filter
-                  label="全部用户"
+                <select
+                  className="h-9 rounded-md border border-line bg-surface px-2 text-sm"
                   value={user}
-                  set={setUser}
-                  options={[...new Set(list.map(owner))]}
-                />
-                <Filter
-                  label="全部设备"
+                  onChange={(e) => setUser(e.target.value)}
+                  aria-label="全部用户"
+                >
+                  <option value="">全部用户</option>
+                  {[...new Set(list.map(owner))].map((u) => (
+                    <option key={u} value={u}>
+                      {u}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  className="h-9 rounded-md border border-line bg-surface px-2 text-sm"
                   value={device}
-                  set={setDevice}
-                  options={[...new Set(list.map(deviceLabel))]}
-                />
+                  onChange={(e) => setDevice(e.target.value)}
+                  aria-label="全部设备"
+                >
+                  <option value="">全部设备</option>
+                  {[...new Set(list.map(deviceLabel))].map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
                 <SearchInput
                   className="w-40"
                   placeholder="搜索来源 IP"
@@ -451,9 +436,8 @@ export default function Connections() {
               <Info className="mt-0.5 shrink-0" size={14} />
               服务端视角：↑ 上传为服务端发往客户端，↓ 下载为服务端从客户端接收。
               {realtime
-                ? "在线时长截至最后采样，速率基于相邻采样。未映射会话不计入用户、设备数，不能断开。"
-                : "“推断”表示通过快照对账估算结束时间。连接记录保留期限待确认。"}{" "}
-              IP 均为演示地址，实际地址池待核实。
+                ? "在线时长截至最后采样。未映射会话不计入用户、设备数，不能断开。"
+                : "“推断”表示通过快照对账估算结束时间。连接记录保留期限待确认。"}
             </p>
           </>
         )}
@@ -467,7 +451,6 @@ export default function Connections() {
           footer={realtime ? action(session) : null}
         >
           <div className="space-y-5">
-            <DemoBadge />
             <DescList
               items={[
                 { label: "会话 ID", value: session.id },
@@ -478,7 +461,7 @@ export default function Connections() {
                     <Link className="text-brand" to={"/admin/users?id=" + session.userId}>
                       {owner(session)}
                     </Link>
-                  ) : strategy(session)?.linked && !strategy(session)!.linked.userId ? (
+                  ) : isIndependent(session) ? (
                     <Tag tone="brand">独立设备</Tag>
                   ) : (
                     unknown
@@ -495,21 +478,8 @@ export default function Connections() {
                   ),
                 },
                 { label: "证书 CN", value: session.cn },
-                {
-                  label: "路由策略",
-                  value: strategy(session) ? (
-                    <>
-                      <Tag tone={strategy(session)!.state.tone}>
-                        {strategy(session)!.state.label}
-                      </Tag>{" "}
-                      · {strategy(session)!.summary}
-                    </>
-                  ) : (
-                    "待核对"
-                  ),
-                },
                 { label: "来源 IP", value: session.sourceAddr },
-                { label: "VPN IP（演示）", value: session.vpn },
+                { label: "VPN IP", value: session.vpn },
                 { label: "开始时间", value: fmtDateTime(session.startedAt, true) },
                 {
                   label: session.endedAt ? "结束时间" : "最后采样",
@@ -539,30 +509,12 @@ export default function Connections() {
                 },
               ]}
             />
-            {realtime && session.userId && check(scope(sessions, session)) && (
-              <Banner tone="warn">{check(scope(sessions, session))}</Banner>
-            )}
             {!session.userId &&
-              (strategy(session)?.linked && !strategy(session)!.linked.userId ? (
+              (isIndependent(session) ? (
                 <Banner tone="neutral">该连接来自独立设备，仅管理员可管理，不关联本地用户。</Banner>
               ) : (
                 <Banner tone="warn">未找到明确的证书与设备映射，保留为待归属。</Banner>
               ))}
-            {realtime && strategy(session)?.state.label === "已应用，待重连" && (
-              <Banner
-                tone="warn"
-                action={
-                  <Link className="text-brand" to={`/admin/devices?id=${session.deviceId}`}>
-                    查看设备策略
-                  </Link>
-                }
-              >
-                新策略已应用，但当前会话仍使用旧配置；请确认影响后断开并重新连接。
-              </Banner>
-            )}
-            {realtime && session.byCN && (
-              <Banner tone="warn">此采集来源仅支持按 CN 断开，影响同一 CN 的全部连接。</Banner>
-            )}
           </div>
         </Drawer>
       )}
@@ -571,37 +523,31 @@ export default function Connections() {
         spec={
           focus
             ? {
-                title: focus.byCN ? "确认断开同 CN 的全部连接" : "确认断开 VPN 连接",
+                title: "确认断开 VPN 连接",
                 danger: true,
                 target: (
                   <div>
                     {label(focus)} · {focus.cn}
-                    {targets.map((c) => (
-                      <p className="text-xs" key={c.id}>
-                        {c.id} · {c.client} / {c.epoch} · {c.sourceAddr} ·{" "}
-                        {fmtDateTime(c.startedAt, true)}
-                      </p>
-                    ))}
+                    <p className="text-xs" key={focus.id}>
+                      {focus.id} · {focus.client} / {focus.epoch} · {focus.sourceAddr} ·{" "}
+                      {fmtDateTime(focus.startedAt, true)}
+                    </p>
                   </div>
                 ),
                 impact: [
-                  focus.byCN
-                    ? `只能按 CN 断开，包含筛选外的同 CN 会话，共 ${targets.length} 条。`
-                    : "按当前连接标识断开上述单条会话，不影响同用户的其他设备。",
+                  "按当前连接标识断开该会话，不影响同用户的其他设备。",
                   "不吊销设备证书，用户仍可重新连接。",
                   "执行前复核最新标识，等待新快照中目标消失后才判定成功。",
                 ],
                 interruption: "相关设备通过 VPN 进行的网络访问和文件传输会中断。",
-                confirmLabel: `提交断开任务（${targets.length}）`,
+                confirmLabel: "提交断开任务",
               }
             : null
         }
         onCancel={() => ask([])}
-        onConfirm={() => {
-          disconnect(targets, label(focus));
-          ask([]);
-        }}
-        blocked={problem || undefined}
+        onConfirm={doDisconnect}
+        busy={busy}
+        blocked={stale ? "采样已过期，请先刷新取得新鲜状态。" : undefined}
       />
     </>
   );

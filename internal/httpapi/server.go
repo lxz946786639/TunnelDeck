@@ -58,15 +58,23 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/sessions/active", requireRole(domain.RoleAdmin, http.HandlerFunc(s.activeSessions)))
 	protected.Handle("/api/v1/sessions", requireRole(domain.RoleAdmin, http.HandlerFunc(s.sessionHistory)))
 	protected.Handle("/api/v1/traffic/summary", requireRole(domain.RoleAdmin, http.HandlerFunc(s.trafficSummary)))
+	protected.Handle("/api/v1/traffic/series", requireRole(domain.RoleAdmin, http.HandlerFunc(s.trafficSeries)))
+	protected.Handle("/api/v1/traffic/ranks", requireRole(domain.RoleAdmin, http.HandlerFunc(s.trafficRanks)))
 	protected.Handle("/api/v1/alerts", requireRole(domain.RoleAdmin, http.HandlerFunc(s.alerts)))
 	protected.Handle("/api/v1/alerts/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.alertAction)))
 	protected.Handle("/api/v1/backups", requireRole(domain.RoleAdmin, http.HandlerFunc(s.backups)))
+	protected.Handle("POST /api/v1/backups", requireRole(domain.RoleAdmin, http.HandlerFunc(s.backupCreate)))
+	protected.Handle("/api/v1/backups/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.backupSub)))
+	protected.Handle("/api/v1/device-requests", requireRole(domain.RoleAdmin, http.HandlerFunc(s.deviceRequestList)))
+	protected.Handle("/api/v1/device-requests/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.deviceRequestAction)))
+	protected.Handle("/api/v1/certificates/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.certificateAction)))
+	protected.Handle("/api/v1/server/restart", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverRestart)))
 
 	// Phase 9 endpoints
 	protected.HandleFunc("GET /api/v1/me/sessions", s.mySessions)
 	protected.HandleFunc("GET /api/v1/me/traffic", s.myTraffic)
 	protected.Handle("/api/v1/me/device-requests", requireRole(domain.RoleUser, http.HandlerFunc(s.myDeviceRequests)))
-	protected.Handle("/api/v1/me/devices/", requireRole(domain.RoleUser, http.HandlerFunc(s.myDeviceProfileSub)))
+	protected.Handle("/api/v1/me/devices/", requireRole(domain.RoleUser, http.HandlerFunc(s.myDevicePortalSub)))
 	protected.Handle("/api/v1/sessions/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.sessionDisconnect)))
 	protected.Handle("/api/v1/server/config/revisions", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigRevisions)))
 	protected.Handle("/api/v1/server/config/preview", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigPreview)))
@@ -573,7 +581,6 @@ func (s *Server) operationList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
 }
 
-
 // issuancePreview validates a certificate issuance request without creating
 // any records. It returns the resolved policy, quota status and blockers.
 func (s *Server) issuancePreview(w http.ResponseWriter, r *http.Request) {
@@ -582,12 +589,12 @@ func (s *Server) issuancePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		UserID   *uuid.UUID        `json:"user_id"`
-		DeviceID *uuid.UUID        `json:"device_id"`
-		Name     string            `json:"name"`
-		Platform string            `json:"platform"`
+		UserID   *uuid.UUID           `json:"user_id"`
+		DeviceID *uuid.UUID           `json:"device_id"`
+		Name     string               `json:"name"`
+		Platform string               `json:"platform"`
 		Policy   domain.RoutingPolicy `json:"policy"`
-		FixedIP  string            `json:"fixed_ip"`
+		FixedIP  string               `json:"fixed_ip"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
@@ -631,13 +638,13 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		UserID   *uuid.UUID          `json:"user_id"`
-		DeviceID *uuid.UUID          `json:"device_id"`
-		Name     string              `json:"name"`
-		Platform string              `json:"platform"`
+		UserID   *uuid.UUID           `json:"user_id"`
+		DeviceID *uuid.UUID           `json:"device_id"`
+		Name     string               `json:"name"`
+		Platform string               `json:"platform"`
 		Policy   domain.RoutingPolicy `json:"policy"`
-		FixedIP  string              `json:"fixed_ip"`
-		Purpose  string              `json:"purpose"`
+		FixedIP  string               `json:"fixed_ip"`
+		Purpose  string               `json:"purpose"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
@@ -681,8 +688,6 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.issue_requested", "device", input.DeviceID, op.RequestID, "api", "accepted", map[string]any{"common_name": commonName, "purpose": purpose})
 	writeJSON(w, http.StatusAccepted, map[string]any{"operation_id": op.ID, "operation": op})
 }
-
-
 
 // networkDefaults returns or saves the global routing and DNS defaults.
 func (s *Server) networkDefaults(w http.ResponseWriter, r *http.Request) {

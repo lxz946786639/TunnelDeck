@@ -1,41 +1,64 @@
+import { useState } from "react";
+import { Button, Field, PasswordInput } from "../ds/primitives";
+import { Modal } from "../ds/overlay";
 import { useSession } from "../state/session";
-import { record } from "../state/system";
-import { Modal, useToast } from "../ds/overlay";
-import PasswordForm from "./PasswordForm";
 
-export default function ChangePasswordModal({
-  open,
-  onClose,
-}: {
-  open: boolean;
-  onClose: () => void;
-}) {
-  const toast = useToast();
-  const { session, completePasswordChange } = useSession();
+export default function ChangePasswordModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { completePasswordChange } = useSession();
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    if (!current || !next) return setError("请填写当前密码与新密码");
+    if (Array.from(next.trim()).length < 6) return setError("新密码至少 6 位");
+    if (current === next) return setError("新密码不能与当前密码相同");
+    if (next !== confirm) return setError("两次输入的新密码不一致");
+    setBusy(true);
+    setError("");
+    try {
+      await completePasswordChange(current, next);
+      setCurrent("");
+      setNext("");
+      setConfirm("");
+      onClose();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "密码修改失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title="修改登录密码"
-      desc="仅修改 TunnelDeck 登录密码，不影响 VPN 客户端证书。"
-      width={460}
+      title="修改密码"
+      desc="修改成功后当前会话将失效，需使用新密码重新登录。"
+      width={440}
+      footer={
+        <>
+          <Button onClick={onClose}>取消</Button>
+          <Button variant="primary" loading={busy} onClick={submit}>
+            确认修改
+          </Button>
+        </>
+      }
     >
-      <PasswordForm
-        onCancel={onClose}
-        onSave={async (current, next) => {
-          await completePasswordChange(current, next);
-          record(
-            session!.login,
-            "修改登录密码",
-            session!.login,
-            "登录凭据已更新",
-            "成功",
-            session!.role === "user" ? "我的 VPN" : "管理台",
-          );
-          onClose();
-          toast({ tone: "ok", title: "密码已更新", desc: "VPN 客户端证书不受影响。" });
-        }}
-      />
+      <div className="space-y-4">
+        {error && <p className="text-sm text-bad">{error}</p>}
+        <Field label="当前密码" required>
+          <PasswordInput value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" />
+        </Field>
+        <Field label="新密码" required hint="至少 6 位，且不能与当前密码相同">
+          <PasswordInput value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" />
+        </Field>
+        <Field label="确认新密码" required>
+          <PasswordInput value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" />
+        </Field>
+      </div>
     </Modal>
   );
 }

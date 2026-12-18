@@ -1,245 +1,111 @@
-import { useState } from "react";
-import { DatabaseBackup, RotateCcw } from "lucide-react";
+import { useEffect, useState } from "react";
+import { DatabaseBackup, Download, RotateCcw, ShieldCheck, Upload } from "lucide-react";
 import { changeLock, TERMINAL, useOps, type Operation } from "../../state/ops";
-import { useInventory } from "../Inventory";
-import { useConfig } from "../ConfigStore";
 import { Banner } from "../../ds/feedback";
 import { Modal, ConfirmDialog } from "../../ds/overlay";
-import { Card, CardHeader, Button, Field, Select, Checkbox, DescList } from "../../ds/primitives";
+import { Card, CardHeader, Button, Field, DescList, Input } from "../../ds/primitives";
 import { DataTable } from "../../ds/table";
 import { Tag } from "../../ds/status";
-import { ago } from "../../data/mock";
 import { fmtDateTime } from "../../lib/format";
-const components = [
-  "PostgreSQL 数据库",
-  "新 PKI",
-  "CCD",
-  "有效 OpenVPN 配置",
-  "有效 Compose 配置",
-  "网络配置版本",
-];
-const restoreSteps = [
-  "获取维护变更锁，复验归档与版本",
-  "保护当前状态并创建快照",
-  "恢复 PostgreSQL 数据库",
-  "恢复新 PKI",
-  "恢复 CCD",
-  "恢复 OpenVPN、Compose 与网络配置",
-  "核验权限",
-  "PKI / CRL 对账",
-  "CCD / IP 对账",
-  "OpenVPN 健康检查",
-  "确认恢复结果并释放变更锁",
-];
-const restartSteps = [
-  "获取变更锁并检查维护条件",
-  "受控重启 OpenVPN",
-  "检查 OpenVPN 与 management 健康",
-  "核验连接采集并释放变更锁",
-];
-const backupSteps = [
-  "取得变更锁",
-  "创建数据库与配置一致快照",
-  "收集组件清单并加密归档",
-  "校验完整性、版本和组件摘要",
-  "登记结果并释放变更锁",
-];
-const seed = [
-  {
-    id: "B-0027",
-    at: ago(132),
-    verified: ago(130),
-    version: "v2",
-    format: 1,
-    ok: true,
-    parts: components,
-    task: "",
-  },
-  {
-    id: "B-0026",
-    at: ago(1750),
-    verified: ago(1748),
-    version: "v1",
-    format: 0,
-    ok: true,
-    parts: components,
-    task: "",
-  },
-  {
-    id: "B-0025",
-    at: ago(4398),
-    verified: ago(4397),
-    version: "v1",
-    format: 1,
-    ok: false,
-    parts: components.slice(0, 5),
-    task: "op-demo-0025",
-  },
-];
-type Archive = (typeof seed)[number];
-const digest = (a: Archive) => `摘要（演示） · 9B4F…${a.id.slice(-4)}`;
-export function archives(ops: Operation[]): Archive[] {
-  return [
-    ...ops
-      .filter(
-        (o) => o.category === "备份" && !o.id.startsWith("op-demo") && TERMINAL.includes(o.status),
-      )
-      .map((o) => ({
-        id: "B-" + o.id.slice(3),
-        at: o.steps[2].at || o.createdAt,
-        verified: o.steps[3].at || o.updatedAt,
-        version: o.target,
-        format: 1,
-        ok: o.status === "succeeded",
-        parts: components,
-        task: o.id,
-      })),
-    ...seed,
-  ];
-}
+import {
+  listBackups,
+  createOperation,
+  verifyBackup,
+  restoreBackup,
+  uploadBackup,
+  downloadBackup,
+  restartServer,
+} from "../../api/admin";
+import type { ApiBackupRecord } from "../../api/types";
+
+const components = ["PostgreSQL 数据库", "新 PKI", "CCD", "有效 OpenVPN 配置", "网络配置版本元数据"];
+
+const stateLabels: Record<string, string> = {
+  running: "执行中",
+  complete: "已完成",
+  failed: "失败",
+  restored: "已恢复",
+};
+const stateTone = (state: string) =>
+  state === "complete" ? "ok" : state === "failed" ? "bad" : state === "restored" ? "brand" : "warn";
+
 export function MaintenanceAction({
   kind,
   retry,
-  archive,
   close,
 }: {
   kind: "备份" | "恢复" | "重启";
   retry?: Operation;
-  archive?: Archive;
   close: () => void;
 }) {
-  const { ops } = useOps(),
-    { run, sessions, stale, refresh } = useInventory(),
-    { current, failed } = useConfig();
-  const [confirmed, ask] = useState(false),
-    [windowOK, ack] = useState(false),
-    [checked, verify] = useState(false),
-    [fault, setFault] = useState(-1);
-  const restore = kind === "恢复",
-    backup = kind === "备份",
-    steps = restore ? restoreSteps : backup ? backupSteps : restartSteps;
+  const { ops, refresh } = useOps();
+  const [confirmed, ask] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const blocked = changeLock(ops)
     ? "已有变更锁，需等待核验或人工处理。"
     : ops.some((o) => !TERMINAL.includes(o.status))
       ? "请等待其他任务完成。"
-      : stale
-        ? "需先取得新鲜状态快照。"
-        : failed && kind === "重启"
-          ? "配置异常，请先人工核验。"
-          : undefined;
-  const tests = [
-    { label: "归档完整性与摘要", ok: archive?.ok },
-    { label: "归档格式兼容性", ok: archive?.format === 1 },
-    { label: "必需组件齐全", ok: components.every((c) => archive?.parts.includes(c)) },
-  ];
-  const allowed = !restore || (checked && tests.every((t) => t.ok) && windowOK);
-  const target = archive?.id || (backup ? `v${current.number}` : "OpenVPN 服务");
-  const submit = () => {
-    if (blocked || !allowed) return;
-    run(
-      ["managed-config", "maintenance"],
-      {
-        title:
-          (retry ? "重试 · " : "") +
-          (restore ? "恢复归档 " + target : backup ? "执行一致性备份" : "受控重启 OpenVPN"),
-        category: kind,
-        auditTarget: target,
-        auditDiff: restore
-          ? "恢复后对账与健康核验通过"
-          : backup
-            ? "已生成加密归档并核验摘要"
-            : "重启后健康核验通过",
-        target,
-        steps,
-        parent: retry?.id,
-        retries: retry ? (retry.retries ?? 0) + 1 : 0,
-        checkStep: (i) =>
-          i === fault
-            ? `演示核验未通过（E-${restore ? "RESTORE" : backup ? "ARCHIVE" : "HEALTH"}-VERIFY）`
-            : undefined,
-      },
-      (o) => {
-        if (!backup && o.status === "succeeded") refresh();
-      },
-    );
-    close();
+      : undefined;
+  const submit = async () => {
+    if (blocked || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (kind === "重启") {
+        await restartServer();
+      } else {
+        await createOperation({ type: "backup_create", target_type: "system" });
+      }
+      await refresh();
+      close();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "任务创建失败");
+    } finally {
+      setBusy(false);
+    }
   };
   return (
     <>
-      {!confirmed && (
-        <Modal
-          open
-          onClose={close}
-          title={kind + " · " + target}
-          desc="仅模拟流程，不读写真实文件或服务。"
-          footer={
-            <>
-              <Button onClick={close}>取消</Button>
-              <Button variant="primary" disabled={!!blocked || !allowed} onClick={() => ask(true)}>
-                下一步：确认影响
-              </Button>
-            </>
-          }
-        >
-          <div className="space-y-4">
-            {blocked && <Banner tone="warn">{blocked}</Banner>}
-            {archive && (
-              <>
-                <p>
-                  {digest(archive)} · 网络版本 {archive.version}
-                </p>
-                <Button onClick={() => verify(true)}>验证归档</Button>
-                {checked &&
-                  tests.map((t) => (
-                    <div key={t.label} className="flex justify-between">
-                      {t.label}
-                      <Tag tone={t.ok ? "ok" : "bad"}>{t.ok ? "通过" : "不通过"}</Tag>
-                    </div>
-                  ))}
-                <Checkbox
-                  disabled={!checked || !tests.every((t) => t.ok)}
-                  checked={windowOK}
-                  onChange={ack}
-                  label="已确认当前处于批准的维护窗口，允许服务中断"
-                />
-              </>
-            )}
-            <p className="text-sm leading-6 text-ink-2">{steps.join(" → ")}</p>
-            <Field label="评审演示 · 核验结果">
-              <Select value={fault} onChange={(e) => setFault(+e.target.value)}>
-                <option value={-1}>全部通过</option>
-                {steps.map(
-                  (s, i) =>
-                    (restore ? i > 0 && i < 10 : backup ? i === 3 : i === 2) && (
-                      <option key={s} value={i}>
-                        {s}失败
-                      </option>
-                    ),
-                )}
-              </Select>
-            </Field>
-          </div>
-        </Modal>
-      )}
+      <Modal
+        open
+        title={(retry ? "重试 · " : "") + kind}
+        onClose={close}
+        footer={
+          <>
+            <Button onClick={close}>取消</Button>
+            <Button variant="primary" loading={busy} disabled={!!blocked} onClick={() => ask(true)}>
+              提交{kind}任务
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Banner tone="neutral">
+            {kind === "备份"
+              ? "创建一致性备份：打包 PostgreSQL、PKI、CCD 与有效配置，加密归档并计算 SHA-256。"
+              : kind === "恢复"
+                ? "从归档恢复：执行前校验摘要与清单，需二次确认。"
+                : "受控重启 OpenVPN 服务，重启后自动对账与健康检查。"}
+          </Banner>
+          {blocked && <Banner tone="warn">{blocked}</Banner>}
+          {error && <Banner tone="bad">{error}</Banner>}
+        </div>
+      </Modal>
       <ConfirmDialog
         open={confirmed}
         blocked={blocked}
         spec={{
-          title: restore ? "二次确认恢复归档" : "确认" + kind,
-          target,
-          impact: restore
-            ? [
-                "先保护当前状态，再覆盖数据库、新 PKI、CCD 和配置。",
-                "任一步失败即停止，并保留变更锁转人工恢复。",
-              ]
-            : backup
+          title: "确认" + kind,
+          target: kind === "重启" ? "OpenVPN 服务" : "一致性备份",
+          impact:
+            kind === "备份"
               ? ["锁定变更，建立一致快照并校验加密归档。"]
-              : ["服务恢复后还需通过健康与采集检查。"],
-          interruption: backup
-            ? "备份期间暂不能提交其他变更。"
-            : `当前 ${sessions.filter((c) => !c.endedAt).length} 条会话可能中断，客户端可能需要重新连接。`,
-          danger: !backup,
-          requireText: restore ? target : undefined,
+              : kind === "恢复"
+                ? ["先保护当前状态，再覆盖数据库、新 PKI、CCD 和配置。", "任一步失败即停止，并保留变更锁转人工恢复。"]
+                : ["服务恢复后还需通过健康与采集检查。"],
+          interruption: kind === "备份" ? "备份期间暂不能提交其他变更。" : "当前会话可能中断，客户端可能需要重新连接。",
+          danger: kind !== "备份",
           confirmLabel: "提交" + kind + "任务",
         }}
         onConfirm={submit}
@@ -248,31 +114,114 @@ export function MaintenanceAction({
     </>
   );
 }
+
 export default function Backups() {
-  const { ops, openOp } = useOps(),
-    [detail, view] = useState<Archive>(),
-    [action, act] = useState<Archive | "备份">();
+  const { ops, openOp } = useOps();
+  const [records, setRecords] = useState<ApiBackupRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [detail, view] = useState<ApiBackupRecord>();
+  const [action, act] = useState<ApiBackupRecord | "备份">();
+  const [verifying, setVerifying] = useState(false);
+  const [restoreOpen, setRestoreOpen] = useState(false);
+  const [restoreText, setRestoreText] = useState("");
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadSha, setUploadSha] = useState("");
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const result = await listBackups();
+      setRecords(result.items);
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "备份记录读取失败");
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ops]);
+
+  const doVerify = async (record: ApiBackupRecord) => {
+    setVerifying(true);
+    try {
+      await verifyBackup(record.id);
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "校验失败");
+    } finally {
+      setVerifying(false);
+    }
+  };
+  const doDownload = async (record: ApiBackupRecord) => {
+    try {
+      const blob = await downloadBackup(record.id);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "tunneldeck-backup-" + record.id + ".tar.gz";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "下载失败");
+    }
+  };
+  const doRestore = async (record: ApiBackupRecord) => {
+    try {
+      await restoreBackup(record.id, true);
+      setRestoreOpen(false);
+      setRestoreText("");
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "恢复任务创建失败");
+    }
+  };
+  const doUpload = async () => {
+    if (!uploadFile || !uploadSha.trim()) return;
+    try {
+      await uploadBackup(uploadFile, uploadSha.trim());
+      setUploadFile(null);
+      setUploadSha("");
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "上传失败");
+    }
+  };
+
   return (
     <>
       <Banner tone="neutral">
-        保留期、异地副本、密钥托管、RPO / RTO：待确认。仅展示脱敏元数据，不提供归档下载。
+        保留期、异地副本、密钥托管、RPO / RTO：待确认。仅展示脱敏元数据；下载与恢复均需二次确认并记录审计。
       </Banner>
+      {error && (
+        <Banner tone="bad" title="备份操作失败" className="mb-4">
+          {error}
+        </Banner>
+      )}
       <Card>
         <CardHeader
           title="备份记录"
           extra={
-            <Button
-              variant="primary"
-              icon={<DatabaseBackup size={15} />}
-              onClick={() => act("备份")}
-            >
-              执行备份
-            </Button>
+            <div className="flex gap-2">
+              <Button icon={<Upload size={15} />} onClick={() => setRestoreOpen(true)}>
+                上传归档恢复
+              </Button>
+              <Button variant="primary" icon={<DatabaseBackup size={15} />} onClick={() => act("备份")}>
+                执行备份
+              </Button>
+            </div>
           }
         />
         <DataTable
-          rows={archives(ops)}
+          rows={records}
           rowKey={(a) => a.id}
+          state={loading ? "loading" : "ready"}
+          onRetry={() => void load()}
           pageSize={10}
           columns={[
             {
@@ -286,75 +235,125 @@ export default function Backups() {
             },
             {
               key: "at",
-              title: "生成 / 校验时间",
-              render: (a) => (
-                <>
-                  {fmtDateTime(a.at)}
-                  <p className="text-xs text-ink-3">{fmtDateTime(a.verified)}</p>
-                </>
-              ),
+              title: "生成时间",
+              sortValue: (a) => a.created_at,
+              render: (a) => fmtDateTime(a.created_at),
             },
-            { key: "version", title: "网络版本" },
             {
-              key: "parts",
-              title: "组件 / 摘要",
-              render: (a) => (
-                <button className="text-left text-brand" onClick={() => view(a)}>
-                  {a.parts.length} / 6 项<p className="text-xs text-ink-2">{digest(a)}</p>
-                </button>
-              ),
+              key: "components",
+              title: "组件",
+              render: (a) => {
+                const list = Array.isArray(a.components) ? a.components : [];
+                return list.length ? list.length + " 项" : "—";
+              },
             },
-            { key: "enc", title: "加密", render: () => "已加密" },
             {
-              key: "ok",
-              title: "归档结果",
-              render: (a) => <Tag tone={a.ok ? "ok" : "bad"}>{a.ok ? "校验通过" : "校验失败"}</Tag>,
+              key: "sha",
+              title: "SHA-256",
+              render: (a) => <span className="font-mono text-xs">{a.sha256 ? a.sha256.slice(0, 16) + "…" : "—"}</span>,
+            },
+            { key: "enc", title: "加密", render: (a) => (a.encrypted ? "已加密" : "未加密") },
+            {
+              key: "state",
+              title: "状态",
+              render: (a) => <Tag tone={stateTone(a.state)}>{stateLabels[a.state] ?? a.state}</Tag>,
             },
             {
               key: "act",
               title: "操作",
               render: (a) => (
-                <Button size="sm" icon={<RotateCcw size={14} />} onClick={() => act(a)}>
-                  验证与恢复
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" icon={<ShieldCheck size={14} />} loading={verifying} onClick={() => doVerify(a)}>
+                    校验
+                  </Button>
+                  <Button size="sm" icon={<Download size={14} />} onClick={() => doDownload(a)}>
+                    下载
+                  </Button>
+                  <Button size="sm" icon={<RotateCcw size={14} />} onClick={() => act(a)}>
+                    恢复
+                  </Button>
+                </div>
               ),
             },
           ]}
         />
       </Card>
       {detail && (
-        <Modal
-          open
-          title={"归档清单 · " + detail.id}
-          onClose={() => view(undefined)}
-          footer={
-            detail.task && (
-              <Button
-                onClick={() => {
-                  openOp(detail.task);
-                  view(undefined);
-                }}
-              >
-                关联任务
-              </Button>
-            )
-          }
-        >
+        <Modal open title={"归档清单 · " + detail.id} onClose={() => view(undefined)}>
           <DescList
-            items={components.map((label) => ({
-              label,
-              value: detail.parts.includes(label) ? "已归档" : "缺失",
-            }))}
+            items={[
+              { label: "归档编号", value: detail.id },
+              { label: "生成时间", value: fmtDateTime(detail.created_at, true) },
+              { label: "SHA-256", value: detail.sha256 },
+              { label: "加密", value: detail.encrypted ? "是" : "否" },
+              { label: "状态", value: stateLabels[detail.state] ?? detail.state },
+              ...components.map((label) => ({
+                label,
+                value: Array.isArray(detail.components) && detail.components.includes(label) ? "已归档" : "—",
+              })),
+            ]}
           />
         </Modal>
       )}
-      {action && (
-        <MaintenanceAction
-          kind={action === "备份" ? "备份" : "恢复"}
-          archive={action === "备份" ? undefined : action}
-          close={() => act(undefined)}
-        />
+      {action && action !== "备份" && (
+        <Modal
+          open
+          title={"恢复归档 · " + action.id}
+          onClose={() => act(undefined)}
+          footer={
+            <>
+              <Button onClick={() => act(undefined)}>取消</Button>
+              <Button
+                variant="primary"
+                disabled={restoreText !== action.id}
+                onClick={() => doRestore(action)}
+              >
+                确认恢复
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-4">
+            <Banner tone="bad" title="恢复将覆盖当前数据">
+              先保护当前状态，再覆盖数据库、PKI、CCD 与配置。任一步失败即停止并转人工恢复。
+            </Banner>
+            <Field label="输入归档编号以确认" required>
+              <Input value={restoreText} onChange={(e) => setRestoreText(e.target.value)} placeholder={action.id} />
+            </Field>
+          </div>
+        </Modal>
       )}
+      {action === "备份" && <MaintenanceAction kind="备份" close={() => act(undefined)} />}
+      <Modal
+        open={restoreOpen}
+        title="上传归档恢复"
+        onClose={() => setRestoreOpen(false)}
+        footer={
+          <>
+            <Button onClick={() => setRestoreOpen(false)}>取消</Button>
+            <Button variant="primary" disabled={!uploadFile || !uploadSha.trim()} onClick={doUpload}>
+              上传并创建恢复任务
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Banner tone="warn">
+            上传外部归档前必须提供其 SHA-256 摘要；系统会先校验摘要与清单，再创建恢复任务。
+          </Banner>
+          <Field label="归档文件" required>
+            <Input type="file" onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)} />
+          </Field>
+          <Field label="SHA-256 摘要" required>
+            <Input
+              value={uploadSha}
+              onChange={(e) => setUploadSha(e.target.value)}
+              placeholder="64 位十六进制"
+              className="font-mono"
+            />
+          </Field>
+        </div>
+      </Modal>
     </>
   );
 }

@@ -1,6 +1,6 @@
 // HTTP（非安全上下文）下 crypto.randomUUID 不可用，这里提供兼容实现。
 // 优先使用原生 crypto.randomUUID()，回退到 crypto.getRandomValues()，
-// 再回退到 Math.random()（仅用于演示/原型 ID，不用于安全场景）。
+// 再回退到 Math.random()（仅用于普通标识 ID，不用于安全场景）。
 export function uuid(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();

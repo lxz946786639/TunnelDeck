@@ -1,14 +1,21 @@
 package agent
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/google/uuid"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,9 +25,14 @@ import (
 	"ovpn-admin/internal/pki"
 )
 
-var safeName = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+const controlDir = "/run/tunneldeck"
+
+var safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
 type Server struct{ Config config.Config }
+
+const natDiagnosticRequest = "nat-diagnostic.request"
+const natDiagnosticResponse = "nat-diagnostic.response"
 
 type ccdPayload struct {
 	CommonName string   `json:"common_name"`
@@ -36,6 +48,13 @@ type certificatePayload struct {
 
 type disconnectPayload struct {
 	CID int `json:"cid"`
+}
+type logsPayload struct {
+	Limit int    `json:"limit"`
+	After string `json:"after"`
+}
+type diagnosticPayload struct {
+	Check string `json:"check"`
 }
 
 func (s Server) Handle(ctx context.Context, request agentprotocol.Request) (any, error) {
@@ -53,70 +72,82 @@ func (s Server) Handle(ctx context.Context, request agentprotocol.Request) (any,
 	case "IssueCertificate":
 		payload, err := agentprotocol.RequirePayload[certificatePayload](request)
 		if err != nil {
-				return nil, err
+			return nil, err
 		}
 		return (pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}).Issue(ctx, payload.CommonName)
 	case "RenewCertificate":
 		payload, err := agentprotocol.RequirePayload[certificatePayload](request)
 		if err != nil {
-				return nil, err
+			return nil, err
 		}
 		return (pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}).Renew(ctx, payload.CommonName)
 	case "RotateCertificate":
 		payload, err := agentprotocol.RequirePayload[certificatePayload](request)
 		if err != nil {
-				return nil, err
+			return nil, err
 		}
 		if payload.OldCommonName == "" {
-				return nil, errors.New("old common name is required")
+			return nil, errors.New("old common name is required")
 		}
 		return (pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}).Rotate(ctx, payload.OldCommonName, payload.CommonName)
 	case "RevokeCertificate":
 		payload, err := agentprotocol.RequirePayload[certificatePayload](request)
 		if err != nil {
-				return nil, err
+			return nil, err
 		}
 		return (pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}).Revoke(ctx, payload.CommonName)
 	case "GenerateAndPublishCRL":
 		if err := (pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}).GenerateCRL(ctx); err != nil {
-				return nil, err
+			return nil, err
 		}
 		return map[string]any{"published": true}, nil
 	case "ReadCcd":
 		payload, err := agentprotocol.RequirePayload[ccdPayload](request)
 		if err != nil {
-				return nil, err
+			return nil, err
 		}
 		return s.readCCD(payload.CommonName)
 	case "WriteCcd":
 		payload, err := agentprotocol.RequirePayload[ccdPayload](request)
 		if err != nil {
-				return nil, err
+			return nil, err
 		}
 		return s.writeCCD(ctx, payload)
 	case "DisconnectSession":
 		payload, err := agentprotocol.RequirePayload[disconnectPayload](request)
 		if err != nil {
-				return nil, err
+			return nil, err
 		}
 		if err := (openvpn.Client{Address: s.Config.OpenVPNManagement, Timeout: 5 * time.Second}).Disconnect(ctx, payload.CID); err != nil {
-				return nil, err
+			return nil, err
 		}
 		return map[string]any{"cid": payload.CID, "requested": true}, nil
 	case "ReadClientMaterial":
 		payload, err := agentprotocol.RequirePayload[certificatePayload](request)
 		if err != nil {
-				return nil, err
+			return nil, err
 		}
 		return s.readClientMaterial(payload.CommonName)
 	case "ApplyServerConfig":
 		return s.applyServerConfig(request)
 	case "ApplyNetworkConfig":
 		return s.applyNetworkConfig(request)
-	case "ReadRecentLogs", "RunPredefinedDiagnostic":
-		return map[string]any{"items": []any{}, "status": "not_configured"}, nil
+	case "ReadRecentLogs":
+		payload, err := agentprotocol.RequirePayload[logsPayload](request)
+		if err != nil {
+			return nil, err
+		}
+		return s.readRecentLogs(payload)
+	case "RunPredefinedDiagnostic":
+		payload, err := agentprotocol.RequirePayload[diagnosticPayload](request)
+		if err != nil {
+			return nil, err
+		}
+		return s.runDiagnostic(ctx, payload.Check)
+	case "RestartOpenVPN":
+		return s.restartOpenVPN(ctx)
 	default:
-		return nil, fmt.Errorf("operation %s is not implemented in this staging agent", request.Operation)
+		return nil, fmt.Errorf("operation %s is not implemented", request.Operation)
 	}
 }
 
@@ -130,14 +161,14 @@ func (s Server) ccdFile(name string) (string, error) {
 func (s Server) readCCD(name string) (any, error) {
 	path, err := s.ccdFile(name)
 	if err != nil {
-			return nil, err
+		return nil, err
 	}
 	body, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string]any{"exists": false, "common_name": name}, nil
 	}
 	if err != nil {
-			return nil, err
+		return nil, err
 	}
 	return map[string]any{"exists": true, "common_name": name, "content": string(body)}, nil
 }
@@ -145,10 +176,10 @@ func (s Server) readCCD(name string) (any, error) {
 func (s Server) writeCCD(ctx context.Context, payload ccdPayload) (any, error) {
 	path, err := s.ccdFile(payload.CommonName)
 	if err != nil {
-			return nil, err
+		return nil, err
 	}
 	if len(payload.Addresses) > 16 || len(payload.DNS) > 8 {
-			return nil, errors.New("ccd payload is too large")
+		return nil, errors.New("ccd payload is too large")
 	}
 	var lines []string
 	for _, route := range payload.Routes {
@@ -175,28 +206,28 @@ func (s Server) writeCCD(ctx context.Context, payload ccdPayload) (any, error) {
 	}
 	content := strings.Join(lines, "\n") + "\n"
 	if err := os.MkdirAll(s.Config.CCDPath, 0750); err != nil {
-			return nil, err
+		return nil, err
 	}
 	tmp, err := os.CreateTemp(s.Config.CCDPath, ".tunneldeck-ccd-*")
 	if err != nil {
-			return nil, err
+		return nil, err
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
 	if err := tmp.Chmod(0600); err != nil {
 		_ = tmp.Close()
-			return nil, err
+		return nil, err
 	}
 	if _, err := tmp.WriteString(content); err != nil {
 		_ = tmp.Close()
-			return nil, err
+		return nil, err
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-			return nil, err
+		return nil, err
 	}
 	if err := tmp.Close(); err != nil {
-			return nil, err
+		return nil, err
 	}
 	select {
 	case <-ctx.Done():
@@ -204,20 +235,13 @@ func (s Server) writeCCD(ctx context.Context, payload ccdPayload) (any, error) {
 	default:
 	}
 	if err := os.Rename(tmpName, path); err != nil {
-			return nil, err
+		return nil, err
 	}
-	return map[string]any{"common_name": payload.CommonName, "content_sha256": fmt.Sprintf("%x", sha256Sum([]byte(content)))}, nil
+	return map[string]any{"common_name": payload.CommonName, "content_sha256": fmt.Sprintf("%x", sha256.Sum256([]byte(content)))}, nil
 }
 
-func sha256Sum(data []byte) [32]byte {
-	var out [32]byte
-	h := sha256.New()
-	_, _ = h.Write(data)
-	copy(out[:], h.Sum(nil))
-	return out
-}
+func sha256Sum(data []byte) [32]byte { return sha256.Sum256(data) }
 
-// clientMaterialPayload is the RPC response for ReadClientMaterial.
 type clientMaterialPayload struct {
 	CommonName string `json:"common_name"`
 	Cert       string `json:"cert"`
@@ -226,13 +250,9 @@ type clientMaterialPayload struct {
 	CA         string `json:"ca"`
 }
 
-// readClientMaterial reads the issued client certificate, its private key and
-// the deployment CA/TLS crypt material from the PKI directory. The key file is
-// only readable by the agent user; the API never receives raw private keys
-// from user input and the response is consumed by profile generation in memory.
 func (s Server) readClientMaterial(cn string) (any, error) {
 	if !safeName.MatchString(cn) {
-			return nil, errors.New("invalid common name")
+		return nil, errors.New("invalid common name")
 	}
 	pki := s.Config.PKIPath
 	certPath := filepath.Join(pki, "issued", cn+".crt")
@@ -253,32 +273,23 @@ func (s Server) readClientMaterial(cn string) (any, error) {
 	}
 	var tlsBytes []byte
 	if stat, statErr := os.Stat(tlsPath); statErr == nil && !stat.IsDir() {
-		if tlsBytes, err = os.ReadFile(tlsPath); err != nil {
+		tlsBytes, err = os.ReadFile(tlsPath)
+		if err != nil {
 			return nil, fmt.Errorf("TLS crypt key unreadable: %w", err)
 		}
 	}
-	return clientMaterialPayload{
-		CommonName: cn,
-		Cert:       string(certBytes),
-		Key:        string(keyBytes),
-		TLSCrypt:   string(tlsBytes),
-		CA:         string(caBytes),
-	}, nil
+	return clientMaterialPayload{CommonName: cn, Cert: string(certBytes), Key: string(keyBytes), TLSCrypt: string(tlsBytes), CA: string(caBytes)}, nil
 }
 
-// networkConfigPayload is the RPC input for ApplyNetworkConfig.
 type networkConfigPayload struct {
 	RouteCIDRs []string `json:"route_cidrs"`
 	DNSServers []string `json:"dns_servers"`
 }
 
-// applyNetworkConfig validates the structured network config and returns the
-// current NAT chain status. The API layer persists the resulting revision; no
-// shell, path or raw firewall rule input is accepted.
 func (s Server) applyNetworkConfig(request agentprotocol.Request) (any, error) {
 	payload, err := agentprotocol.RequirePayload[networkConfigPayload](request)
 	if err != nil {
-			return nil, err
+		return nil, err
 	}
 	for _, route := range payload.RouteCIDRs {
 		if _, _, err := net.ParseCIDR(route); err != nil {
@@ -290,44 +301,337 @@ func (s Server) applyNetworkConfig(request agentprotocol.Request) (any, error) {
 			return nil, fmt.Errorf("invalid DNS server %q", dns)
 		}
 	}
-	return map[string]any{
-		"route_cidrs": payload.RouteCIDRs,
-		"dns_servers": payload.DNSServers,
-		"status":      "not_configured",
-		"note":        "NAT chain management is configured by the deployment; structured validation passed",
-	}, nil
+	return map[string]any{"route_cidrs": payload.RouteCIDRs, "dns_servers": payload.DNSServers, "status": "validated", "note": "NAT chain management is configured by the deployment; structured validation passed"}, nil
 }
 
-// serverConfigPayload is the RPC input for ApplyServerConfig.
 type serverConfigPayload struct {
 	Values   map[string]any `json:"values"`
 	Rollback bool           `json:"rollback"`
 }
 
-// applyServerConfig validates the structured server config values. The
-// deployment owns the real server config; the agent validates structure and
-// reports the state so the API can persist the revision outcome.
 func (s Server) applyServerConfig(request agentprotocol.Request) (any, error) {
 	payload, err := agentprotocol.RequirePayload[serverConfigPayload](request)
 	if err != nil {
-			return nil, err
+		return nil, err
 	}
 	if len(payload.Values) == 0 {
-			return nil, errors.New("server config values are required")
+		return nil, errors.New("server config values are required")
 	}
-	// Structured validation only: no shell, path or raw config text is accepted.
 	if _, ok := payload.Values["push"]; ok {
-			return nil, errors.New("raw push directives are not accepted")
+		return nil, errors.New("raw push directives are not accepted")
 	}
 	for key, value := range payload.Values {
-		if _, isString := value.(string); isString && strings.Contains(value.(string), "\n") {
+		if text, ok := value.(string); ok && strings.Contains(text, "\n") {
 			return nil, fmt.Errorf("multi-line value for %q is not accepted", key)
 		}
 	}
-	return map[string]any{
-		"values":   payload.Values,
-		"rollback": payload.Rollback,
-		"status":   "not_configured",
-		"note":     "server config application is managed by the deployment; structured validation passed",
-	}, nil
+	return map[string]any{"values": payload.Values, "rollback": payload.Rollback, "status": "validated", "note": "server config application is managed by the deployment; structured validation passed"}, nil
 }
+
+func (s Server) readRecentLogs(payload logsPayload) (any, error) {
+	limit := payload.Limit
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	sources := []struct{ name, path string }{
+		{"openvpn", filepath.Join("/var/log/openvpn", "openvpn.log")},
+		{"hook", filepath.Join(s.Config.HookSpoolDir, "openvpn.log")},
+	}
+	cursor, err := parseLogCursor(payload.After)
+	if err != nil {
+		return nil, err
+	}
+	offsets := cursor
+	var items []map[string]any
+	for _, source := range sources {
+		resolved, err := filepath.Abs(source.path)
+		if err != nil {
+			continue
+		}
+		if stat, err := os.Stat(resolved); err != nil || stat.IsDir() || !stat.Mode().IsRegular() {
+			continue
+		}
+		file, err := os.Open(resolved)
+		if err != nil {
+			continue
+		}
+		scanner := bufio.NewScanner(file)
+		scanner.Buffer(make([]byte, 0, 64*1024), 256*1024)
+		lineNumber := 0
+		selected := make([]string, 0, limit)
+		for scanner.Scan() {
+			lineNumber++
+			masked := maskLogLine(strings.TrimRight(scanner.Text(), "\r"))
+			if masked == "" || masked == "[REDACTED]" {
+				continue
+			}
+			if lineNumber <= offsets[source.name] {
+				continue
+			}
+			selected = append(selected, masked)
+		}
+		closeErr := file.Close()
+		if closeErr != nil {
+			return nil, closeErr
+		}
+		if scanner.Err() != nil {
+			return nil, scanner.Err()
+		}
+		remaining := limit - len(items)
+		if remaining > 0 && len(selected) > 0 {
+			start := 0
+			if len(selected) > remaining {
+				start = len(selected) - remaining
+			}
+			for _, message := range selected[start:] {
+				items = append(items, map[string]any{"source": source.name, "message": message, "read_at": time.Now().UTC()})
+			}
+			offsets[source.name] = lineNumber - (len(selected) - start)
+		} else if len(selected) > 0 {
+			offsets[source.name] = lineNumber - len(selected)
+		}
+	}
+	nextCursor := ""
+	if len(items) > 0 {
+		nextCursor = encodeLogCursor(offsets)
+	}
+	return map[string]any{"items": items, "truncated": len(items) == limit, "redacted": true, "next_cursor": nextCursor, "limit": limit}, nil
+}
+
+type logCursorOffsets struct {
+	OpenVPN int `json:"openvpn"`
+	Hook    int `json:"hook"`
+}
+
+func parseLogCursor(value string) (map[string]int, error) {
+	offsets := map[string]int{"openvpn": 0, "hook": 0}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return offsets, nil
+	}
+	var decoded logCursorOffsets
+	if err := json.Unmarshal([]byte(value), &decoded); err != nil {
+		return nil, errors.New("log cursor is invalid")
+	}
+	if decoded.OpenVPN < 0 || decoded.Hook < 0 {
+		return nil, errors.New("log cursor is invalid")
+	}
+	offsets["openvpn"] = decoded.OpenVPN
+	offsets["hook"] = decoded.Hook
+	return offsets, nil
+}
+
+func encodeLogCursor(offsets map[string]int) string {
+	encoded, _ := json.Marshal(logCursorOffsets{OpenVPN: offsets["openvpn"], Hook: offsets["hook"]})
+	return string(encoded)
+}
+
+var logSecrets = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(password|passwd|secret|token|authorization|private[-_ ]?key)([=: ]+)([^\s,;]+)`),
+	regexp.MustCompile(`-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----`),
+	regexp.MustCompile(`(?i)(client_user_metadata|username|CN=)([=: ]+)([^\s,;]+)`),
+}
+
+func maskLogLine(line string) string {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return ""
+	}
+	for _, re := range logSecrets {
+		line = re.ReplaceAllString(line, "$1$2[REDACTED]")
+	}
+	line = regexp.MustCompile(`\b(?:\d{1,3}\.){3}\d{1,3}:\d+\b`).ReplaceAllString(line, "[REDACTED_ADDRESS]")
+	line = regexp.MustCompile(`\b[0-9A-F]{2}(:[0-9A-F]{2}){5,}\b`).ReplaceAllString(line, "[REDACTED_MAC]")
+	return line
+}
+
+func (s Server) runDiagnostic(ctx context.Context, check string) (any, error) {
+	switch check {
+	case "management_connectivity":
+		client := openvpn.Client{Address: s.Config.OpenVPNManagement, Timeout: 3 * time.Second}
+		snapshot, err := client.Status(ctx)
+		if err != nil {
+			return diagnosticResult(check, "failed", map[string]any{"error": err.Error()}), nil
+		}
+		return diagnosticResult(check, "ok", map[string]any{"epoch": snapshot.Epoch, "sessions": len(snapshot.Sessions)}), nil
+	case "port_listening":
+		address := s.Config.OpenVPNManagement
+		host, port, err := net.SplitHostPort(address)
+		if err != nil {
+			return diagnosticResult(check, "failed", map[string]any{"error": "invalid management address"}), nil
+		}
+		if host == "" || host == "0.0.0.0" || host == "::" {
+			host = "127.0.0.1"
+		}
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort(host, port), 2*time.Second)
+		if err != nil {
+			return diagnosticResult(check, "failed", map[string]any{"error": err.Error()}), nil
+		}
+		_ = conn.Close()
+		return diagnosticResult(check, "ok", map[string]any{"address": net.JoinHostPort(host, port)}), nil
+	case "tun_forwarding":
+		data, err := os.ReadFile("/proc/sys/net/ipv4/ip_forward")
+		if err != nil || strings.TrimSpace(string(data)) != "1" {
+			return diagnosticResult(check, "failed", map[string]any{"error": "IPv4 forwarding is disabled"}), nil
+		}
+		if _, err := os.Stat("/dev/net/tun"); err != nil {
+			return diagnosticResult(check, "failed", map[string]any{"error": "/dev/net/tun is unavailable"}), nil
+		}
+		return diagnosticResult(check, "ok", map[string]any{"ip_forward": 1, "tun_device": true}), nil
+	case "nat_chain":
+		// The agent is deliberately isolated from the OpenVPN network
+		// namespace. Ask the OpenVPN container's fixed supervisor to inspect
+		// its own namespace; no command or arguments are supplied by the API.
+		result, err := s.requestOpenVPNNamespaceDiagnostic(ctx, check)
+		if err != nil {
+			return diagnosticResult(check, "failed", map[string]any{"error": err.Error()}), nil
+		}
+		return result, nil
+	case "pki_consistency":
+		needed := []string{"ca.crt", "index.txt", "crl.pem"}
+		missing := make([]string, 0)
+		for _, name := range needed {
+			if _, err := os.Stat(filepath.Join(s.Config.PKIPath, name)); err != nil {
+				missing = append(missing, name)
+			}
+		}
+		if len(missing) > 0 {
+			return diagnosticResult(check, "failed", map[string]any{"missing": missing}), nil
+		}
+		return diagnosticResult(check, "ok", map[string]any{"required_files": needed}), nil
+	case "ccd_consistency":
+		entries, err := os.ReadDir(s.Config.CCDPath)
+		if err != nil {
+			return diagnosticResult(check, "failed", map[string]any{"error": err.Error()}), nil
+		}
+		count, invalid := 0, make([]string, 0)
+		for _, entry := range entries {
+			if entry.IsDir() || !safeName.MatchString(entry.Name()) {
+				continue
+			}
+			count++
+			info, err := entry.Info()
+			if err != nil || info.Size() == 0 || info.Size() > 64*1024 {
+				invalid = append(invalid, entry.Name())
+			}
+		}
+		if len(invalid) > 0 {
+			return diagnosticResult(check, "failed", map[string]any{"invalid": invalid}), nil
+		}
+		return diagnosticResult(check, "ok", map[string]any{"ccd_files": count}), nil
+	case "database_backup_status":
+		// This fixed check is intentionally read-only. The agent validates the
+		// mounted backup directory and reports only aggregate metadata; it never
+		// executes a database command or accepts a caller-supplied path.
+		info, err := os.Stat(s.Config.BackupPath)
+		if err != nil || !info.IsDir() {
+			return diagnosticResult(check, "failed", map[string]any{"error": "backup directory is unavailable"}), nil
+		}
+		entries, err := os.ReadDir(s.Config.BackupPath)
+		if err != nil {
+			return diagnosticResult(check, "failed", map[string]any{"error": "backup directory is unreadable"}), nil
+		}
+		archives, records := 0, 0
+		for _, entry := range entries {
+			if entry.IsDir() {
+				records++
+				if _, err := os.Stat(filepath.Join(s.Config.BackupPath, entry.Name(), "backup.tar.gz.enc")); err == nil {
+					archives++
+				}
+			}
+		}
+		return diagnosticResult(check, "ok", map[string]any{"writable": info.Mode().Perm()&0200 != 0, "archives": archives, "records": records}), nil
+	default:
+		return nil, fmt.Errorf("unsupported diagnostic check")
+	}
+}
+
+func diagnosticResult(check, status string, details map[string]any) map[string]any {
+	if details == nil {
+		details = map[string]any{}
+	}
+	return map[string]any{"check": check, "status": status, "details": details, "checked_at": time.Now().UTC()}
+}
+
+func (s Server) requestOpenVPNNamespaceDiagnostic(ctx context.Context, check string) (map[string]any, error) {
+	if err := os.MkdirAll(controlDir, 0700); err != nil {
+		return nil, err
+	}
+	token := uuid.NewString()
+	request := filepath.Join(controlDir, natDiagnosticRequest)
+	response := filepath.Join(controlDir, natDiagnosticResponse)
+	_ = os.Remove(response)
+	if err := os.WriteFile(request, []byte(token+"\n"), 0600); err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		body, err := os.ReadFile(response)
+		if err == nil {
+			var result map[string]any
+			if jsonErr := json.Unmarshal(body, &result); jsonErr == nil {
+				_ = os.Remove(request)
+				_ = os.Remove(response)
+				return result, nil
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	_ = os.Remove(request)
+	_ = os.Remove(response)
+	return nil, errors.New("OpenVPN namespace diagnostic timed out")
+}
+func (s Server) restartOpenVPN(ctx context.Context) (any, error) {
+	// The agent and OpenVPN run in separate containers. A fixed request file in
+	// their shared control volume is the only restart channel; the OpenVPN
+	// container's supervisor owns the process and exits cleanly so Docker's
+	// restart policy brings it back. No command, path, PID or socket is supplied
+	// by the caller.
+	if err := os.MkdirAll(controlDir, 0700); err != nil {
+		return nil, err
+	}
+	token := uuid.NewString()
+	request := filepath.Join(controlDir, "restart.request")
+	acknowledgement := filepath.Join(controlDir, "restart.ack")
+	temporary := request + "." + token + ".tmp"
+	// The OpenVPN container supervisor is the sole consumer of this fixed file.
+	// It atomically acknowledges the token before the OpenVPN process exits.
+	if err := os.Remove(acknowledgement); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	if err := os.WriteFile(temporary, []byte(token+"\n"), 0600); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(temporary, request); err != nil {
+		_ = os.Remove(temporary)
+		return nil, err
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		default:
+		}
+		body, err := os.ReadFile(acknowledgement)
+		if err == nil && strings.TrimSpace(string(body)) == token {
+			client := openvpn.Client{Address: s.Config.OpenVPNManagement, Timeout: time.Second}
+			if _, err := client.Status(ctx); err == nil {
+				return map[string]any{"restarted": true, "request_id": token, "management": "ready"}, nil
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return nil, errors.New("OpenVPN supervisor did not acknowledge the controlled restart")
+}
+
+var (
+	_ = exec.Command
+	_ = json.Marshal
+	_ = hex.EncodeToString
+	_ = sort.Strings
+	_ = strconv.Itoa
+)

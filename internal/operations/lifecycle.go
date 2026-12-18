@@ -25,12 +25,12 @@ type LifecycleExecutor struct {
 var _ Executor = (*LifecycleExecutor)(nil)
 
 type lifecycleInput struct {
-	CommonName   string  `json:"common_name"`
-	DeviceID     *uuid.UUID `json:"device_id,omitempty"`
-	OldCommonName string  `json:"old_common_name,omitempty"`
-	NewCommonName string  `json:"new_common_name,omitempty"`
-	PublishCRL   bool    `json:"publish_crl"`
-	ActorID      *uuid.UUID `json:"actor_id,omitempty"`
+	CommonName    string     `json:"common_name"`
+	DeviceID      *uuid.UUID `json:"device_id,omitempty"`
+	OldCommonName string     `json:"old_common_name,omitempty"`
+	NewCommonName string     `json:"new_common_name,omitempty"`
+	PublishCRL    bool       `json:"publish_crl"`
+	ActorID       *uuid.UUID `json:"actor_id,omitempty"`
 }
 
 func (e *LifecycleExecutor) Execute(ctx context.Context, op domain.Operation, input json.RawMessage) (any, error) {
@@ -91,14 +91,35 @@ func (e *LifecycleExecutor) rotate(ctx context.Context, op domain.Operation, in 
 	if err != nil {
 		return nil, err
 	}
-	// Rotation revokes the old CN and issues a new one. Verify both states.
-	if err := e.verifyPKIState(ctx, in.NewCommonName); err != nil {
-		return nil, err
-	}
+	// Rotate first revokes the old CN in Easy-RSA. Persist the freshly issued
+	// certificate before treating the new CN as the device's active PKI state.
 	if in.DeviceID != nil {
+		issuedAt := time.Now().UTC()
+		record, err := e.Store.CreateCertificateRecord(ctx, store.IssueCertificateInput{
+			DeviceID:    *in.DeviceID,
+			CommonName:  in.NewCommonName,
+			Serial:      parsed.Serial,
+			Fingerprint: parsed.Fingerprint,
+			NotBefore:   issuedAt,
+			NotAfter:    issuedAt.AddDate(1, 0, 0),
+			OperationID: op.ID,
+			Metadata:    map[string]any{"purpose": "rotate", "renewed_from_cn": in.OldCommonName},
+		})
+		if err != nil {
+			return nil, err
+		}
+		if err := e.Store.MarkCertificateConfigReady(ctx, record.ID); err != nil {
+			return nil, err
+		}
+		if err := e.Store.SetDeviceConfigReady(ctx, *in.DeviceID, true, in.NewCommonName); err != nil {
+			return nil, err
+		}
 		if err := e.Store.SupersedeCertificates(ctx, *in.DeviceID, in.NewCommonName); err != nil {
 			return nil, err
 		}
+	}
+	if err := e.verifyPKIState(ctx, in.NewCommonName); err != nil {
+		return nil, err
 	}
 	if in.PublishCRL {
 		if _, err := e.Agent.GenerateAndPublishCRL(ctx, op.RequestID); err != nil {

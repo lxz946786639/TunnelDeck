@@ -121,7 +121,7 @@ export type ApiAlert = {
 
 export type ApiBackupRecord = {
   id: string
-  components?: Record<string, unknown>
+  components?: string[] | Record<string, unknown>
   storage_ref: string
   sha256: string
   encrypted: boolean
@@ -196,4 +196,52 @@ export type ApiClientPackage = {
   created_by: string
   created_at: string
   published_at?: string
+}
+
+export type ApiTrafficPoint = {
+  at: string
+  bytes_in: number
+  bytes_out: number
+  sessions: number
+}
+
+export type ApiTrafficRank = {
+  device_id?: string
+  device_name?: string
+  common_name: string
+  bytes_in: number
+  bytes_out: number
+  sessions: number
+}
+
+export type ApiLogEntry = {
+  source: string
+  message: string
+  read_at?: string
+  id?: string
+  actor?: string
+  action?: string
+  target?: string
+  request_id?: string
+  result?: string
+  created_at?: string
+}
+
+export type ApiDiagnostic = {
+  check: string
+  status: string
+  details: Record<string, unknown>
+  checked_at?: string
+}
+export type ApiDeviceCertificate = {
+  id: string
+  common_name?: string
+  serial: string
+  fingerprint?: string
+  state: string
+  not_before?: string
+  not_after?: string
+  issued_at?: string
+  revoked_at?: string
+  config_ready: boolean
 }

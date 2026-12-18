@@ -3,8 +3,8 @@ import { ShieldCheck, Activity, House, LifeBuoy, MonitorSmartphone } from "lucid
 import { Link, useRouter } from "../lib/router";
 import { LogoMark } from "../ds/brand";
 import { cx } from "../ds/cx";
-import { DemoBadge } from "../ds/status";
-import { ProtoStateSwitcher } from "../state/proto";
+
+
 import UserMenu from "../shared/UserMenu";
 
 export const portalNav = [
@@ -50,12 +50,6 @@ export default function PortalShell({ children }: { children: ReactNode }) {
             })}
           </nav>
           <div className="ml-auto flex items-center gap-2">
-            <span className="inline-flex">
-              <DemoBadge />
-            </span>
-            <span className="hidden 2xl:block">
-              <ProtoStateSwitcher />
-            </span>
             <UserMenu compact />
           </div>
         </div>

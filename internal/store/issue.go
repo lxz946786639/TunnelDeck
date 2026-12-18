@@ -17,15 +17,15 @@ import (
 // IssuePolicyRevisionInput is the frozen policy payload handed to the
 // orchestrator. It is validated before the revision row is written.
 type IssuePolicyRevisionInput struct {
-	DeviceID      uuid.UUID
-	Mode          domain.PolicyMode
-	RouteCIDRs    []string
-	DNSServers    []string
-	BypassDHCP    bool
-	Inherited     bool
-	Source        domain.PolicySource
-	CanonicalID   string
-	CreatedBy     *uuid.UUID
+	DeviceID    uuid.UUID
+	Mode        domain.PolicyMode
+	RouteCIDRs  []string
+	DNSServers  []string
+	BypassDHCP  bool
+	Inherited   bool
+	Source      domain.PolicySource
+	CanonicalID string
+	CreatedBy   *uuid.UUID
 }
 
 // IssueCertificateInput is the persisted certificate record created after a
@@ -367,4 +367,24 @@ func (s *Store) FindPolicyRevisionByID(ctx context.Context, id uuid.UUID) (domai
 	_ = json.Unmarshal(routes, &revision.RouteCIDRs)
 	_ = json.Unmarshal(dns, &revision.DNSServers)
 	return revision, nil
+}
+
+// FindCertificate returns one certificate record by ID.
+func (s *Store) FindCertificate(ctx context.Context, id uuid.UUID) (domain.Certificate, error) {
+	var cert domain.Certificate
+	var state string
+	var metadata []byte
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT id, device_id, common_name, serial, fingerprint, state, not_before, not_after,
+			issued_at, renewed_from_id, revoked_at, issued_policy_revision_id, config_ready, operation_id, metadata
+		FROM certificates WHERE id = $1`, id).Scan(&cert.ID, &cert.DeviceID, &cert.CommonName, &cert.Serial,
+		&cert.Fingerprint, &state, &cert.NotBefore, &cert.NotAfter, &cert.IssuedAt,
+		&cert.RenewedFromID, &cert.RevokedAt, &cert.IssuedPolicyRevisionID,
+		&cert.ConfigReady, &cert.OperationID, &metadata)
+	if err != nil {
+		return domain.Certificate{}, err
+	}
+	cert.State = domain.CertificateState(state)
+	_ = metadata
+	return cert, nil
 }

@@ -14,12 +14,6 @@ export default function Contact() {
         <p className="mb-3 text-sm">
           请在内部服务台提交 VPN 工单，注明设备名、问题发生时间与页面提示。请勿附上密码或配置文件。
         </p>
-        <a
-          className="text-sm text-brand underline"
-          href="mailto:vpn-support@example.org?subject=TunnelDeck%20VPN"
-        >
-          vpn-support@example.org（演示邮箱）
-        </a>
       </Modal>
     </>
   );

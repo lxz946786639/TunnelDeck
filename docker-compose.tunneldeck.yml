@@ -34,10 +34,13 @@ services:
       TUNNELDECK_EASYRSA_BIN: /usr/local/bin/easyrsa
       TUNNELDECK_OPENVPN_MANAGEMENT: tunneldeck-openvpn:8990
       TUNNELDECK_HOOK_SPOOL_DIR: /run/tunneldeck/hooks
+      TUNNELDECK_BACKUP_PATH: /var/lib/tunneldeck/backups
     volumes:
       - tunneldeck-socket:/run/tunneldeck
       - tunneldeck-pki:/var/lib/tunneldeck/pki
       - tunneldeck-ccd:/var/lib/tunneldeck/ccd
+      - tunneldeck-backups:/var/lib/tunneldeck/backups
+      - tunneldeck-openvpn-log:/var/log/openvpn:ro
 
   tunneldeck-api:
     build:
@@ -54,6 +57,7 @@ services:
       TUNNELDECK_COOKIE_SECURE: "false"
       TUNNELDECK_MIGRATIONS_PATH: /app/migrations
       TUNNELDECK_AGENT_SOCKET: /run/tunneldeck/agent.sock
+      TUNNELDECK_BACKUP_PATH: /var/lib/tunneldeck/backups
       TUNNELDECK_CLIENT_PROFILE_REMOTE_HOST: ${TUNNELDECK_CLIENT_PROFILE_REMOTE_HOST:?set TUNNELDECK_CLIENT_PROFILE_REMOTE_HOST in .env}
       TUNNELDECK_CLIENT_PROFILE_REMOTE_PORT: "11194"
       TUNNELDECK_CLIENT_PROFILE_PROTOCOL: tcp
@@ -63,6 +67,7 @@ services:
       - "18084:18084"
     volumes:
       - tunneldeck-socket:/run/tunneldeck
+      - tunneldeck-backups:/var/lib/tunneldeck/backups
     depends_on:
       tunneldeck-postgres:
         condition: service_healthy
@@ -103,3 +108,5 @@ volumes:
     name: tunneldeck-ccd
   tunneldeck-openvpn-log:
     name: tunneldeck-openvpn-log
+  tunneldeck-backups:
+    name: tunneldeck-backups

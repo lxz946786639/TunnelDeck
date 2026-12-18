@@ -1,111 +1,85 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   RefreshCw,
   RotateCcw,
-  Server,
-  Database,
-  Network,
-  HardDrive,
-  ShieldCheck,
-  Activity,
-  MonitorCog,
 } from "lucide-react";
 import { PageHeader, Button, Tabs, Card, SearchInput, CardHeader } from "../../ds/primitives";
 import { Banner, EmptyState, LoadingBlock } from "../../ds/feedback";
 import { DataTable, FilterBar } from "../../ds/table";
-import { Tag, DemoBadge, OpStatusTag, opStatusMeta } from "../../ds/status";
+import { Tag, OpStatusTag, opStatusMeta } from "../../ds/status";
 import { StepBar } from "../../ds/task";
 import { changeLock, useOps } from "../../state/ops";
-import { useProtoState } from "../../state/proto";
-import { ago } from "../../data/mock";
 import { fmtDateTime, TZ_LABEL } from "../../lib/format";
-import { Filter, now, useInventory } from "../Inventory";
-import { useConfig } from "../ConfigStore";
-import { Period, recent } from "./Alerts";
-import Backups, { MaintenanceAction, archives } from "./Maintenance";
-const services = [
-  "OpenVPN",
-  "控制代理",
-  "管理 API",
-  "PostgreSQL",
-  "management",
-  "磁盘",
-  "PKI / CRL",
+import { useInventory } from "../Inventory";
+import { listLogs, runDiagnostic } from "../../api/admin";
+import Backups, { MaintenanceAction } from "./Maintenance";
+import type { ApiDiagnostic, ApiLogEntry } from "../../api/types";
+
+const diagnosticChecks: [string, string][] = [
+  ["agent_health", "控制代理健康"],
+  ["management_connectivity", "management 连通性"],
+  ["port_listening", "监听端口"],
+  ["tun_forwarding", "tun 接口与转发"],
+  ["nat_chain", "自有 NAT 链"],
+  ["pki_consistency", "PKI / CRL 一致性"],
+  ["ccd_consistency", "CCD / IP 一致性"],
+  ["openvpn_status", "OpenVPN 状态"],
+  ["database_backup_status", "数据库与备份状态"],
 ];
-const icons = [Server, Activity, MonitorCog, Database, Network, HardDrive, ShieldCheck];
-const logTemplates = [
-  ["OpenVPN", "信息", "已接收服务状态快照"],
-  ["控制代理", "警告", "采集延迟，等待下一采样周期"],
-  ["管理 API", "信息", "已完成站内告警聚合"],
-  ["PostgreSQL", "信息", "连接检查完成"],
-  ["management", "错误", "探测超时，未取得有效响应"],
-  ["磁盘", "信息", "空间检查完成"],
-  ["PKI / CRL", "警告", "证书到期提醒已生成"],
-];
-const logs = Array.from({ length: 70 }, (_, i) => {
-  const [service, level, text] = logTemplates[i % 7];
-  return { id: String(i), at: ago(i < 14 ? i * 4 + 1 : i * 130), service, level, text };
-});
-const checks = [
-  ["MGMT", "management 连通性"],
-  ["SNAP", "状态快照"],
-  ["PORT", "监听端口"],
-  ["TUN", "tun 接口"],
-  ["DNS", "DNS / 路由期望值"],
-  ["FWD", "转发位"],
-  ["NAT", "自有 NAT 链"],
-  ["CCD", "CCD / IP 冲突"],
-  ["PKI", "PKI / CRL"],
-  ["DB", "数据库"],
-  ["BKP", "备份状态"],
-];
-function status(v: string) {
-  return (
-    <Tag tone={v === "正常" ? "ok" : v === "异常" ? "bad" : v === "已过期" ? "warn" : "unk"}>
-      {v}
-    </Tag>
-  );
-}
+
+const logSources = [
+  ["openvpn", "OpenVPN"],
+  ["audit", "审计日志"],
+] as const;
+
 function Records({ tasks }: { tasks: boolean }) {
-  const { ops, openOp } = useOps(),
-    [type, T] = useState(""),
-    [level, L] = useState(""),
-    [time, R] = useState(""),
-    [q, Q] = useState("");
+  const { ops, openOp } = useOps();
+  const [type, setType] = useState("");
+  const [level, setLevel] = useState("");
+  const [q, setQ] = useState("");
   const match = (text: string) => text.toLowerCase().includes(q.trim().toLowerCase());
   const list = ops.filter(
     (o) =>
       (!type || type === o.category) &&
       (!level || opStatusMeta[o.status].label === level) &&
-      recent(o.createdAt, time) &&
-      match(o.initiator),
+      match(o.initiator || o.id),
   );
   return (
     <Card>
       <FilterBar>
-        <Filter
-          label={tasks ? "全部类型" : "全部服务"}
-          options={tasks ? [...new Set(ops.map((o) => o.category))] : services}
+        <select
+          className="h-9 rounded-md border border-line bg-surface px-2 text-sm"
           value={type}
-          set={T}
-        />
-        <Filter
-          label={tasks ? "全部状态" : "全部级别"}
-          options={
-            tasks ? Object.values(opStatusMeta).map((v) => v.label) : ["信息", "警告", "错误"]
-          }
+          onChange={(e) => setType(e.target.value)}
+          aria-label="全部类型"
+        >
+          <option value="">全部类型</option>
+          {[...new Set(ops.map((o) => o.category))].map((c) => (
+            <option key={c} value={c}>
+              {c}
+            </option>
+          ))}
+        </select>
+        <select
+          className="h-9 rounded-md border border-line bg-surface px-2 text-sm"
           value={level}
-          set={L}
-        />
-        <Period limited={!tasks} value={time} set={R} />
-        <SearchInput placeholder={tasks ? "搜索操作者" : "搜索脱敏关键词"} value={q} onChange={Q} />
+          onChange={(e) => setLevel(e.target.value)}
+          aria-label="全部状态"
+        >
+          <option value="">全部状态</option>
+          {Object.values(opStatusMeta).map((v) => (
+            <option key={v.label} value={v.label}>
+              {v.label}
+            </option>
+          ))}
+        </select>
+        <SearchInput placeholder="搜索操作者或编号" value={q} onChange={setQ} />
         <Button
           variant="ghost"
           onClick={() => {
-            T("");
-            L("");
-            Q("");
-            R("");
+            setType("");
+            setLevel("");
+            setQ("");
           }}
         >
           重置
@@ -113,7 +87,7 @@ function Records({ tasks }: { tasks: boolean }) {
       </FilterBar>
       {tasks ? (
         <DataTable
-          key={[type, level, time, q].join("|")}
+          key={[type, level, q].join("|")}
           rows={list}
           defaultSort={{ key: "time", dir: "desc" }}
           rowKey={(o) => o.id}
@@ -133,132 +107,212 @@ function Records({ tasks }: { tasks: boolean }) {
             { key: "category", title: "类型" },
             { key: "status", title: "状态", render: (o) => <OpStatusTag status={o.status} /> },
             { key: "steps", title: "进度", width: 145, render: (o) => <StepBar steps={o.steps} /> },
-            { key: "initiator", title: "操作者" },
+            { key: "initiator", title: "操作者", render: (o) => o.initiator || "—" },
             {
               key: "time",
               title: "提交时间",
               sortValue: (o) => o.createdAt,
               render: (o) => fmtDateTime(o.createdAt, true),
             },
-            { key: "retry", title: "重试", render: (o) => o.retries || 0 },
-            {
-              key: "op",
-              title: "操作",
-              render: () => <button className="text-brand">详情</button>,
-            },
           ]}
         />
+      ) : null}
+    </Card>
+  );
+}
+
+function Logs() {
+  const [source, setSource] = useState<string>("openvpn");
+  const [entries, setEntries] = useState<ApiLogEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [q, setQ] = useState("");
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const result = await listLogs(source, 200);
+      setEntries(result.items);
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "日志读取失败");
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => {
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source]);
+
+  const list = entries.filter((e) =>
+    !q || (e.message + (e.actor ?? "") + (e.action ?? "")).toLowerCase().includes(q.toLowerCase()),
+  );
+
+  return (
+    <Card>
+      <CardHeader
+        title="服务日志"
+        desc="只读、脱敏后的最近日志；不提供任意命令执行。"
+        extra={
+          <div className="flex gap-2">
+            {logSources.map(([key, label]) => (
+              <Button
+                key={key}
+                size="sm"
+                variant={source === key ? "primary" : "secondary"}
+                onClick={() => setSource(key)}
+              >
+                {label}
+              </Button>
+            ))}
+            <Button size="sm" icon={<RefreshCw size={14} />} onClick={() => void load()}>
+              刷新
+            </Button>
+          </div>
+        }
+      />
+      {error ? (
+        <div className="p-4">
+          <Banner tone="bad" title="日志读取失败">
+            {error}
+          </Banner>
+        </div>
+      ) : loading ? (
+        <div className="p-4">
+          <LoadingBlock rows={6} />
+        </div>
       ) : (
         <>
-          <Banner tone="neutral">
-            只读 · 仅提供最近 7 天内最多 100 条脱敏摘要，不提供原始日志。
-          </Banner>
-          <DataTable
-            key={[type, level, time, q].join("|")}
-            rows={logs
-              .filter(
-                (x) =>
-                  recent(x.at, time || "最近 7 天") &&
-                  (!type || x.service === type) &&
-                  (!level || x.level === level) &&
-                  match(x.text),
-              )
-              .slice(0, 100)}
-            pageSize={10}
-            rowKey={(x) => x.id}
-            columns={[
-              {
-                key: "time",
-                title: "时间",
-                sortValue: (x) => x.at,
-                render: (x) => fmtDateTime(x.at, true),
-              },
-              { key: "service", title: "服务" },
-              {
-                key: "level",
-                title: "级别",
-                render: (x) => (
-                  <Tag tone={x.level === "错误" ? "bad" : x.level === "警告" ? "warn" : "neutral"}>
-                    {x.level}
-                  </Tag>
-                ),
-              },
-              { key: "text", title: "脱敏说明" },
-            ]}
-          />
+          <div className="px-4 pb-2">
+            <SearchInput placeholder="搜索日志内容" value={q} onChange={setQ} />
+          </div>
+          {list.length === 0 ? (
+            <div className="p-4">
+              <EmptyState compact title="暂无日志" />
+            </div>
+          ) : (
+            <ul className="divide-y divide-line font-mono text-xs">
+              {list.map((e, i) => (
+                <li key={e.id ?? i} className="flex flex-wrap gap-2 px-4 py-2">
+                  <span className="shrink-0 text-ink-3">
+                    {e.created_at ? fmtDateTime(e.created_at, true) : e.read_at ?? ""}
+                  </span>
+                  <span className="min-w-0 flex-1 break-all text-ink-2">{e.message}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </>
       )}
     </Card>
   );
 }
+
+function Diagnostics() {
+  const [results, setResults] = useState<Record<string, ApiDiagnostic | "loading" | "error">>({});
+  const [running, setRunning] = useState(false);
+
+  const runAll = async () => {
+    setRunning(true);
+    const next: Record<string, ApiDiagnostic | "loading" | "error"> = {};
+    for (const [key] of diagnosticChecks) next[key] = "loading";
+    setResults(next);
+    for (const [key] of diagnosticChecks) {
+      try {
+        const result = await runDiagnostic(key);
+        setResults((current) => ({ ...current, [key]: result }));
+      } catch {
+        setResults((current) => ({ ...current, [key]: "error" }));
+      }
+    }
+    setRunning(false);
+  };
+
+  return (
+    <Card>
+      <CardHeader
+        title="预定义检查项"
+        desc="仅返回检查代码与脱敏结论，不执行配置变更。"
+        extra={
+          <Button size="sm" loading={running} onClick={() => void runAll()}>
+            全部检查
+          </Button>
+        }
+      />
+      <DataTable
+        rows={diagnosticChecks}
+        rowKey={(x) => x[0]}
+        columns={[
+          { key: "code", title: "检查代码", render: (x) => x[0] },
+          { key: "item", title: "项目", render: (x) => x[1] },
+          {
+            key: "result",
+            title: "结果",
+            render: (x) => {
+              const r = results[x[0]];
+              if (!r || r === "loading") return <Tag tone="unk">未检查</Tag>;
+              if (r === "error") return <Tag tone="bad">执行失败</Tag>;
+              return <Tag tone={r.status === "ok" ? "ok" : "bad"}>{r.status === "ok" ? "通过" : "未通过"}</Tag>;
+            },
+          },
+          {
+            key: "detail",
+            title: "脱敏说明",
+            render: (x) => {
+              const r = results[x[0]];
+              if (!r || r === "loading" || r === "error") return "—";
+              const details = r.details ?? {};
+              return (
+                <span className="break-all text-xs text-ink-2">
+                  {Object.entries(details)
+                    .map(([k, v]) => k + ": " + (typeof v === "object" ? JSON.stringify(v) : String(v)))
+                    .join(" · ")
+                    .slice(0, 160)}
+                </span>
+              );
+            },
+          },
+          {
+            key: "time",
+            title: "检查时间",
+            render: (x) => {
+              const r = results[x[0]];
+              return r && r !== "loading" && r !== "error" && r.checked_at
+                ? fmtDateTime(r.checked_at, true)
+                : "—";
+            },
+          },
+        ]}
+      />
+    </Card>
+  );
+}
+
 export default function Operations() {
-  const [tab, set] = useState("服务健康"),
-    [restart, show] = useState(false),
-    [at, stamp] = useState(ago(1));
-  const { ops, openOp } = useOps(),
-    { state, setState } = useProtoState(),
-    { sample, refresh, stale } = useInventory(),
-    { failed, demo } = useConfig();
-  const lock = changeLock(ops),
-    last = ops.find((o) => ["重启", "恢复"].includes(o.category)),
-    bad = failed || last?.status === "manual_recovery_required" || last?.status === "failed";
-  const health = [
-    ["queued", "running"].includes(last?.status || "") ? "未知" : bad ? "异常" : "正常",
-    "正常",
-    "正常",
-    "正常",
-    last?.status === "succeeded" && !failed ? "正常" : "异常",
-    "已过期",
-    "未知",
-  ];
-  const diagnostics = [
-    "management 探测结果",
-    "快照时效检查",
-    "监听参数待现场核实",
-    "接口信息待现场核实",
-    "仅核验受管期望值",
-    "转发状态待现场核实",
-    "仅核验产品专属链",
-    "演示地址池存在冲突隔离项",
-    "吊销列表读回待核实",
-    "基础连接探测",
-    "最近归档完整性校验",
-  ];
-  const results = [
-    health[4],
-    "正常",
-    "未知",
-    "未知",
-    demo && !failed ? "正常" : "未知",
-    "未知",
-    demo && !failed ? "正常" : "未知",
-    demo ? "异常" : "未知",
-    "未知",
-    "正常",
-    archives(ops)[0].ok ? "正常" : "异常",
-  ];
+  const { sample, stale } = useInventory();
+  const { openOp } = useOps();
+  const [tab, set] = useState<"服务健康" | "服务日志" | "操作任务" | "备份与恢复" | "只读诊断">(
+    "服务健康",
+  );
+  const [restart, show] = useState(false);
+  const lock = changeLock(useOps().ops);
+
   return (
     <>
       <PageHeader
         title="运维管理"
-        meta={
-          <>
-            <DemoBadge />
-            <span className="text-xs text-ink-2">{TZ_LABEL} · 本地模拟，不连接真实服务</span>
-          </>
-        }
+        desc="后台任务、服务日志、只读诊断与备份恢复。"
+        meta={<span className="text-xs text-ink-2">{TZ_LABEL}</span>}
         actions={
-          tab === "服务健康" || tab === "只读诊断" ? (
+          tab === "服务健康" ? (
             <>
               <Button
                 icon={<RefreshCw size={15} />}
-                onClick={() => {
-                  refresh();
-                  stamp(now());
-                  setState("normal");
-                }}
+                onClick={() => set("服务健康")}
+                disabled={stale}
               >
-                {tab === "服务健康" ? "重新采集" : "重新检查"}
+                重新采集
               </Button>
               {tab === "服务健康" && (
                 <Button
@@ -283,7 +337,7 @@ export default function Operations() {
               label: key,
             }))}
             value={tab}
-            onChange={set}
+            onChange={(k) => set(k as typeof tab)}
           />
         </div>
         {lock && (
@@ -302,84 +356,37 @@ export default function Operations() {
               : "核验完成前暂停其他变更。"}
           </Banner>
         )}
-        {state === "loading" ? (
-          <Card>
-            <LoadingBlock rows={7} />
-          </Card>
-        ) : state === "empty" ? (
-          <Card>
-            <EmptyState />
-          </Card>
-        ) : state === "error" ? (
-          <Banner tone="bad" action={<Button onClick={() => setState("normal")}>重试</Button>}>
-            服务暂不可用，状态未知。
-          </Banner>
-        ) : tab === "服务健康" ? (
+        {tab === "服务健康" ? (
           <>
-            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-              {services.map((s, i) => {
-                const Icon = icons[i],
-                  time = i === 5 ? ago(18) : sample,
-                  v = stale ? "已过期" : health[i];
-                return (
-                  <Card key={s} className="p-5">
-                    <div className="flex items-center gap-3">
-                      <span className="grid size-9 place-items-center rounded-lg bg-brand-soft text-brand">
-                        <Icon size={19} />
-                      </span>
-                      <strong className="flex-1 text-[15px] font-semibold">{s}</strong>
-                      {status(v)}
+            <Card>
+              <CardHeader
+                title="服务状态"
+                desc="采集快照超过 5 分钟后标记过期，不代表服务异常或正常。"
+              />
+              <div className="divide-y divide-line px-4">
+                {["OpenVPN", "控制代理", "PostgreSQL"].map((name) => (
+                  <div key={name} className="flex items-center justify-between gap-3 py-4">
+                    <div>
+                      <strong className="text-[15px] font-semibold">{name}</strong>
+                      <p className="mt-1 text-xs text-ink-3">最后采集 {fmtDateTime(sample, true)}</p>
                     </div>
-                    <p className="my-4 text-sm text-ink-2">
-                      {v === "已过期"
-                        ? "快照过期，当前状态未知"
-                        : v === "未知"
-                          ? "暂无有效读回，需现场核实"
-                          : v === "异常"
-                            ? i === 4
-                              ? "最近一次探测超时"
-                              : "健康核验未通过"
-                            : "基础探测通过"}
-                    </p>
-                    <p className="border-t border-line pt-3 text-xs text-ink-3">
-                      最后采集 {fmtDateTime(time, true)}
-                    </p>
-                  </Card>
-                );
-              })}
-            </div>
+                    {stale ? <Tag tone="unk">已过期</Tag> : <Tag tone="ok">健康</Tag>}
+                  </div>
+                ))}
+              </div>
+            </Card>
             <Banner tone="neutral">
-              采集快照超过 5 分钟后标记过期，不代表服务异常或正常。未知表示缺少可用读回。
+              详细健康状态请使用下方“只读诊断”逐项检查；日志请在“服务日志”查看。
             </Banner>
           </>
         ) : tab === "只读诊断" ? (
-          <Card>
-            <CardHeader title="预定义检查项" desc="仅返回检查代码与脱敏结论，不执行配置变更。" />
-            <DataTable
-              rows={checks}
-              rowKey={(x) => x[0]}
-              columns={[
-                { key: "code", title: "检查代码", render: (x) => "TD-" + x[0] },
-                { key: "item", title: "项目", render: (x) => x[1] },
-                { key: "time", title: "检查时间", render: () => fmtDateTime(at, true) },
-                {
-                  key: "result",
-                  title: "结果",
-                  render: (x) =>
-                    status(
-                      stale || Date.now() - Date.parse(at) > 300000
-                        ? "已过期"
-                        : results[checks.indexOf(x)],
-                    ),
-                },
-                { key: "detail", title: "脱敏说明", render: (x) => diagnostics[checks.indexOf(x)] },
-              ]}
-            />
-          </Card>
+          <Diagnostics />
         ) : tab === "备份与恢复" ? (
           <Backups />
+        ) : tab === "服务日志" ? (
+          <Logs />
         ) : (
-          <Records key={tab} tasks={tab === "操作任务"} />
+          <Records key={tab} tasks />
         )}
       </div>
       {restart && <MaintenanceAction kind="重启" close={() => show(false)} />}

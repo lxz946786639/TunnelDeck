@@ -1,22 +1,30 @@
-import { createContext, useContext, useState, useEffect, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { Session } from "../state/session";
-import { useProtoState } from "../state/proto";
-import { myDevices, myRequests, rename, submitRequest, lastSample, loadMyDevices, type Draft } from "./portalApi";
-import type { ApiDevice, ApiSession, ApiDeviceRequest } from "../api/types";
-import { mySessions, myDeviceRequests, submitDeviceRequest } from "../api/portal";
+import {
+  myDeviceCertificates,
+  myDeviceRequests,
+  myDevices,
+  mySessions,
+  myTraffic,
+  renameMyDevice,
+  submitDeviceRequest,
+} from "../api/portal";
+import type { ApiDevice, ApiDeviceCertificate, ApiSession, ApiTrafficSummary } from "../api/types";
 
-type PortalConnection = {
+export type PortalConnection = {
   id: string;
   userId: string;
   deviceId: string;
   startedAt: string;
   endedAt: string | null;
   sourceAddr: string;
+  vpn: string;
   bytesIn: number;
   bytesOut: number;
+  inferred: boolean;
 };
 
-type PortalRequest = {
+export type PortalRequest = {
   id: string;
   userId: string;
   deviceId?: string;
@@ -28,101 +36,171 @@ type PortalRequest = {
   createdAt: string;
 };
 
-function usePersonalData(s: Session) {
-  const [, refresh] = useState(0),
-    { state } = useProtoState();
-  const [remoteDevices, setRemoteDevices] = useState<ApiDevice[] | null>(null);
-  const [remoteSessions, setRemoteSessions] = useState<ApiSession[] | null>(null);
-  const [remoteRequests, setRemoteRequests] = useState<ApiDeviceRequest[] | null>(null);
-  const apiMode = import.meta.env.VITE_API_MODE === "true" && import.meta.env.VITE_DEMO_MODE !== "true";
-  const update = () => refresh((n) => n + 1);
-  useEffect(() => {
-    const timer = setInterval(update, 30000);
-    return () => clearInterval(timer);
-  }, []);
-  useEffect(() => {
-    if (!apiMode) return;
-    let alive = true;
-    void loadMyDevices().then((items) => { if (alive) setRemoteDevices(items) }).catch(() => { if (alive) setRemoteDevices([]) });
-    void mySessions().then((result) => { if (alive) setRemoteSessions(result.items) }).catch(() => { if (alive) setRemoteSessions([]) });
-    void myDeviceRequests().then((result) => { if (alive) setRemoteRequests(result.items) }).catch(() => { if (alive) setRemoteRequests([]) });
-    return () => { alive = false };
-  }, [apiMode, s.userId]);
-  const sample = lastSample();
-  const devices = remoteDevices ? remoteDevices.map((d) => ({
-    id: d.id,
-    userId: d.user_id || s.userId,
-    name: d.name,
-    platform: d.platform as "Windows" | "macOS" | "Linux" | "iOS" | "Android",
-    certCN: d.current_cn || "",
-    certSerial: "",
-    certStatus: (d.config_ready ? "valid" : "pending") as "valid" | "pending",
-    notBefore: d.created_at,
-    notAfter: "",
-    fixedIp: null,
-    configReady: d.config_ready,
-    unissued: d.state === "pending",
-    failed: d.state === "failed",
-    lastSeenAt: d.last_seen_at,
-  })) : myDevices(s);
-  const sessions: PortalConnection[] = remoteSessions
-    ? remoteSessions.map((c) => ({
-        id: c.id,
-        userId: s.userId,
-        deviceId: c.device_id || "",
-        startedAt: c.started_at || c.last_sampled_at || "",
-        endedAt: c.ended_at,
-        sourceAddr: c.source_ip || "",
-        bytesIn: c.bytes_in,
-        bytesOut: c.bytes_out,
-      }))
-    : [];
-  const requests: PortalRequest[] = remoteRequests
-    ? remoteRequests.map((r) => ({
-        id: r.id,
-        userId: r.user_id,
-        deviceId: r.device_id,
-        kind: r.kind,
-        deviceName: r.device_name,
-        platform: r.platform,
-        reason: r.reason,
-        status: r.state,
-        createdAt: r.created_at,
-      }))
-    : myRequests(s);
-  return {
-    sample,
-    devices,
-    sessions,
-    requests,
-    stale: state === "stale" || state === "error" || Date.now() - Date.parse(sample) > 300000,
-    renameDevice(id: string, name: string) {
-      const ok = rename(s, id, name);
-      update();
-      return ok;
-    },
-    addRequest(r: Draft) {
-      if (apiMode) {
-        void submitDeviceRequest({ kind: r.kind, device_id: r.deviceId, device_name: r.deviceName, platform: r.platform, reason: r.reason })
-          .then(() => update())
-          .catch(() => {});
-        update();
-        return "";
-      }
-      const err = submitRequest(s, r);
-      update();
-      return err;
-    },
+export type PortalDevice = ApiDevice & {
+  certificates: ApiDeviceCertificate[];
+  certCN: string;
+  certSerial: string;
+  certStatus: "valid" | "expiring" | "expired" | "revoked" | "pending";
+  fixedIp: string | null;
+  notBefore: string;
+  notAfter: string;
+  unissued: boolean;
+  failed: boolean;
+};
+
+type PersonalData = {
+  sample: string;
+  devices: PortalDevice[];
+  sessions: PortalConnection[];
+  requests: PortalRequest[];
+  traffic: ApiTrafficSummary | null;
+  stale: boolean;
+  error: string;
+  refresh: () => Promise<void>;
+  renameDevice: (id: string, name: string) => Promise<void>;
+  addRequest: (input: {
+    kind: string;
+    deviceId?: string;
+    deviceName: string;
+    platform: string;
+    reason: string;
+  }) => Promise<void>;
+};
+
+function usePersonalData(session: Session): PersonalData {
+  const [devices, setDevices] = useState<PortalDevice[]>([]);
+  const [sessions, setSessions] = useState<PortalConnection[]>([]);
+  const [requests, setRequests] = useState<PortalRequest[]>([]);
+  const [traffic, setTraffic] = useState<ApiTrafficSummary | null>(null);
+  const [sample, setSample] = useState(() => new Date().toISOString());
+  const [stale, setStale] = useState(true);
+  const [error, setError] = useState("");
+
+  const refresh = async () => {
+    const [deviceResult, sessionResult, requestResult, trafficResult] = await Promise.all([
+      myDevices(),
+      mySessions(),
+      myDeviceRequests(),
+      myTraffic("day"),
+    ]);
+    const certificates = await Promise.all(
+      deviceResult.items.map((device) =>
+        myDeviceCertificates(device.id)
+          .then((result) => result.items)
+          .catch(() => [] as ApiDeviceCertificate[]),
+      ),
+    );
+    const certMap = new Map(deviceResult.items.map((device, index) => [device.id, certificates[index] || []]));
+    setDevices(
+      deviceResult.items.map((device) => {
+        const certs = certMap.get(device.id) || [];
+        const active =
+          certs.find((cert) => cert.state === "valid" || cert.state === "expiring") || certs[0];
+        const revoked = certs.find((cert) => cert.state === "revoked" || cert.state === "revoking");
+        let certStatus: PortalDevice["certStatus"] = "pending";
+        if (revoked) certStatus = "revoked";
+        else if (active) certStatus = active.state === "expiring" ? "expiring" : "valid";
+        const notAfter = active?.not_after || "";
+        if (certStatus === "valid" && notAfter && Date.parse(notAfter) <= Date.now()) certStatus = "expired";
+        return {
+          ...device,
+          certificates: certs,
+          certCN: device.current_cn || active?.common_name || "",
+          certSerial: active?.serial || "",
+          certStatus,
+          fixedIp: null,
+          notBefore: active?.not_before || device.created_at,
+          notAfter,
+          unissued: !device.current_cn && !active,
+          failed: device.state === "failed",
+        };
+      }),
+    );
+    setSessions(
+      sessionResult.items.map((item: ApiSession) => ({
+        id: item.id,
+        userId: session.userId,
+        deviceId: item.device_id || "",
+        startedAt: item.started_at || item.last_sampled_at || "",
+        endedAt: item.ended_at ?? null,
+        sourceAddr: item.source_ip || "",
+        vpn: item.vpn_ip || "",
+        bytesIn: item.bytes_in,
+        bytesOut: item.bytes_out,
+        inferred: item.confidence === "inferred",
+      })),
+    );
+    setRequests(
+      requestResult.items.map((item) => ({
+        id: item.id,
+        userId: item.user_id,
+        deviceId: item.device_id,
+        kind: item.kind,
+        deviceName: item.device_name,
+        platform: item.platform,
+        reason: item.reason,
+        status: item.state,
+        createdAt: item.created_at,
+      })),
+    );
+    setTraffic(trafficResult.summary);
+    setSample(new Date().toISOString());
+    setStale(false);
+    setError("");
   };
+
+  useEffect(() => {
+    let active = true;
+    const load = () =>
+      refresh().catch((cause) => {
+        if (!active) return;
+        setStale(true);
+        setError(cause instanceof Error ? cause.message : "数据读取失败");
+      });
+    void load();
+    const timer = window.setInterval(load, 30000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.userId]);
+
+  const renameDevice = async (id: string, name: string) => {
+    await renameMyDevice(id, name);
+    await refresh();
+  };
+
+  const addRequest = async (input: {
+    kind: string;
+    deviceId?: string;
+    deviceName: string;
+    platform: string;
+    reason: string;
+  }) => {
+    await submitDeviceRequest({
+      kind: input.kind,
+      device_id: input.deviceId,
+      device_name: input.deviceName,
+      platform: input.platform,
+      reason: input.reason,
+    });
+    await refresh();
+  };
+
+  return useMemo(
+    () => ({ sample, devices, sessions, requests, traffic, stale, error, refresh, renameDevice, addRequest }),
+    [sample, devices, sessions, requests, traffic, stale, error],
+  );
 }
-const PortalCtx = createContext<ReturnType<typeof usePersonalData>>(null!);
-export function PortalStoreProvider({
-  session,
-  children,
-}: {
-  session: Session;
-  children: ReactNode;
-}) {
-  return <PortalCtx.Provider value={usePersonalData(session)}>{children}</PortalCtx.Provider>;
+
+const PortalCtx = createContext<PersonalData | null>(null);
+export function PortalStoreProvider({ session, children }: { session: Session; children: ReactNode }) {
+  const value = usePersonalData(session);
+  return <PortalCtx.Provider value={value}>{children}</PortalCtx.Provider>;
 }
-export const usePortal = () => useContext(PortalCtx);
+export const usePortal = () => {
+  const value = useContext(PortalCtx);
+  if (!value) throw new Error("Portal context is unavailable");
+  return value;
+};

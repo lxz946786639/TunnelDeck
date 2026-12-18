@@ -1,4 +1,4 @@
-import { useAudit } from "../state/system";
+
 import { useRouter } from "../lib/router";
 import { MaintenanceAction } from "./pages/Maintenance";
 import { Button } from "../ds/primitives";
@@ -49,8 +49,8 @@ export default function TaskCenter() {
   const [tab, setTab] = useState<"active" | "attention" | "all">("active");
   const [retry, setRetry] = useState("");
   const { navigate } = useRouter();
-  const audit = useAudit().find((x) => x.operation === openedId);
   const opened = ops.find((o) => o.id === openedId);
+  const audit = opened;
   const active = ops.filter((o) => !TERMINAL.includes(o.status));
   const att = ops.filter(attention);
   const list = tab === "active" ? active : tab === "attention" ? att : ops;
@@ -87,7 +87,7 @@ export default function TaskCenter() {
       }
       subtitle={
         opened ? (
-          <span className="text-xs">演示数据 · 北京时间 {fmtDateTime(opened.createdAt, true)}</span>
+          <span className="text-xs">任务创建时间 {fmtDateTime(opened.createdAt, true)}</span>
         ) : (
           <span className="text-xs">
             长时间或高权限操作均以后台任务执行。提交成功仅表示已受理。
@@ -104,17 +104,16 @@ export default function TaskCenter() {
                 <Button
                   onClick={() => {
                     close();
-                    navigate("/admin/system?request=" + encodeURIComponent(audit.request));
+                    navigate("/admin/system?request=" + encodeURIComponent(audit.id));
                   }}
                 >
                   查看操作审计
                 </Button>
-                <p className="break-all text-xs text-ink-2">请求 ID · {audit.request}</p>
+                <p className="break-all text-xs text-ink-2">任务 ID · {audit.id}</p>
               </>
             ) : (
-              <p className="text-xs text-ink-2">历史演示任务未关联请求记录。</p>
+              <p className="text-xs text-ink-2">该任务未关联请求记录。</p>
             )}
-            {opened.parent && <Button onClick={() => openOp(opened.parent!)}>查看原任务</Button>}
             {opened.status === "failed" &&
               (opened.category === "备份" || opened.category === "重启") && (
                 <>

@@ -1,9 +1,15 @@
+FROM docker.m.daocloud.io/library/golang:1.24.6-alpine AS restart-helper-build
+WORKDIR /src
+COPY internal/agentrestart ./internal/agentrestart
+RUN CGO_ENABLED=0 go build -o /out/tunneldeck-openvpn-restart ./internal/agentrestart
+
 FROM docker.m.daocloud.io/library/alpine:3.24
 RUN apk add --no-cache openvpn easy-rsa iptables
 RUN ln -sf /usr/share/easy-rsa/easyrsa /usr/local/bin/easyrsa
+COPY --from=restart-helper-build /out/tunneldeck-openvpn-restart /usr/local/bin/tunneldeck-openvpn-restart
 COPY deploy/entrypoint.tunneldeck-openvpn.sh /usr/local/bin/tunneldeck-openvpn-entrypoint.sh
 COPY deploy/hooks/ /etc/openvpn/hooks/
-RUN chmod +x /etc/openvpn/hooks/*.sh
+RUN chmod +x /etc/openvpn/hooks/*.sh /usr/local/bin/tunneldeck-openvpn-restart
 RUN chmod +x /usr/local/bin/tunneldeck-openvpn-entrypoint.sh
 EXPOSE 1194/tcp
 ENTRYPOINT ["/usr/local/bin/tunneldeck-openvpn-entrypoint.sh"]

@@ -67,12 +67,21 @@ func (s *Store) ListDeviceRequests(ctx context.Context, userID *uuid.UUID, limit
 	return result, rows.Err()
 }
 
-// UpdateDeviceRequestState changes the review state of a request.
+// UpdateDeviceRequestState changes only a pending request to approved/rejected.
 func (s *Store) UpdateDeviceRequestState(ctx context.Context, id uuid.UUID, state string, reviewerID uuid.UUID) error {
-	_, err := s.DB.ExecContext(ctx, `
-		UPDATE device_requests SET state = $2, reviewed_by = $3, reviewed_at = now() WHERE id = $1`,
-		id, state, reviewerID)
-	return err
+	if state != "approved" && state != "rejected" {
+		return errors.New("invalid device request state")
+	}
+	result, err := s.DB.ExecContext(ctx, `
+		UPDATE device_requests SET state = $2, reviewed_by = $3, reviewed_at = now()
+		WHERE id = $1 AND state = 'pending'`, id, state, reviewerID)
+	if err != nil {
+		return err
+	}
+	if affected, err := result.RowsAffected(); err == nil && affected == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 // ListUserSessions returns sessions for devices owned by a user.
@@ -95,26 +104,23 @@ func (s *Store) ListUserSessions(ctx context.Context, userID uuid.UUID, limit in
 	return s.scanSessions(rows)
 }
 
-// UserTrafficSummary sums bytes for a user's devices within a window.
-func (s *Store) UserTrafficSummary(ctx context.Context, userID uuid.UUID, window string) (TrafficSummary, error) {
-	interval := "1 day"
-	switch window {
-	case "week":
-		interval = "7 days"
-	case "month":
-		interval = "30 days"
+// RenameOwnedDevice updates only the display name of an owned device.
+func (s *Store) RenameOwnedDevice(ctx context.Context, userID, deviceID uuid.UUID, name string) error {
+	result, err := s.DB.ExecContext(ctx, `
+		UPDATE devices SET name = $3
+		WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`,
+		deviceID, userID, name)
+	if err != nil {
+		return err
 	}
-	var summary TrafficSummary
-	err := s.DB.QueryRowContext(ctx, `
-		SELECT COALESCE(SUM(s.bytes_in), 0), COALESCE(SUM(s.bytes_out), 0), COUNT(*)
-		FROM vpn_sessions s
-		JOIN devices d ON d.id = s.device_id
-		WHERE d.user_id = $1 AND d.deleted_at IS NULL
-		  AND COALESCE(s.started_at, s.last_sampled_at) >= now() - ($2 || ' days')::interval`,
-		userID, map[string]string{"1 day": "1", "7 days": "7", "30 days": "30"}[interval]).
-		Scan(&summary.BytesIn, &summary.BytesOut, &summary.Sessions)
-	summary.Window = window
-	return summary, err
+	affected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 // FindOwnedDevice returns a device only when it belongs to the user.
@@ -135,4 +141,6 @@ func (s *Store) FindOwnedDevice(ctx context.Context, userID, deviceID uuid.UUID)
 var errNotFound = errors.New("record not found")
 
 // IsRecordNotFound reports whether an error is a missing row.
-func IsRecordNotFound(err error) bool { return errors.Is(err, sql.ErrNoRows) || errors.Is(err, errNotFound) }
+func IsRecordNotFound(err error) bool {
+	return errors.Is(err, sql.ErrNoRows) || errors.Is(err, errNotFound)
+}

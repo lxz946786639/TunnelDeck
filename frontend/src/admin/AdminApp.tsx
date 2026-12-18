@@ -7,7 +7,7 @@ import Dashboard from "./pages/Dashboard";
 import Users from "./pages/Users";
 import Devices from "./pages/Devices";
 import { Inventory } from "./Inventory";
-import DesignSystem from "./pages/DesignSystem";
+
 import System from "./pages/System";
 import AdminShell from "./AdminShell";
 import type { Crumb } from "../ds/Breadcrumbs";
@@ -23,10 +23,7 @@ export default function AdminApp({ path }: { path: string }) {
   const item = adminNav.find((n) => path === n.path);
   let crumbs: Crumb[];
   let page;
-  if (path.startsWith("/admin/design")) {
-    crumbs = [{ label: "组件规范（原型）" }];
-    page = <DesignSystem />;
-  } else if (item) {
+  if (item) {
     crumbs = [{ label: item.label, to: item.path }];
     page =
       item.path === "/admin/dashboard" ? (

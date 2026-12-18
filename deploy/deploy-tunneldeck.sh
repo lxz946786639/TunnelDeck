@@ -112,6 +112,7 @@ build_api() {
 FROM docker.m.daocloud.io/library/debian:bookworm-slim
 RUN useradd --system --home-dir /var/lib/tunneldeck --create-home --shell /usr/sbin/nologin tunneldeck
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client && rm -rf /var/lib/apt/lists/*
 COPY .build/tunneldeck-api /app/tunneldeck-api
 RUN chmod +x /app/tunneldeck-api
 COPY migrations /app/migrations
@@ -139,6 +140,7 @@ EOF
 FROM docker.m.daocloud.io/library/debian:bookworm-slim
 RUN useradd --system --home-dir /var/lib/tunneldeck --create-home --shell /usr/sbin/nologin tunneldeck
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client && rm -rf /var/lib/apt/lists/*
 COPY .build/tunneldeck-api /app/tunneldeck-api
 RUN chmod +x /app/tunneldeck-api
 COPY migrations /app/migrations
