@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"time"
 
 	"github.com/google/uuid"
 
 	"ovpn-admin/internal/agentclient"
+	"ovpn-admin/internal/openvpn"
 	"ovpn-admin/internal/store"
 )
 
@@ -33,6 +35,9 @@ func (c *Collector) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			if err := c.collect(ctx); err != nil {
+			if err := c.processHookEvents(ctx); err != nil {
+				log.Printf("connection collector hooks: %v", err)
+			}
 				log.Printf("connection collector: %v", err)
 			}
 		}
@@ -150,4 +155,85 @@ func itoa(i int) string {
 		digits = "-" + digits
 	}
 	return digits
+}
+
+// processHookEvents drains the agent's hook spool and reconciles the events
+// against snapshot-tracked sessions. Hook events are the authoritative
+// connect/disconnect signal; the management poller remains the source for
+// live byte counters and presence.
+func (c *Collector) processHookEvents(ctx context.Context) error {
+	result, err := c.Agent.ReadHookEvents(ctx, "collector-hooks-"+uuid.NewString()[:8])
+	if err != nil {
+		return err
+	}
+	payload, err := parseHookEvents(result)
+	if err != nil {
+		return err
+	}
+	for _, event := range payload.Events {
+		if err := c.recordHookEvent(ctx, event); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Collector) recordHookEvent(ctx context.Context, event openvpn.HookEvent) error {
+	eventAt := event.EventAt()
+	// Deterministic idempotency key: one event per CN per second per type.
+	eventKey := fmt.Sprintf("hook-%s-%s-%d", event.Event, event.CommonName, event.UnixTime)
+
+	var sessionID uuid.UUID
+	switch event.Event {
+	case "connected":
+		session, err := c.Store.FindLatestSessionByCN(ctx, event.CommonName)
+		if err != nil {
+			return err
+		}
+		if session != nil {
+			sessionID = session.ID
+		}
+		return c.Store.RecordConnectionEvent(ctx, sessionID, eventKey, "connected", eventAt, "hook", "high", map[string]any{
+			"common_name":    event.CommonName,
+			"remote_ip":      event.RemoteIP,
+			"bytes_received": event.BytesReceived,
+			"bytes_sent":     event.BytesSent,
+		})
+	case "disconnected":
+		if err := c.Store.EndSessionByCN(ctx, event.CommonName, "client_disconnect_hook"); err != nil {
+			return err
+		}
+		session, err := c.Store.FindLatestSessionByCN(ctx, event.CommonName)
+		if err != nil {
+			return err
+		}
+		if session != nil {
+			sessionID = session.ID
+		}
+		return c.Store.RecordConnectionEvent(ctx, sessionID, eventKey, "disconnected", eventAt, "hook", "high", map[string]any{
+			"common_name":    event.CommonName,
+			"reason":         event.Reason,
+			"duration":       event.Duration,
+			"bytes_received": event.BytesReceived,
+			"bytes_sent":     event.BytesSent,
+		})
+	default:
+		return nil
+	}
+}
+
+type hookEventsPayload struct {
+	Events []openvpn.HookEvent `json:"events"`
+}
+
+func parseHookEvents(result any) (hookEventsPayload, error) {
+	var payload hookEventsPayload
+	body, err := json.Marshal(result)
+	if err != nil {
+		return payload, err
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return payload, err
+	}
+	return payload, nil
 }

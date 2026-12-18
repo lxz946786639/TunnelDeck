@@ -44,63 +44,69 @@ func (s Server) Handle(ctx context.Context, request agentprotocol.Request) (any,
 		return map[string]any{"status": "ready", "checked_at": time.Now().UTC()}, nil
 	case "ReadStatus":
 		return (openvpn.Client{Address: s.Config.OpenVPNManagement, Timeout: 5 * time.Second}).Status(ctx)
+	case "ReadHookEvents":
+		events, err := openvpn.ReadHookEvents(s.Config.HookSpoolDir)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"events": events}, nil
 	case "IssueCertificate":
 		payload, err := agentprotocol.RequirePayload[certificatePayload](request)
 		if err != nil {
-			return nil, err
+				return nil, err
 		}
 		return (pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}).Issue(ctx, payload.CommonName)
 	case "RenewCertificate":
 		payload, err := agentprotocol.RequirePayload[certificatePayload](request)
 		if err != nil {
-			return nil, err
+				return nil, err
 		}
 		return (pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}).Renew(ctx, payload.CommonName)
 	case "RotateCertificate":
 		payload, err := agentprotocol.RequirePayload[certificatePayload](request)
 		if err != nil {
-			return nil, err
+				return nil, err
 		}
 		if payload.OldCommonName == "" {
-			return nil, errors.New("old common name is required")
+				return nil, errors.New("old common name is required")
 		}
 		return (pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}).Rotate(ctx, payload.OldCommonName, payload.CommonName)
 	case "RevokeCertificate":
 		payload, err := agentprotocol.RequirePayload[certificatePayload](request)
 		if err != nil {
-			return nil, err
+				return nil, err
 		}
 		return (pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}).Revoke(ctx, payload.CommonName)
 	case "GenerateAndPublishCRL":
 		if err := (pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}).GenerateCRL(ctx); err != nil {
-			return nil, err
+				return nil, err
 		}
 		return map[string]any{"published": true}, nil
 	case "ReadCcd":
 		payload, err := agentprotocol.RequirePayload[ccdPayload](request)
 		if err != nil {
-			return nil, err
+				return nil, err
 		}
 		return s.readCCD(payload.CommonName)
 	case "WriteCcd":
 		payload, err := agentprotocol.RequirePayload[ccdPayload](request)
 		if err != nil {
-			return nil, err
+				return nil, err
 		}
 		return s.writeCCD(ctx, payload)
 	case "DisconnectSession":
 		payload, err := agentprotocol.RequirePayload[disconnectPayload](request)
 		if err != nil {
-			return nil, err
+				return nil, err
 		}
 		if err := (openvpn.Client{Address: s.Config.OpenVPNManagement, Timeout: 5 * time.Second}).Disconnect(ctx, payload.CID); err != nil {
-			return nil, err
+				return nil, err
 		}
 		return map[string]any{"cid": payload.CID, "requested": true}, nil
 	case "ReadClientMaterial":
 		payload, err := agentprotocol.RequirePayload[certificatePayload](request)
 		if err != nil {
-			return nil, err
+				return nil, err
 		}
 		return s.readClientMaterial(payload.CommonName)
 	case "ApplyServerConfig":
@@ -124,14 +130,14 @@ func (s Server) ccdFile(name string) (string, error) {
 func (s Server) readCCD(name string) (any, error) {
 	path, err := s.ccdFile(name)
 	if err != nil {
-		return nil, err
+			return nil, err
 	}
 	body, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string]any{"exists": false, "common_name": name}, nil
 	}
 	if err != nil {
-		return nil, err
+			return nil, err
 	}
 	return map[string]any{"exists": true, "common_name": name, "content": string(body)}, nil
 }
@@ -139,10 +145,10 @@ func (s Server) readCCD(name string) (any, error) {
 func (s Server) writeCCD(ctx context.Context, payload ccdPayload) (any, error) {
 	path, err := s.ccdFile(payload.CommonName)
 	if err != nil {
-		return nil, err
+			return nil, err
 	}
 	if len(payload.Addresses) > 16 || len(payload.DNS) > 8 {
-		return nil, errors.New("ccd payload is too large")
+			return nil, errors.New("ccd payload is too large")
 	}
 	var lines []string
 	for _, route := range payload.Routes {
@@ -169,28 +175,28 @@ func (s Server) writeCCD(ctx context.Context, payload ccdPayload) (any, error) {
 	}
 	content := strings.Join(lines, "\n") + "\n"
 	if err := os.MkdirAll(s.Config.CCDPath, 0750); err != nil {
-		return nil, err
+			return nil, err
 	}
 	tmp, err := os.CreateTemp(s.Config.CCDPath, ".tunneldeck-ccd-*")
 	if err != nil {
-		return nil, err
+			return nil, err
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
 	if err := tmp.Chmod(0600); err != nil {
 		_ = tmp.Close()
-		return nil, err
+			return nil, err
 	}
 	if _, err := tmp.WriteString(content); err != nil {
 		_ = tmp.Close()
-		return nil, err
+			return nil, err
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return nil, err
+			return nil, err
 	}
 	if err := tmp.Close(); err != nil {
-		return nil, err
+			return nil, err
 	}
 	select {
 	case <-ctx.Done():
@@ -198,7 +204,7 @@ func (s Server) writeCCD(ctx context.Context, payload ccdPayload) (any, error) {
 	default:
 	}
 	if err := os.Rename(tmpName, path); err != nil {
-		return nil, err
+			return nil, err
 	}
 	return map[string]any{"common_name": payload.CommonName, "content_sha256": fmt.Sprintf("%x", sha256Sum([]byte(content)))}, nil
 }
@@ -226,7 +232,7 @@ type clientMaterialPayload struct {
 // from user input and the response is consumed by profile generation in memory.
 func (s Server) readClientMaterial(cn string) (any, error) {
 	if !safeName.MatchString(cn) {
-		return nil, errors.New("invalid common name")
+			return nil, errors.New("invalid common name")
 	}
 	pki := s.Config.PKIPath
 	certPath := filepath.Join(pki, "issued", cn+".crt")
@@ -272,7 +278,7 @@ type networkConfigPayload struct {
 func (s Server) applyNetworkConfig(request agentprotocol.Request) (any, error) {
 	payload, err := agentprotocol.RequirePayload[networkConfigPayload](request)
 	if err != nil {
-		return nil, err
+			return nil, err
 	}
 	for _, route := range payload.RouteCIDRs {
 		if _, _, err := net.ParseCIDR(route); err != nil {
@@ -304,14 +310,14 @@ type serverConfigPayload struct {
 func (s Server) applyServerConfig(request agentprotocol.Request) (any, error) {
 	payload, err := agentprotocol.RequirePayload[serverConfigPayload](request)
 	if err != nil {
-		return nil, err
+			return nil, err
 	}
 	if len(payload.Values) == 0 {
-		return nil, errors.New("server config values are required")
+			return nil, errors.New("server config values are required")
 	}
 	// Structured validation only: no shell, path or raw config text is accepted.
 	if _, ok := payload.Values["push"]; ok {
-		return nil, errors.New("raw push directives are not accepted")
+			return nil, errors.New("raw push directives are not accepted")
 	}
 	for key, value := range payload.Values {
 		if _, isString := value.(string); isString && strings.Contains(value.(string), "\n") {

@@ -27,6 +27,10 @@ func (c Client) ReadStatus(ctx context.Context, requestID string) (any, error) {
 	return c.call(ctx, requestID, "ReadStatus", map[string]any{})
 }
 
+func (c Client) ReadHookEvents(ctx context.Context, requestID string) (any, error) {
+	return c.call(ctx, requestID, "ReadHookEvents", map[string]any{})
+}
+
 func (c Client) IssueCertificate(ctx context.Context, requestID, commonName string) (any, error) {
 	return c.call(ctx, requestID, "IssueCertificate", map[string]string{"common_name": commonName})
 }
