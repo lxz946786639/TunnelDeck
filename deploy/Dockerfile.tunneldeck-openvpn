@@ -1,4 +1,4 @@
-FROM alpine:3.24
+FROM docker.m.daocloud.io/library/alpine:3.24
 RUN apk add --no-cache openvpn easy-rsa iptables
 RUN ln -sf /usr/share/easy-rsa/easyrsa /usr/local/bin/easyrsa
 EXPOSE 1194/tcp
