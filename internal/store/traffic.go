@@ -102,15 +102,18 @@ func (s *Store) TrafficSeries(ctx context.Context, window string) ([]TrafficPoin
 		return nil, err
 	}
 	bucket, step := trafficBucket(window)
+	// The bucket CTE chain continues the shared increments CTE; the second
+	// window CTE is named window_bounds because Postgres rejects duplicate
+	// CTE names ("bounds") within one WITH list.
 	rows, err := s.DB.QueryContext(ctx, trafficBucketSQL+`
-, bounds AS (
+, window_bounds AS (
   SELECT
     date_trunc('`+bucket+`', $1::timestamptz) AS from_bucket,
     date_trunc('`+bucket+`', $2::timestamptz) AS to_bucket,
     $3::interval AS step
 ), buckets AS (
   SELECT generate_series(from_bucket, to_bucket - step, step) AS bucket_at
-  FROM bounds
+  FROM window_bounds
 ), sampled AS (
   SELECT b.bucket_at,
          GREATEST(COALESCE(SUM(i.bytes_in), 0), 0) AS bytes_in,
