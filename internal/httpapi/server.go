@@ -1,8 +1,10 @@
 package httpapi
 
 import (
+	"fmt"
 	"io/fs"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -47,6 +49,8 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/users/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.userAction)))
 	protected.Handle("/api/v1/devices", requireRole(domain.RoleAdmin, http.HandlerFunc(s.devices)))
 	protected.Handle("/api/v1/devices/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.deviceAction)))
+	protected.Handle("/api/v1/certificates/issuance-preview", requireRole(domain.RoleAdmin, http.HandlerFunc(s.issuancePreview)))
+	protected.Handle("/api/v1/certificates/issue", requireRole(domain.RoleAdmin, http.HandlerFunc(s.certificateIssue)))
 
 	mux.Handle("/api/v1/", withRequestID(s.withCSRF(s.withSession(protected))))
 	return withRequestID(s.withStatic(mux))
@@ -422,6 +426,15 @@ func (s *Server) deviceAction(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"device": d})
 		return
 	}
+	if len(parts) == 2 && parts[1] == "policy-revisions" {
+		revisions, err := s.Store.ListPolicyRevisions(r.Context(), id, 50)
+		if err != nil {
+			writeError(w, r, http.StatusInternalServerError, "POLICY_REVISION_LIST_FAILED", "策略版本列表读取失败", nil)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"items": revisions, "next_cursor": nil})
+		return
+	}
 	if len(parts) == 2 && (parts[1] == "disable" || parts[1] == "restore") {
 		state := domain.DeviceDisabled
 		if parts[1] == "restore" {
@@ -520,6 +533,116 @@ func (s *Server) operationList(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
 }
+
+
+// issuancePreview validates a certificate issuance request without creating
+// any records. It returns the resolved policy, quota status and blockers.
+func (s *Server) issuancePreview(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	var input struct {
+		UserID   *uuid.UUID        `json:"user_id"`
+		DeviceID *uuid.UUID        `json:"device_id"`
+		Name     string            `json:"name"`
+		Platform string            `json:"platform"`
+		Policy   domain.RoutingPolicy `json:"policy"`
+		FixedIP  string            `json:"fixed_ip"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	blockers := make([]string, 0)
+	if input.UserID != nil {
+		count, err := s.Store.CountOwnedDevices(r.Context(), *input.UserID)
+		if err != nil {
+			writeError(w, r, http.StatusInternalServerError, "QUOTA_CHECK_FAILED", "设备额度检查失败", nil)
+			return
+		}
+		if count >= 3 {
+			blockers = append(blockers, fmt.Sprintf("该用户已有 %d/3 台设备，达到上限", count))
+		}
+	}
+	if input.FixedIP != "" {
+		if _, err := netip.ParseAddr(input.FixedIP); err != nil {
+			blockers = append(blockers, "固定 IP 格式无效")
+		}
+	}
+	policy := input.Policy
+	if policy.Mode == "" {
+		policy.Mode = domain.PolicyFullTunnel
+	}
+	normalized, err := policy.Normalize(nil, nil, netip.Prefix{})
+	if err != nil {
+		blockers = append(blockers, err.Error())
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"blockers": blockers,
+		"policy":   normalized,
+		"quota":    map[string]any{"limit": 3},
+	})
+}
+
+// certificateIssue creates a certificate_issue operation with the frozen
+// policy and device target. The orchestrator executes the full flow.
+func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	var input struct {
+		UserID   *uuid.UUID          `json:"user_id"`
+		DeviceID *uuid.UUID          `json:"device_id"`
+		Name     string              `json:"name"`
+		Platform string              `json:"platform"`
+		Policy   domain.RoutingPolicy `json:"policy"`
+		FixedIP  string              `json:"fixed_ip"`
+		Purpose  string              `json:"purpose"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	session, ok := sessionFromContext(r.Context())
+	if !ok {
+		writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
+		return
+	}
+	purpose := input.Purpose
+	if purpose == "" {
+		purpose = string(domain.PurposeIssue)
+	}
+	commonName := "td-dev-" + uuid.NewString()[:8]
+	target := operations.IssueTarget{New: input.DeviceID == nil, UserID: input.UserID, Name: input.Name, Platform: input.Platform}
+	if input.DeviceID != nil {
+		target.ID = input.DeviceID
+	}
+	issueInput := operations.IssueInput{
+		CommonName: commonName,
+		Purpose:    purpose,
+		Policy:     input.Policy,
+		FixedIP:    input.FixedIP,
+		ActorID:    &session.User.ID,
+		Device:     target,
+	}
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if idempotencyKey == "" || len(idempotencyKey) > 200 {
+		idempotencyKey = requestIDFromContext(r.Context())
+	}
+	if existing, err := s.Store.FindOperationByIdempotencyKey(r.Context(), idempotencyKey); err == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"operation_id": existing.ID, "operation": existing, "replayed": true})
+		return
+	}
+	now := time.Now().UTC()
+	op := domain.Operation{ID: uuid.New(), Type: "certificate_issue", TargetType: "device", TargetID: input.DeviceID, State: "queued", RequestID: requestIDFromContext(r.Context()), CreatedAt: now, UpdatedAt: now}
+	if err := s.Store.CreateOperationWithInput(r.Context(), op, idempotencyKey, &session.User.ID, issueInput); err != nil {
+		writeError(w, r, http.StatusConflict, "OPERATION_CREATE_FAILED", "签发任务创建失败，可能存在重复提交", nil)
+		return
+	}
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.issue_requested", "device", input.DeviceID, op.RequestID, "api", "accepted", map[string]any{"common_name": commonName, "purpose": purpose})
+	writeJSON(w, http.StatusAccepted, map[string]any{"operation_id": op.ID, "operation": op})
+}
+
 
 func queryLimit(r *http.Request) int {
 	value, _ := strconv.Atoi(r.URL.Query().Get("limit"))

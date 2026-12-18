@@ -64,11 +64,34 @@ func (a Adapter) run(ctx context.Context, args ...string) (Result, error) {
 	command.Stdout, command.Stderr = &output, &output
 	err := command.Run()
 	digest := sha256.Sum256(output.Bytes())
-	result := Result{CommonName: findCN(args), OutputDigest: hex.EncodeToString(digest[:]), CompletedAt: time.Now().UTC()}
+	cn := findCN(args)
+	result := Result{CommonName: cn, OutputDigest: hex.EncodeToString(digest[:]), CompletedAt: time.Now().UTC()}
 	if err != nil {
 		return result, fmt.Errorf("easyrsa operation failed: %w", err)
 	}
+	if serial, fingerprint, ok := parseSerialFingerprint(output.String(), cn); ok {
+		result.Serial = serial
+		result.Fingerprint = fingerprint
+	}
 	return result, nil
+}
+
+// parseSerialFingerprint extracts the certificate serial and SHA256
+// fingerprint from easyrsa output. Easy-RSA 3 prints lines such as:
+//   "The certificate serial is: 4A3B..."
+//   "SHA256 Fingerprint=AB:CD:EF:..."
+// and also writes the same values into the PKI index file.
+func parseSerialFingerprint(output, cn string) (serial, fingerprint string, ok bool) {
+	serialPattern := regexp.MustCompile(`(?i)serial\s+is:?\s*([0-9A-Fa-f]{2,})`)
+	fingerprintPattern := regexp.MustCompile(`(?i)SHA256 Fingerprint=([0-9A-Fa-f:]{16,})`)
+	if match := serialPattern.FindStringSubmatch(output); match != nil {
+		serial = strings.ToUpper(strings.ReplaceAll(match[1], " ", ""))
+	}
+	if match := fingerprintPattern.FindStringSubmatch(output); match != nil {
+		fingerprint = strings.ToUpper(strings.ReplaceAll(match[1], " ", ""))
+	}
+	ok = serial != "" || fingerprint != ""
+	return serial, fingerprint, ok
 }
 
 func validateArgs(args []string) error {

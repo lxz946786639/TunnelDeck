@@ -218,3 +218,85 @@ type OperationStep struct {
 	Detail     string     `json:"detail,omitempty"`
 	Result     any        `json:"result,omitempty"`
 }
+
+// IssuePurpose identifies the certificate lifecycle action requested.
+type IssuePurpose string
+
+const (
+	PurposeIssue    IssuePurpose = "issue"
+	PurposeRenew    IssuePurpose = "renew"
+	PurposeRotate   IssuePurpose = "rotate"
+	PurposeReissue  IssuePurpose = "reissue"
+	PurposeRecovery IssuePurpose = "recovery"
+)
+
+// PolicySource records where a routing policy revision came from.
+type PolicySource string
+
+const (
+	PolicySourceServerDefault PolicySource = "server_default"
+	PolicySourceAdminCustom   PolicySource = "admin_custom"
+)
+
+// IssueDeviceInput is the frozen, validated payload stored in
+// operations.input for a certificate_issue operation. The orchestrator must
+// never trust request data beyond this payload.
+type IssueDeviceInput struct {
+	CommonName string            `json:"common_name"`
+	Purpose    IssuePurpose      `json:"purpose"`
+	Policy     RoutingPolicy     `json:"policy"`
+	FixedIP    string            `json:"fixed_ip,omitempty"`
+	RenewedFrom *uuid.UUID       `json:"renewed_from_id,omitempty"`
+	Rotation   *string           `json:"rotation_from_cn,omitempty"`
+	ActorID    *uuid.UUID        `json:"actor_id,omitempty"`
+	Device     IssueDeviceTarget `json:"device"`
+}
+
+// IssueDeviceTarget selects device ownership at orchestration time. Exactly
+// one creation mode is resolved by the orchestrator.
+type IssueDeviceTarget struct {
+	New        bool    `json:"new"`
+	ID         *uuid.UUID `json:"id,omitempty"`
+	UserID     *uuid.UUID `json:"user_id,omitempty"`
+	Name       string  `json:"name,omitempty"`
+	Platform   string  `json:"platform,omitempty"`
+	Note       string  `json:"note,omitempty"`
+	Standalone bool    `json:"standalone"`
+}
+
+// Certificate mirrors one row of the certificates table.
+type Certificate struct {
+	ID                    uuid.UUID      `json:"id"`
+	DeviceID              uuid.UUID      `json:"device_id"`
+	CommonName            string         `json:"common_name"`
+	Serial                string         `json:"serial"`
+	Fingerprint           string         `json:"fingerprint"`
+	State                 CertificateState `json:"state"`
+	NotBefore             *time.Time     `json:"not_before,omitempty"`
+	NotAfter              *time.Time     `json:"not_after,omitempty"`
+	IssuedAt              time.Time      `json:"issued_at"`
+	RenewedFromID         *uuid.UUID     `json:"renewed_from_id,omitempty"`
+	RevokedAt             *time.Time     `json:"revoked_at,omitempty"`
+	IssuedPolicyRevisionID *uuid.UUID    `json:"issued_policy_revision_id,omitempty"`
+	ConfigReady           bool           `json:"config_ready"`
+	OperationID           *uuid.UUID     `json:"operation_id,omitempty"`
+}
+
+// PolicyRevision mirrors one immutable routing_policy_revisions row.
+type PolicyRevision struct {
+	ID             uuid.UUID    `json:"id"`
+	DeviceID       uuid.UUID    `json:"device_id"`
+	Version        int          `json:"version"`
+	SchemaVersion  int          `json:"schema_version"`
+	Mode           PolicyMode   `json:"mode"`
+	RouteCIDRs     []string     `json:"route_cidrs"`
+	DNSServers     []string     `json:"dns_servers"`
+	BypassDHCP     bool         `json:"bypass_dhcp"`
+	Inherited      bool         `json:"inherited"`
+	Source         PolicySource `json:"source"`
+	CanonicalDigest string      `json:"canonical_digest"`
+	CreatedBy      *uuid.UUID   `json:"created_by,omitempty"`
+	CreatedAt      time.Time    `json:"created_at"`
+	AppliedAt      *time.Time   `json:"applied_at,omitempty"`
+	Result         string       `json:"result"`
+}

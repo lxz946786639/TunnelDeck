@@ -30,6 +30,7 @@ type Executor interface {
 type Worker struct {
 	Store    *store.Store
 	Executor Executor
+	Issuer   *CertificateIssuer
 	Poll     time.Duration
 	Lease    time.Duration
 }
@@ -42,6 +43,15 @@ func NewWorker(db *store.Store, executor Executor, poll, lease time.Duration) *W
 		lease = 30 * time.Second
 	}
 	return &Worker{Store: db, Executor: executor, Poll: poll, Lease: lease}
+}
+
+// execute routes certificate_issue operations to the orchestrator and all
+// other types to the configured executor.
+func (w *Worker) execute(ctx context.Context, op domain.Operation, input json.RawMessage) (any, error) {
+	if op.Type == "certificate_issue" && w.Issuer != nil {
+		return w.Issuer.Execute(ctx, op, input)
+	}
+	return w.Executor.Execute(ctx, op, input)
 }
 
 func (w *Worker) Run(ctx context.Context) {
@@ -74,11 +84,13 @@ func (w *Worker) runOne(ctx context.Context) (bool, error) {
 		_ = w.Store.UpdateOperation(ctx, op.ID, StateFailed, 0, "OPERATION_STEP_FAILED", safeError(err), nil)
 		return true, err
 	}
-	result, execErr := w.Executor.Execute(ctx, op, input)
+	result, execErr := w.execute(ctx, op, input)
 	if execErr != nil {
 		_ = finishStep(ctx, w.Store.DB, op.ID, 0, "failed", safeError(execErr), nil)
 		state := StateFailed
-		if strings.Contains(strings.ToLower(execErr.Error()), "rollback") {
+		if errors.Is(execErr, ErrConfigNotReady) {
+			state = StateManualRecoveryRequired
+		} else if strings.Contains(strings.ToLower(execErr.Error()), "rollback") {
 			state = StateManualRecoveryRequired
 		}
 		_ = w.Store.UpdateOperation(ctx, op.ID, state, 0, "OPERATION_EXECUTION_FAILED", safeError(execErr), map[string]any{"step": op.Type})
