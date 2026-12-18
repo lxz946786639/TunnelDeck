@@ -183,8 +183,12 @@ func (st *issueState) run(ctx context.Context) (any, error) {
 // keeps config download disabled.
 func (st *issueState) runIssueSteps(ctx context.Context) error {
 	issued := false
+	succeeded := false
 	defer func() {
-		if issued {
+		// Only roll back when the certificate was issued but the operation
+		// did not complete successfully. On the happy path the enable step
+		// has already marked the policy applied and the device config ready.
+		if issued && !succeeded {
 			_ = st.issuer.Store.MarkPolicyRevisionFailed(ctx, st.policy.ID)
 			_ = st.issuer.Store.SetDeviceConfigReady(ctx, st.device.ID, false, "")
 		}
@@ -243,6 +247,7 @@ func (st *issueState) runIssueSteps(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
+	succeeded = true
 	return nil
 }
 
