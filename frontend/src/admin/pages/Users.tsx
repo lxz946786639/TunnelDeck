@@ -62,7 +62,7 @@ const shut = [
   "仅处理该用户名下的用户设备：逐台断开 VPN、吊销证书，发布并核验 CRL",
   "独立设备不属于本次范围，不受用户停用、到期或恢复影响。",
 ];
-export default function Users({ system = false }: { system?: boolean } = {}) {
+export default function Users() {
   const { path, navigate } = useRouter(),
     { state, setState } = useProtoState(),
     { openOp, openedId } = useOps();
@@ -344,7 +344,7 @@ export default function Users({ system = false }: { system?: boolean } = {}) {
   return (
     <>
       <PageHeader
-        title={system ? "管理账号" : "用户管理"}
+        title="用户管理"
         desc="管理 TunnelDeck 本地账号。账号与设备证书分别管理。"
         actions={
           <>
@@ -356,7 +356,7 @@ export default function Users({ system = false }: { system?: boolean } = {}) {
               icon={<UserPlus size={15} />}
               onClick={() => setEdit(blank())}
             >
-              {system ? "创建本地账号" : "创建用户"}
+              创建用户
             </Button>
           </>
         }
