@@ -7,11 +7,10 @@ COPY . .
 RUN CGO_ENABLED=0 go build -o /out/tunneldeck-agent ./cmd/tunneldeck-agent
 
 FROM docker.m.daocloud.io/library/debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates curl && rm -rf /var/lib/apt/lists/*
+RUN curl -fsSL https://github.com/OpenVPN/easy-rsa/releases/download/v3.2.5/EasyRSA-3.2.5.tgz -o /tmp/easyrsa.tgz && tar xzf /tmp/easyrsa.tgz -C /usr/local && ln -s /usr/local/EasyRSA-3.2.5/easyrsa /usr/local/bin/easyrsa && rm /tmp/easyrsa.tgz
 RUN useradd --system --home-dir /var/lib/tunneldeck --create-home --shell /usr/sbin/nologin tunneldeck
 RUN mkdir -p /run/tunneldeck /var/lib/tunneldeck/ccd /usr/local/bin /etc/openvpn/easyrsa && chown -R tunneldeck:tunneldeck /run/tunneldeck /var/lib/tunneldeck /etc/openvpn
 COPY --from=build /out/tunneldeck-agent /app/tunneldeck-agent
-COPY scripts/mock-easyrsa /usr/local/bin/easyrsa
-RUN chmod +x /usr/local/bin/easyrsa
 USER tunneldeck
 ENTRYPOINT ["/app/tunneldeck-agent"]
