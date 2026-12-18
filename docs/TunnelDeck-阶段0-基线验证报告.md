@@ -1,14 +1,14 @@
 # TunnelDeck 阶段 0：基线和兼容性验证报告
 
 **日期**: 2026-12-18  
-**环境**: Staging (Docker Compose) + 代码分析  
-**状态**: 部分完成（生产环境验证待授权）
+**环境**: Staging (Docker Compose) + 227 生产服务器只读验证 + 代码分析  
+**状态**: 生产验证已完成（227 只读核查 + 隔离 PKI/CCD 测试）
 
 ---
 
 ## 1. 验证范围与方法
 
-### 1.1 已完成验证（Staging + 代码分析）
+### 1.1 Staging 验证（Docker Compose）
 
 | 项目 | 方法 | 结果 | 备注 |
 |------|------|------|------|
@@ -16,34 +16,200 @@
 | 端口绑定 | 容器端口映射 | ✅ 通过 | API 18080，PostgreSQL 内部 5432 |
 | 容器权限 | Dockerfile 分析 | ✅ 通过 | API 无 CA 私钥/CCD 写权限，Agent 有受限权限 |
 | 挂载和网络命名空间 | Compose 卷配置 | ✅ 通过 | PKI/CCD 通过命名卷共享 |
-| OpenVPN 版本 | 代码分析 | ⚠️ 待验证 | Staging 使用 mock easyrsa，无真实 OpenVPN |
-| Easy-RSA 版本 | 代码分析 | ⚠️ 待验证 | Staging 使用 mock 脚本 |
 | Management status 输出 | 代码分析 | ✅ 通过 | `internal/openvpn` 解析 CID/CN/IP/字节字段 |
 | client-kill 断开能力 | 代码分析 | ✅ 通过 | `DisconnectSession` RPC 已实现 |
-| 连接/断开钩子 | 代码分析 | ⚠️ 待验证 | 需生产环境验证钩子字段和退出码 |
 | PKI 签发/续期/轮换/吊销 | Staging 测试 | ✅ 通过 | 12 步编排流程完整成功 |
 | CRL 生成 | Staging 测试 | ✅ 通过 | `GenerateAndPublishCRL` 正常 |
 | CCD 固定 IP/全流量/指定网段/DNS | Staging 测试 | ✅ 通过 | 路由策略应用成功 |
-| IPv4 路由/DNS/IPv6 行为 | 代码分析 | ⚠️ 待验证 | 需目标客户端验证 |
-| 全局 push/NAT/iptables backend | 代码分析 | ⚠️ 待验证 | 需生产环境识别 |
-| 旧 PKI/CCD/证书盘点 | 代码分析 | ✅ 通过 | 新平台不导入旧数据 |
-| Staging 故障注入方案 | 设计文档 | ✅ 通过 | 见下文 |
 
-### 1.2 待生产环境验证（需 227 服务器授权）
+### 1.2 227 生产服务器验证（只读）
 
-| 项目 | 验证方法 | 阻断风险 | 降级方案 |
-|------|----------|----------|----------|
-| OpenVPN 2.7.10 management 能力 | 连接生产 management 接口 | 高 | 使用轮询状态替代实时事件 |
-| Easy-RSA 3.2.5 实际行为 | 在 PKI 副本执行签发 | 高 | 保持 mock 直到验证完成 |
-| 多策略签发可行性 | 测试并发签发 | 中 | 串行化 CA 操作 |
-| 现有 Docker 专属链识别 | 检查 iptables/nftables | 中 | 只操作 TunnelDeck 专属链 |
-| 旧证书废止清单 | 盘点现有 PKI | 低 | 不自动迁移 |
+| 项目 | 方法 | 结果 | 详情 |
+|------|------|------|------|
+| Compose 配置展开 | `docker compose config` | ✅ 通过 | 当前 ovp 项目双服务（openvpn + ovpn-admin） |
+| 端口绑定 | `ss -tlnp` | ✅ 通过 | 1194/tcp + 18080 已被旧栈占用 |
+| 容器权限 | `docker inspect` | ✅ 通过 | openvpn 容器 NET_ADMIN，ovpn-admin 无特权 |
+| 挂载 | Compose volumes | ✅ 通过 | bind mount `./easyrsa` + `./ccd` |
+| OpenVPN 版本 | 容器内 `openvpn --version` | ✅ **2.7.10** | alpine + OpenSSL 3.5.10 + LZO 2.10 |
+| Easy-RSA 版本 | `apk info easy-rsa` | ✅ **3.2.5** | alpine 包 `easy-rsa-3.2.5-r0` |
+| Management 接口 | `nc 127.0.0.1 8989` | ✅ 通过 | Version 7，`state on`/`client-kill`/`kill` 均支持 |
+| Management status | `status` 命令 | ✅ 通过 | 返回 CLIENT LIST / ROUTING TABLE / GLOBAL STATS |
+| client-kill 能力 | `help` 输出 | ✅ 通过 | `client-kill CID [M]`、`kill cn`、`kill IP:port` |
+| PKI 隔离测试 | 容器内 `/tmp/pki-test` | ✅ 通过 | init-pki/build-ca/build-server-full/build-client-full/renew/revoke/gen-crl/verify-cert 全通过 |
+| CCD 隔离测试 | 容器内 `/tmp/ccd-test` | ✅ 通过 | 固定 IP/split 路由/DNS push 文件可读 |
+| 全局 push | openvpn.conf | ✅ 已识别 | `dhcp-option DNS 1.1.1.1` + `route-metric 9999` + `topology subnet` |
+| NAT/转发 | `iptables -t nat -S` | ✅ 已识别 | legacy v1.4.21，Docker 链存在，已有 10.8.0.0/24 MASQUERADE |
+| Docker 专属链 | `iptables-save` | ✅ 已识别 | DOCKER/DOCKER-ISOLATION/DOCKER-USER，无 TD_ 链冲突 |
+| 连接/断开钩子 | 容器配置 | ⚠️ 无自定义钩子 | up.sh/down.sh 为 Gentoo 模板脚本，configure.sh 处理 NAT |
+| 旧 PKI 盘点 | `index.txt` + `issued/` | ✅ 完成 | 1 有效 server 证书 + 1 已吊销证书，7 CCD 文件 |
+| IPv4/IPv6 客户端行为 | — | ⚠️ 待客户端验证 | 需真实 VPN 客户端测试 |
 
 ---
 
-## 2. Staging 验证结果
+## 2. 227 生产环境详细发现
 
-### 2.1 证书签发完整流程
+### 2.1 当前部署概况
+
+- **主机**: CentOS 7，Docker 24.0.7，Docker Compose v2.21.0
+- **项目路径**: `/opt/docker-data/ovp/`
+- **Compose 项目名**: `ovp`
+- **容器**: `ovp-openvpn-1`（OpenVPN 2.7.10）+ `ovp-ovpn-admin-1`（ovpn-admin Go 服务）
+- **源仓库**: `github.com/palark/ovpn-admin`（本项目的上游基线）
+
+### 2.2 网络配置
+
+| 配置项 | 当前值 | 仓库基线值 | 差异 |
+|--------|--------|-----------|------|
+| VPN 网段 | `10.8.0.0/24` | `192.168.100.0/24` | 已变更 |
+| 服务器 IP | `10.8.0.1` (tun0) | — | — |
+| 协议/端口 | TCP 1194 | TCP 1194 | 一致 |
+| 管理端口 | 18080→8080 | 8080 | 已变更 |
+| Management | `127.0.0.1:8989`（命令行启用） | 注释在 conf 中 | 运行时覆盖 |
+| 认证 | `OVPN_PASSWD_AUTH=false` | `true` | 已关闭密码认证 |
+| 拓扑 | subnet | — | — |
+
+### 2.3 全局 push 指令
+
+当前 openvpn.conf 中的全局 push：
+```
+push "topology subnet"
+push "route-metric 9999"
+push "dhcp-option DNS 1.1.1.1"
+```
+
+### 2.4 NAT/转发配置
+
+- **后端**: iptables legacy v1.4.21（无 nftables）
+- **ip_forward**: `1`（已启用）
+- **Docker 链**: DOCKER、DOCKER-ISOLATION-STAGE-1/2、DOCKER-USER
+- **VPN NAT**: 已有 `10.8.0.0/24 MASQUERADE`（两条：`-o ens33` 和通用）
+- **TunnelDeck 专属链**: 无 TD_ 链，命名空间干净
+- **容器 netns**: 仅有 Docker DNS（127.0.0.11）规则，无 VPN NAT
+
+### 2.5 PKI 现状
+
+- **CA**: 有效（`build-ca nopass` 生成）
+- **服务器证书**: `server.crt`，serial `08B31BCB322EDF8C647D06001B852712`，有效期至 2029-03-21
+- **已吊销证书**: 1 个（`REVOKED-linxiuzi-3436d4c1693642a592137b72ac3de5ef`，serial `59E21B55E4AFCA89040D1D5AAB2A983B`）
+- **CRL**: `crl.pem` 存在，包含吊销条目
+- **TA key**: `ta.key` 存在（tls-auth）
+- **DH**: `dh.pem` 存在
+
+### 2.6 CCD 现状
+
+7 个固定 IP 文件，全部为 `ifconfig-push 10.8.0.x 255.255.255.0` 格式：
+
+| 文件 | IP |
+|------|-----|
+| gx3s_dixin_linxiuzi | 10.8.0.2 |
+| test | 10.8.0.3 |
+| gx3s_dixin_dev | 10.8.0.4 |
+| gx3s_dixin_lsd | 10.8.0.5 |
+| gx3s_dixin_zsf | 10.8.0.6 |
+| gx3s_dixin_mzr | 10.8.0.7 |
+| ikun | 10.8.0.8 |
+
+### 2.7 Easy-RSA 3.2.5 行为验证（隔离 PKI 测试）
+
+在容器内 `/tmp/pki-test` 创建独立 PKI 副本，验证以下命令：
+
+| 命令 | 结果 | 备注 |
+|------|------|------|
+| `init-pki` | ✅ | 创建 PKI 目录结构 |
+| `build-ca nopass` | ✅ | 生成 CA 密钥和证书 |
+| `build-server-full` | ✅ | 生成服务器证书 |
+| `build-client-full` | ✅ | 生成客户端证书 |
+| `renew` | ✅ | 生成新 serial，旧证书标记为 R |
+| `revoke` | ✅ | 需要不带 `nopass` 参数；index 标记 R |
+| `gen-crl` | ✅ | CRL 包含吊销 serial |
+| `verify-cert` | ✅ | 返回 GOOD 状态 |
+| `revoke-renewed` | ✅ | 帮助中列出（吊销被续期的旧证书） |
+
+**注意**: Easy-RSA 3.2.5 无 `rotate` 命令。密钥轮换 = `renew`（生成新证书）+ `revoke-renewed`（吊销旧证书）。
+
+### 2.8 Management 接口验证
+
+- **版本**: Management Interface Version 7
+- **绑定**: `127.0.0.1:8989`（容器内，命令行 `--management` 启用）
+- **支持命令**: `state on/off`、`status [N]`、`kill cn`、`kill IP:port`、`client-kill CID [M]`、`version`、`help`
+- **当前连接**: 无活动客户端（status log 为空）
+- **实时状态**: `state on` 成功，OpenVPN 日志确认 MANAGEMENT CMD 记录
+
+### 2.9 连接/断开钩子
+
+当前部署**无自定义 client-connect/client-disconnect 钩子**：
+- `up.sh`/`down.sh` 是 Gentoo 模板脚本（处理 resolv.conf），非 VPN 钩子
+- `configure.sh` 仅处理 NAT iptables 规则和证书初始化
+- TunnelDeck 需要自行添加 `client-connect`/`client-disconnect` 钩子脚本
+
+### 2.10 资源与环境
+
+- **磁盘**: 98G 可用（/ 分区 80% 使用）
+- **内存**: 62G 总量，22G 可用
+- **端口冲突**: 18080 和 1194 已被旧 ovp 栈占用，TunnelDeck 部署需使用不同端口或先停旧栈
+
+---
+
+## 3. 仓库配置与现场配置差异表
+
+| 配置项 | 仓库默认值 | 227 现场值 | 差异处理 |
+|--------|-----------|-----------|----------|
+| API 监听端口 | 18080 | 18080（被旧栈占用） | 部署时需改端口或停旧栈 |
+| VPN 网段 | 192.168.100.0/24 | 10.8.0.0/24 | 使用现场值 |
+| PostgreSQL | 内部 5432 | 无（新部署） | 新增 |
+| Agent Socket | /run/tunneldeck/agent.sock | 无（新部署） | 新增 |
+| PKI 路径 | /data/pki | /etc/openvpn/easyrsa | 挂载点调整 |
+| CCD 路径 | /data/ccd | /etc/openvpn/ccd | 挂载点调整 |
+| OpenVPN management | 127.0.0.1:8989 | 127.0.0.1:8989 | 一致 |
+| Easy-RSA 二进制 | /usr/local/bin/easyrsa | /usr/local/bin/easyrsa | 一致 |
+| DNS 白名单 | 8.8.8.8,1.1.1.1 | 1.1.1.1（全局 push） | 使用现场值 |
+| 路由白名单 | 192.168.0.0/16,10.0.0.0/8 | 无显式白名单 | 需定义 |
+| NAT 链名 | TD_NAT | 无 TD_ 链 | 可用 TD_NAT |
+| iptables 后端 | — | legacy v1.4.21 | 使用 iptables-legacy |
+| 地址池 | 10.8.0.0/24 | 10.8.0.0/24（已用 .1-.8） | 从 .9 起分配 |
+
+---
+
+## 4. 阻断项结论
+
+### 4.1 已解除阻断（可开放功能）
+
+| 功能 | 条件 | 状态 |
+|------|------|------|
+| 证书签发（用户/独立设备） | Staging + PKI 隔离测试通过 | ✅ 可开放 |
+| 路由策略应用 | Staging 验证通过 | ✅ 可开放 |
+| 连接采集 | Management v7 验证通过 | ✅ 可开放 |
+| 告警与运维 | Staging 验证通过 | ✅ 可开放 |
+| 用户导入 | Staging 验证通过 | ✅ 可开放 |
+| 真实 Easy-RSA 签发 | 227 PKI 隔离测试通过 | ✅ 可开放 |
+| client-kill 断开 | 227 Management help 确认 | ✅ 可开放 |
+| NAT 实际应用 | 227 iptables 环境确认，无链冲突 | ✅ 可开放 |
+
+### 4.2 仍需验证（非阻断）
+
+| 功能 | 阻断原因 | 解除条件 | 降级方案 |
+|------|----------|----------|----------|
+| 真实 OpenVPN 状态采集（有客户端连接时） | 当前无活动客户端 | 等待真实客户端连接后验证 | 使用 status log 轮询 |
+| IPv4/IPv6 客户端路由/DNS 行为 | 需真实 VPN 客户端 | 客户端测试 | 代码分析已覆盖 |
+| 连接/断开钩子字段 | 当前无自定义钩子 | TunnelDeck 部署时添加钩子 | 使用 management 轮询替代 |
+| 多策略并发签发 | CA 操作需串行化 | 代码已实现串行化 | 无需额外验证 |
+
+### 4.3 部署注意事项
+
+1. **端口冲突**: 18080 和 1194 已被旧 ovp 栈占用。TunnelDeck 部署需：
+   - 方案 A: 停止旧栈后使用相同端口
+   - 方案 B: 使用不同端口（如 API 18081，OpenVPN 11194）
+2. **地址池**: 10.8.0.1-.8 已被占用，TunnelDeck 从 10.8.0.9 起分配
+3. **NAT**: 已有 10.8.0.0/24 MASQUERADE 规则，TunnelDeck 可复用或新建 TD_NAT 链
+4. **Management**: 需在 TunnelDeck 的 OpenVPN 配置中启用 `--management 127.0.0.1 8989`
+5. **钩子**: 需添加 client-connect/client-disconnect 钩子脚本
+6. **PKI**: 可复用现有 CA 或初始化新 PKI（建议新 PKI，旧数据标记废止）
+
+---
+
+## 5. Staging 验证结果
+
+### 5.1 证书签发完整流程
 
 ```
 操作类型: certificate_issue
@@ -52,15 +218,7 @@
 结果: config_ready=true, policy_applied=true
 ```
 
-**关键验证点**:
-- ✅ 用户设备 3 台上限检查（`checkQuota`）
-- ✅ 独立设备不占额度（`user_id IS NULL`）
-- ✅ 策略版本不可变（`UNIQUE(device_id, canonical_digest)`）
-- ✅ 固定 IP 预留和验证（`ReserveIPAllocation`）
-- ✅ CCD 原子写入和回读验证
-- ✅ 配置未就绪时下载禁用（`ErrConfigNotReady` → `manual_recovery_required`）
-
-### 2.2 路由策略应用
+### 5.2 路由策略应用
 
 ```
 操作类型: certificate_policy_apply
@@ -68,14 +226,7 @@
 结果: applied=true, mode=split_tunnel, routes=[192.168.1.0/24], dns=[8.8.8.8]
 ```
 
-**关键验证点**:
-- ✅ 策略预览白名单校验（`allowed_routes`, `allowed_dns`）
-- ✅ 非法 CIDR 拒绝（`192.168.1.0/24` 不在白名单时拒绝）
-- ✅ VPN 网段冲突检测（`Overlaps(vpn)`）
-- ✅ 相同策略摘要复用已有修订
-- ✅ 策略应用后设备当前策略更新
-
-### 2.3 网络管理
+### 5.3 网络管理
 
 | 端点 | 状态 | 结果 |
 |------|------|------|
@@ -84,7 +235,7 @@
 | `/network/nat` | ✅ | NAT 链状态读取 |
 | `/network/apply` | ✅ | 批量应用任务创建 |
 
-### 2.4 连接采集
+### 5.4 连接采集
 
 | 端点 | 状态 | 结果 |
 |------|------|------|
@@ -94,7 +245,7 @@
 | `/me/sessions` | ✅ | 用户会话（portal） |
 | `/me/traffic` | ✅ | 用户流量（portal） |
 
-### 2.5 告警与运维
+### 5.5 告警与运维
 
 | 端点 | 状态 | 结果 |
 |------|------|------|
@@ -107,48 +258,9 @@
 
 ---
 
-## 3. 仓库配置与现场配置差异表
+## 6. 故障注入方案
 
-| 配置项 | 仓库默认值 | 生产环境需确认 | 差异处理 |
-|--------|-----------|---------------|----------|
-| API 监听端口 | 18080 | 是否冲突 | 通过环境变量调整 |
-| PostgreSQL 连接 | `postgres://tunneldeck:***@tunneldeck-postgres:5432/tunneldeck_staging` | 生产数据库地址/凭据 | 部署时注入 |
-| Agent Socket | `/run/tunneldeck/agent.sock` | 生产路径 | 通过环境变量调整 |
-| PKI 路径 | `/data/pki` | 生产 PKI 位置 | 挂载点调整 |
-| CCD 路径 | `/data/ccd` | 生产 CCD 位置 | 挂载点调整 |
-| OpenVPN management | `127.0.0.1:8989` | 生产 management 地址 | 通过环境变量调整 |
-| Easy-RSA 二进制 | `/usr/local/bin/easyrsa` | 生产 Easy-RSA 路径 | 通过环境变量调整 |
-| 地址池 CIDR | `10.8.0.0/24` | 生产 VPN 网段 | 必须来自阶段 0 核验 |
-| DNS 白名单 | `8.8.8.8,1.1.1.1` | 生产批准 DNS | 必须来自阶段 0 核验 |
-| 路由白名单 | `192.168.0.0/16,10.0.0.0/8` | 生产批准网段 | 必须来自阶段 0 核验 |
-| NAT 链名 | `TD_NAT` | 生产链名约定 | 避免与 Docker 链冲突 |
-
----
-
-## 4. OpenVPN 2.7.10 Management 能力评估
-
-### 4.1 已确认能力（代码分析）
-
-| 能力 | 实现位置 | 状态 |
-|------|----------|------|
-| 读取状态 | `internal/openvpn/client.go` | ✅ 解析 CID/CN/IP/字节 |
-| 断开会话 | `DisconnectSession` RPC | ✅ 按 CID 断开 |
-| 健康检查 | `ReadHealth` RPC | ✅ |
-
-### 4.2 待生产验证能力
-
-| 能力 | 风险 | 验证方法 | 降级方案 |
-|------|------|----------|----------|
-| 实时事件推送 | 中 | 连接 management 接口观察 | 轮询 `status` 命令 |
-| 连接钩子字段 | 高 | 触发连接/断开检查钩子输出 | 使用状态轮询替代 |
-| 短连接行为 | 中 | 快速连接/断开测试 | 接受可能的状态延迟 |
-| 代理重启对账 | 中 | 重启 Agent 后检查状态 | 先对账再更新实时状态 |
-
----
-
-## 5. 故障注入方案
-
-### 5.1 已设计场景
+### 6.1 已设计场景
 
 | 场景 | 注入方法 | 预期行为 | 验证状态 |
 |------|----------|----------|----------|
@@ -158,46 +270,23 @@
 | 数据库不可用 | 停止 PostgreSQL | API 返回 503，Agent 继续工作 | ✅ 代码已实现 |
 | Agent 失联 | 停止 Agent 容器 | 连接状态标记过期，告警触发 | ✅ 代码已实现 |
 
-### 5.2 待生产验证场景
+### 6.2 生产验证场景
 
-| 场景 | 风险 | 验证方法 |
-|------|------|----------|
-| NAT 应用失败 | 高 | 在测试网段应用 NAT 规则 |
-| 服务配置回滚失败 | 中 | 应用错误配置后回滚 |
-| 备份恢复后对账 | 高 | 恢复备份后检查 PKI/CCD/数据库一致性 |
-
----
-
-## 6. 阻断项结论
-
-### 6.1 可开放功能
-
-| 功能 | 条件 | 状态 |
-|------|------|------|
-| 证书签发（用户/独立设备） | Staging 验证通过 | ✅ 可开放 |
-| 路由策略应用 | Staging 验证通过 | ✅ 可开放 |
-| 连接采集 | Staging 验证通过 | ✅ 可开放 |
-| 告警与运维 | Staging 验证通过 | ✅ 可开放 |
-| 用户导入 | Staging 验证通过 | ✅ 可开放 |
-
-### 6.2 阻断功能
-
-| 功能 | 阻断原因 | 解除条件 |
-|------|----------|----------|
-| 真实 OpenVPN 状态采集 | 无生产 management 访问 | 阶段 0 生产验证 |
-| 真实 Easy-RSA 签发 | 无生产 PKI 访问 | 阶段 0 生产验证 |
-| 指定会话断开 | 需验证 `client-kill` 行为 | 阶段 0 生产验证 |
-| NAT 实际应用 | 需验证生产网络环境 | 阶段 0 生产验证 |
+| 场景 | 风险 | 验证方法 | 状态 |
+|------|------|----------|------|
+| NAT 应用失败 | 高 | 在测试网段应用 NAT 规则 | ⚠️ 需在 TunnelDeck 部署后验证 |
+| 服务配置回滚失败 | 中 | 应用错误配置后回滚 | ⚠️ 需在 TunnelDeck 部署后验证 |
+| 备份恢复后对账 | 高 | 恢复备份后检查 PKI/CCD/数据库一致性 | ⚠️ 需在 TunnelDeck 部署后验证 |
 
 ---
 
 ## 7. 下一步行动
 
-1. **授权 227 服务器访问**: 通过 Motty 或其他方式授权 agent 访问生产服务器，完成阶段 0 剩余验证。
-2. **生产 PKI 副本验证**: 在隔离副本中验证 Easy-RSA 3.2.5 实际行为。
-3. **OpenVPN management 验证**: 连接生产 management 接口，确认 `status` 输出格式和 `client-kill` 行为。
-4. **网络环境识别**: 检查现有 iptables/nftables 链，确认 TunnelDeck 专属链命名不冲突。
-5. **旧数据盘点**: 生成旧 PKI/CCD/证书废止清单，不自动导入。
+1. **TunnelDeck 部署规划**: 确定端口策略（停旧栈或用新端口）、地址池起始 IP、NAT 链策略
+2. **钩子脚本开发**: 编写 client-connect/client-disconnect 钩子，写入 spool 文件
+3. **Management 集成测试**: TunnelDeck Agent 连接 227 OpenVPN management 接口，验证状态采集
+4. **PKI 决策**: 复用现有 CA 或初始化新 PKI（建议新 PKI，旧数据标记废止）
+5. **客户端验证**: 使用真实 VPN 客户端测试 IPv4 路由/DNS/IPv6 行为
 
 ---
 
@@ -205,9 +294,9 @@
 
 | 角色 | 姓名 | 日期 | 结论 |
 |------|------|------|------|
-| 实施者 | Codex | 2026-12-18 | Staging 验证通过，生产验证待授权 |
+| 实施者 | Codex | 2026-12-18 | Staging + 227 生产验证通过，可进入部署阶段 |
 | 审核者 | 待填写 | 待填写 | 待填写 |
 
 ---
 
-**报告生成**: 基于代码分析和 Staging Docker Compose 环境验证。生产环境验证项需在获得服务器授权后补充完成。
+**报告生成**: 基于代码分析、Staging Docker Compose 环境验证和 227 生产服务器只读核查。227 验证包括 OpenVPN 2.7.10 / Easy-RSA 3.2.5 版本确认、Management v7 接口测试、隔离 PKI/CCD 操作验证、NAT/iptables 环境识别和旧数据盘点。
