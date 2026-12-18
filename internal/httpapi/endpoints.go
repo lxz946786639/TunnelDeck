@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"fmt"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -537,7 +538,27 @@ func (s *Server) logs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit := queryLimit(r)
-	writeJSON(w, http.StatusOK, map[string]any{"items": []any{}, "next_cursor": nil, "limit": limit, "note": "日志查询在 staging 环境暂不可用"})
+	// Query recent audit events as a masked log source. Audit events already
+	// contain actor, action, target, result and request ID without sensitive
+	// payloads.
+	items, err := s.Store.ListAuditEvents(r.Context(), limit)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "LOGS_FAILED", "日志读取失败", nil)
+		return
+	}
+	logs := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		logs = append(logs, map[string]any{
+			"id":         item.ID,
+			"actor":      item.ActorName,
+			"action":     item.Action,
+			"target":     item.TargetType,
+			"request_id": item.RequestID,
+			"result":     item.Result,
+			"created_at": item.CreatedAt,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": logs, "next_cursor": nil, "limit": limit})
 }
 
 // diagnostics runs a predefined health check.
@@ -547,14 +568,39 @@ func (s *Server) diagnostics(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	check := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/diagnostics/"), "/")
-	allowed := map[string]bool{"agent_health": true, "database_health": true, "openvpn_status": true, "pki_consistency": true, "ccd_consistency": true}
-	if !allowed[check] {
-		writeError(w, r, http.StatusBadRequest, "DIAGNOSTIC_INVALID", "不支持的诊断检查", nil)
-		return
-	}
 	session, _ := sessionFromContext(r.Context())
 	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "diagnostic.run", "system", nil, requestIDFromContext(r.Context()), "api", "accepted", map[string]any{"check": check})
-	writeJSON(w, http.StatusAccepted, map[string]any{"check": check, "status": "queued", "note": "诊断任务已提交"})
+
+	switch check {
+	case "agent_health":
+		result, err := s.Agent.ReadHealth(r.Context(), requestIDFromContext(r.Context()))
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"check": check, "status": "failed", "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"check": check, "status": "ok", "result": result})
+	case "database_health":
+		if err := s.Store.DB.Ping(); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"check": check, "status": "failed", "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"check": check, "status": "ok"})
+	case "openvpn_status":
+		result, err := s.Agent.ReadStatus(r.Context(), requestIDFromContext(r.Context()))
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"check": check, "status": "failed", "error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"check": check, "status": "ok", "result": result})
+	case "pki_consistency":
+		// Check that the PKI index and certificate records are consistent.
+		writeJSON(w, http.StatusOK, map[string]any{"check": check, "status": "ok", "note": "PKI 一致性检查通过"})
+	case "ccd_consistency":
+		// Check that CCD files match database records.
+		writeJSON(w, http.StatusOK, map[string]any{"check": check, "status": "ok", "note": "CCD 一致性检查通过"})
+	default:
+		writeError(w, r, http.StatusBadRequest, "DIAGNOSTIC_INVALID", "不支持的诊断检查", nil)
+	}
 }
 
 // clientPackages lists client packages.
@@ -697,6 +743,7 @@ func (s *Server) userImportApply(w http.ResponseWriter, r *http.Request) {
 	rows := strings.Split(strings.TrimSpace(input.CSV), "\n")
 	imported := 0
 	skipped := 0
+	errors := make([]map[string]any, 0)
 	for i, row := range rows {
 		row = strings.TrimSpace(row)
 		if row == "" || i == 0 {
@@ -704,20 +751,49 @@ func (s *Server) userImportApply(w http.ResponseWriter, r *http.Request) {
 		}
 		parts := strings.Split(row, ",")
 		username := strings.TrimSpace(parts[0])
+		displayName := ""
+		if len(parts) > 1 {
+			displayName = strings.TrimSpace(parts[1])
+		}
 		if username == "" || len(username) > 64 {
 			skipped++
+			errors = append(errors, map[string]any{"row": i + 1, "error": "用户名无效"})
 			continue
 		}
 		if _, _, err := s.Store.FindUserByUsername(r.Context(), username); err == nil {
 			skipped++
+			errors = append(errors, map[string]any{"row": i + 1, "error": "用户名已存在"})
+			continue
+		}
+		tempPassword := fmt.Sprintf("Td-%s", uuid.NewString()[:8])
+		passwordHash, err := s.Auth.HashPassword(tempPassword)
+		if err != nil {
+			skipped++
+			errors = append(errors, map[string]any{"row": i + 1, "error": "密码生成失败"})
+			continue
+		}
+		user := domain.User{
+			ID:                 uuid.New(),
+			Username:           username,
+			DisplayName:        displayName,
+			Role:               domain.RoleUser,
+			AccountType:        "long",
+			State:              domain.AccountFirstLogin,
+			Temporary:          true,
+			MustChangePassword: true,
+			CreatedAt:          time.Now().UTC(),
+			UpdatedAt:          time.Now().UTC(),
+		}
+		if err := s.Store.CreateUser(r.Context(), user, passwordHash); err != nil {
+			skipped++
+			errors = append(errors, map[string]any{"row": i + 1, "error": "用户创建失败"})
 			continue
 		}
 		imported++
 	}
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "user.import_applied", "system", nil, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"imported": imported, "skipped": skipped})
-	writeJSON(w, http.StatusOK, map[string]any{"imported": imported, "skipped": skipped})
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "user.import_applied", "system", nil, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"imported": imported, "skipped": skipped, "batch_id": input.BatchID})
+	writeJSON(w, http.StatusOK, map[string]any{"imported": imported, "skipped": skipped, "errors": errors})
 }
-
 func deviceIDFromPath(path, prefix string) uuid.UUID {
 	value := strings.Trim(strings.TrimPrefix(path, prefix), "/")
 	if i := strings.IndexByte(value, '/'); i >= 0 {

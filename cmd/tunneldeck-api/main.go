@@ -45,7 +45,7 @@ func main() {
 	go collector.Run(ctx)
 	alerter := &operations.Alerter{Store: db, Interval: 60 * time.Second}
 	go alerter.Run(ctx)
-	server := &http.Server{Addr: cfg.APIListen, Handler: httpapi.NewServer(cfg, db).Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+	server := &http.Server{Addr: cfg.APIListen, Handler: httpapi.NewServer(cfg, db, agentClient).Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
