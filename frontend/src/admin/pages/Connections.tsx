@@ -20,6 +20,7 @@ import { useOps } from "../../state/ops";
 import { fmtBytes, fmtDateTime, fmtDuration, TZ_LABEL } from "../../lib/format";
 import { Filter, useInventory } from "../Inventory";
 import { scope, speed, type VpnRow } from "../vpn";
+import { applied, policyState, summary } from "../../state/policy";
 import TrafficStats from "./TrafficStats";
 
 const unknown = "待归属";
@@ -68,7 +69,13 @@ export default function Connections() {
   const live = rows.filter((c) => !c.endedAt),
     history = rows.filter((c) => c.endedAt);
   function owner(c: VpnRow) {
-    return users.find((u) => u.id === c.userId)?.login ?? unknown;
+    const linked = devices.find((d) => d.id === c.deviceId);
+    return linked && !linked.userId
+      ? "独立设备"
+      : (users.find((u) => u.id === c.userId)?.login ?? unknown);
+  }
+  function isIndependent(c: VpnRow) {
+    return !!devices.find((d) => d.id === c.deviceId && !d.userId);
   }
   function asset(c: VpnRow) {
     return devices.find((d) => d.id === c.deviceId)?.name ?? unknown;
@@ -89,6 +96,15 @@ export default function Connections() {
   });
   function deviceLabel(c: VpnRow) {
     return c.deviceId ? asset(c) + " / " + c.deviceId : unknown;
+  }
+  function strategy(c: VpnRow) {
+    const linked = devices.find((d) => d.id === c.deviceId);
+    if (!linked) return null;
+    return {
+      linked,
+      state: policyState(linked, sessions, stale),
+      summary: summary(applied(linked)),
+    };
   }
   function clear() {
     setUser("");
@@ -151,7 +167,13 @@ export default function Connections() {
       sortValue: owner,
       render: (c) => (
         <button onClick={() => show(c.id)} className="text-left font-medium text-brand">
-          {c.userId ? owner(c) : <Tag tone="warn">待归属</Tag>}
+          {isIndependent(c) ? (
+            <Tag tone="brand">独立设备</Tag>
+          ) : c.userId ? (
+            owner(c)
+          ) : (
+            <Tag tone="warn">待归属</Tag>
+          )}
           <span className={small + " font-normal"}>
             {c.id} · {c.client}
           </span>
@@ -168,6 +190,21 @@ export default function Connections() {
           <span className={small + " font-mono"}>{c.cn}</span>
         </>
       ),
+    },
+    {
+      key: "policy",
+      title: "路由策略",
+      render: (c) => {
+        const p = strategy(c);
+        return p ? (
+          <>
+            <Tag tone={p.state.tone}>{p.state.label}</Tag>
+            <span className={small}>{p.summary}</span>
+          </>
+        ) : (
+          <span className="text-ink-3">待核对</span>
+        );
+      },
     },
     {
       key: "ip",
@@ -441,6 +478,8 @@ export default function Connections() {
                     <Link className="text-brand" to={"/admin/users?id=" + session.userId}>
                       {owner(session)}
                     </Link>
+                  ) : strategy(session)?.linked && !strategy(session)!.linked.userId ? (
+                    <Tag tone="brand">独立设备</Tag>
                   ) : (
                     unknown
                   ),
@@ -456,6 +495,19 @@ export default function Connections() {
                   ),
                 },
                 { label: "证书 CN", value: session.cn },
+                {
+                  label: "路由策略",
+                  value: strategy(session) ? (
+                    <>
+                      <Tag tone={strategy(session)!.state.tone}>
+                        {strategy(session)!.state.label}
+                      </Tag>{" "}
+                      · {strategy(session)!.summary}
+                    </>
+                  ) : (
+                    "待核对"
+                  ),
+                },
                 { label: "来源 IP", value: session.sourceAddr },
                 { label: "VPN IP（演示）", value: session.vpn },
                 { label: "开始时间", value: fmtDateTime(session.startedAt, true) },
@@ -490,8 +542,23 @@ export default function Connections() {
             {realtime && session.userId && check(scope(sessions, session)) && (
               <Banner tone="warn">{check(scope(sessions, session))}</Banner>
             )}
-            {!session.userId && (
-              <Banner tone="warn">未找到明确的证书与设备映射，保留为待归属。</Banner>
+            {!session.userId &&
+              (strategy(session)?.linked && !strategy(session)!.linked.userId ? (
+                <Banner tone="neutral">该连接来自独立设备，仅管理员可管理，不关联本地用户。</Banner>
+              ) : (
+                <Banner tone="warn">未找到明确的证书与设备映射，保留为待归属。</Banner>
+              ))}
+            {realtime && strategy(session)?.state.label === "已应用，待重连" && (
+              <Banner
+                tone="warn"
+                action={
+                  <Link className="text-brand" to={`/admin/devices?id=${session.deviceId}`}>
+                    查看设备策略
+                  </Link>
+                }
+              >
+                新策略已应用，但当前会话仍使用旧配置；请确认影响后断开并重新连接。
+              </Banner>
             )}
             {realtime && session.byCN && (
               <Banner tone="warn">此采集来源仅支持按 CN 断开，影响同一 CN 的全部连接。</Banner>
