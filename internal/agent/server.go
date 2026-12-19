@@ -322,7 +322,7 @@ func (s Server) applyNetworkConfig(request agentprotocol.Request) (any, error) {
 			return nil, fmt.Errorf("invalid DNS server %q", dns)
 		}
 	}
-	return map[string]any{"route_cidrs": payload.RouteCIDRs, "dns_servers": payload.DNSServers, "status": "validated", "note": "NAT chain management is configured by the deployment; structured validation passed"}, nil
+	return map[string]any{"route_cidrs": payload.RouteCIDRs, "dns_servers": payload.DNSServers, "status": "validated", "note": "host NAT is managed by the API through the one-shot natprobe collector; structured validation passed"}, nil
 }
 
 type serverConfigPayload struct {

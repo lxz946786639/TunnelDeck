@@ -2,17 +2,21 @@
 # API through the Docker Engine API; never started by `docker compose up`).
 #
 # alpine + iproute2 provides `ip`; bind-tools provides dig/nslookup for
-# diagnostic parity with the host tooling. The script is fixed and accepts no
-# arguments; see deploy/netprobe.sh.
+# diagnostic parity with the host tooling. iptables is required by the NAT
+# probe/applier (natprobe.sh); on CentOS 7 hosts the alpine legacy backend is
+# used via iptables-legacy. Scripts are fixed and accept no environment
+# variables that influence behaviour; see deploy/netprobe.sh and
+# deploy/natprobe.sh.
 FROM docker.m.daocloud.io/library/alpine:3.20
 
-RUN apk add --no-cache iproute2 bind-tools ca-certificates
+RUN apk add --no-cache iproute2 bind-tools ca-certificates iptables iptables-legacy
 
 COPY deploy/netprobe.sh /usr/local/bin/netprobe.sh
-RUN chmod 0755 /usr/local/bin/netprobe.sh
+COPY deploy/natprobe.sh /usr/local/bin/natprobe.sh
+RUN chmod 0755 /usr/local/bin/netprobe.sh /usr/local/bin/natprobe.sh
 
-# Runs in the host network namespace; privileged only because reading the
-# host routing table via netlink in a host-network alpine container is
-# already available without caps — privileged is kept per the deployment
-# decision for kernel-route visibility across interfaces.
+# Runs in the host network namespace; privileged because both the read-only
+# route collector and the NAT applier need host kernel visibility (netlink
+# routes and iptables). The applier only ever touches the fixed TunnelDeck
+# chain; see deploy/natprobe.sh.
 ENTRYPOINT ["/bin/sh", "/usr/local/bin/netprobe.sh"]

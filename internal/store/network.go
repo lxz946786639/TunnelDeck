@@ -138,21 +138,44 @@ func (s *Store) PolicyUsageStats(ctx context.Context) (PolicyUsageSummary, error
 	return summary, err
 }
 
-// NATStatus reports the state of the TunnelDeck-managed NAT chain.
+// NATStatus reports the cached state of the TunnelDeck-managed NAT chain on
+// the host, as last observed by the one-shot natprobe collector.
 type NATStatus struct {
 	Chain          string     `json:"chain"`
 	Exists         bool       `json:"exists"`
 	ForwardEnabled bool       `json:"forward_enabled"`
-	UpdatedAt      *time.Time `json:"updated_at,omitempty"`
+	ProbedAt       *time.Time `json:"probed_at,omitempty"`
 }
 
-// SaveNATStatus records the current NAT chain state.
+// SaveNATStatus upserts the single cached NAT status row.
 func (s *Store) SaveNATStatus(ctx context.Context, status NATStatus) error {
 	_, err := s.DB.ExecContext(ctx, `
-		INSERT INTO network_config_revisions(id, version, values, diff, actual, state, created_by)
-		SELECT $1, COALESCE(MAX(version), 0) + 1, '{}'::jsonb, '[]'::jsonb, $2::jsonb, 'validated', NULL
-		FROM network_config_revisions`, uuid.New(), mustJSON(status))
+		INSERT INTO network_nat_status(id, chain, exists, forward_enabled, probed_at)
+		VALUES (1, $1, $2, $3, COALESCE($4, now()))
+		ON CONFLICT (id) DO UPDATE SET
+			chain = EXCLUDED.chain,
+			exists = EXCLUDED.exists,
+			forward_enabled = EXCLUDED.forward_enabled,
+			probed_at = EXCLUDED.probed_at`,
+		status.Chain, status.Exists, status.ForwardEnabled, status.ProbedAt)
 	return err
+}
+
+// LatestNATStatus returns the cached NAT status row, if any.
+func (s *Store) LatestNATStatus(ctx context.Context) (NATStatus, bool, error) {
+	var status NATStatus
+	var probedAt time.Time
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT chain, exists, forward_enabled, probed_at
+		FROM network_nat_status WHERE id = 1`).Scan(&status.Chain, &status.Exists, &status.ForwardEnabled, &probedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return NATStatus{}, false, nil
+	}
+	if err != nil {
+		return NATStatus{}, false, err
+	}
+	status.ProbedAt = &probedAt
+	return status, true, nil
 }
 
 func mustJSON(v any) []byte {

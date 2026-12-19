@@ -17,6 +17,7 @@ import (
 	"ovpn-admin/internal/auth"
 	"ovpn-admin/internal/config"
 	"ovpn-admin/internal/domain"
+	"ovpn-admin/internal/hostnat"
 	"ovpn-admin/internal/hostprobe"
 	"ovpn-admin/internal/operations"
 	"ovpn-admin/internal/store"
@@ -30,6 +31,10 @@ type Server struct {
 	// HostProbe orchestrates the one-shot netprobe collector; nil falls back
 	// to a collector built from Config.DockerSocket.
 	HostProbe hostprobe.Collector
+	// HostNAT orchestrates the one-shot natprobe collector (read-only probe
+	// and validated apply); nil falls back to a collector built from
+	// Config.DockerSocket.
+	HostNAT hostnat.Collector
 }
 
 func NewServer(cfg config.Config, db *store.Store, agent agentclient.Client) *Server {
@@ -90,6 +95,8 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/server/config/apply", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigApply)))
 	protected.Handle("/api/v1/server/config/rollback", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigRollback)))
 	protected.Handle("/api/v1/network/nat", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkNAT)))
+	protected.Handle("POST /api/v1/network/nat/probe", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkNATProbe)))
+	protected.Handle("POST /api/v1/network/nat/apply", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkNATApply)))
 	protected.Handle("/api/v1/network/apply", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkApply)))
 	protected.Handle("/api/v1/logs", requireRole(domain.RoleAdmin, http.HandlerFunc(s.logs)))
 	protected.Handle("/api/v1/diagnostics/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.diagnostics)))

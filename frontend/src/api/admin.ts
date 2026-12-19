@@ -230,8 +230,28 @@ export const applyServerConfig = (revisionId: string) =>
 export const rollbackServerConfig = () =>
   apiFetch<{ operation_id: string; operation: ApiOperation }>("/server/config/rollback", { method: "POST" })
 
-export type ApiNatStatus = { nat: { enabled: boolean; chain: string; forward_enabled: boolean } }
+export type ApiNatActual = {
+  exists: boolean
+  chain: string
+  forward_enabled: boolean
+  probed_at?: string | null
+  stale: boolean
+}
+export type ApiNatStatus = {
+  nat: {
+    enabled: boolean
+    chain: string
+    expected: { enabled: boolean; chain: string; forward_enabled: boolean }
+    actual: ApiNatActual
+  }
+}
 export const getNatStatus = () => apiFetch<ApiNatStatus>("/network/nat")
+export const probeHostNat = () =>
+  apiFetch<{ nat: ApiNatActual }>("/network/nat/probe", { method: "POST" })
+export const applyHostNat = () =>
+  apiFetch<{ operation_id: string; operation: ApiOperation }>("/network/nat/apply", {
+    method: "POST",
+  })
 export const applyNetworkDefaults = (deviceIds: string[]) =>
   apiFetch<{ operation_id: string; operation: ApiOperation }>("/network/apply", {
     method: "POST",

@@ -46,6 +46,7 @@ type Worker struct {
 	ServerConfigApply    *ServerConfigApplyExecutor
 	ServerConfigRollback *ServerConfigRollbackExecutor
 	NetworkApply         *NetworkApplyExecutor
+	NetworkNatApply      *NetworkNatApplyExecutor
 	BackupRestore        *BackupRestoreExecutor
 	ServiceRestart       *ServiceRestartExecutor
 	Poll                 time.Duration
@@ -82,6 +83,9 @@ func (w *Worker) execute(ctx context.Context, op domain.Operation, input json.Ra
 	}
 	if op.Type == "network_apply" && w.NetworkApply != nil {
 		return w.NetworkApply.Execute(ctx, op, input)
+	}
+	if op.Type == "network_nat_apply" && w.NetworkNatApply != nil {
+		return w.NetworkNatApply.Execute(ctx, op, input)
 	}
 	if op.Type == "backup_create" && w.BackupRestore != nil {
 		return w.BackupRestore.Execute(ctx, op, input)
@@ -247,7 +251,7 @@ func safeError(err error) string {
 
 func ValidateType(operationType string) error {
 	switch operationType {
-	case "agent_health", "agent_status", "certificate_issue", "certificate_renew", "certificate_rotate", "certificate_revoke", "crl_publish", "ccd_write", "ccd_read", "session_disconnect", "certificate_policy_apply", "server_config_apply", "server_config_rollback", "network_apply", "server_restart", "backup_create":
+	case "agent_health", "agent_status", "certificate_issue", "certificate_renew", "certificate_rotate", "certificate_revoke", "crl_publish", "ccd_write", "ccd_read", "session_disconnect", "certificate_policy_apply", "server_config_apply", "server_config_rollback", "network_apply", "network_nat_apply", "server_restart", "backup_create":
 		return nil
 	default:
 		return fmt.Errorf("unsupported operation type: %s", operationType)
