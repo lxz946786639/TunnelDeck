@@ -174,7 +174,7 @@ export function PolicyEditor({
       )}
       <Field
         label="DNS 推送"
-        hint="覆盖时至少选择一个服务端批准的 DNS 地址；继承时使用服务端默认 DNS。"
+        hint="覆盖时至少选择一个 DNS 地址；服务端配置了批准 DNS 范围时严格校验，留空则不限制。继承时使用服务端默认 DNS。"
       >
         <div className="space-y-2">
           <label className="flex items-center gap-2 text-sm">

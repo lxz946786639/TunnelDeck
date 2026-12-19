@@ -237,7 +237,7 @@ function NetworkPanel() {
             </Field>
             <Field
               label="批准路由范围（每行一个）"
-              hint="证书级策略只允许选择此范围内的网段"
+              hint="留空表示不限制；配置后证书级策略只允许选择此范围内的网段"
             >
               <textarea
                 className="min-h-24 w-full rounded-md border border-line-strong bg-surface px-2.5 py-2 font-mono text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
@@ -245,7 +245,7 @@ function NetworkPanel() {
                 onChange={(e) => setDefaults({ ...defaults, allowed_routes: cidrList(e.target.value) })}
               />
             </Field>
-            <Field label="批准 DNS 范围（每行一个）">
+            <Field label="批准 DNS 范围（每行一个）" hint="留空表示不限制；配置后严格校验 DNS 是否在此范围内">
               <textarea
                 className="min-h-16 w-full rounded-md border border-line-strong bg-surface px-2.5 py-2 font-mono text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
                 value={defaults.allowed_dns.join("\n")}
