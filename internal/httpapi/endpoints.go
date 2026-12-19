@@ -53,6 +53,14 @@ func (s *Server) deviceSub(w http.ResponseWriter, r *http.Request) {
 	switch parts[1] {
 
 	case "routing-policy":
+		// "routing-policy/preview" splits into parts[1]="routing-policy",
+		// parts[2]="preview"; dispatch the preview action here so it never
+		// falls through to adjustRoutingPolicy (which would create a real
+		// certificate_policy_apply operation).
+		if len(parts) > 2 && parts[2] == "preview" {
+			s.previewRoutingPolicy(w, r)
+			return
+		}
 
 		if r.Method == http.MethodGet {
 
@@ -71,10 +79,6 @@ func (s *Server) deviceSub(w http.ResponseWriter, r *http.Request) {
 		}
 
 		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
-
-	case "routing-policy/preview":
-
-		s.previewRoutingPolicy(w, r)
 
 	case "ip-allocation":
 
