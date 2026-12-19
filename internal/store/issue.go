@@ -152,7 +152,7 @@ func (s *Store) CreateCertificateRecord(ctx context.Context, in IssueCertificate
 		RETURNING id, device_id, common_name, serial, fingerprint, state, not_before, not_after,
 			issued_at, renewed_from_id, revoked_at, issued_policy_revision_id, config_ready, operation_id`,
 		id, in.DeviceID, in.CommonName, in.Serial, in.Fingerprint, in.NotBefore, in.NotAfter,
-		in.IssuedPolicyID, in.OperationID, in.RenewedFromID, metadata)
+		nilUUID(in.IssuedPolicyID), in.OperationID, in.RenewedFromID, metadata)
 	var cert domain.Certificate
 	var state string
 	if err := row.Scan(&cert.ID, &cert.DeviceID, &cert.CommonName, &cert.Serial, &cert.Fingerprint,
@@ -162,6 +162,15 @@ func (s *Store) CreateCertificateRecord(ctx context.Context, in IssueCertificate
 	}
 	cert.State = domain.CertificateState(state)
 	return cert, nil
+}
+
+// nilUUID maps the zero UUID to NULL so optional foreign-key columns are
+// never written with a dangling reference.
+func nilUUID(id uuid.UUID) any {
+	if id == uuid.Nil {
+		return nil
+	}
+	return id
 }
 
 // FindCertificateByCN returns the newest certificate row for a common name.

@@ -661,13 +661,14 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		UserID   *uuid.UUID           `json:"user_id"`
-		DeviceID *uuid.UUID           `json:"device_id"`
-		Name     string               `json:"name"`
-		Platform string               `json:"platform"`
-		Policy   domain.RoutingPolicy `json:"policy"`
-		FixedIP  string               `json:"fixed_ip"`
-		Purpose  string               `json:"purpose"`
+		UserID    *uuid.UUID           `json:"user_id"`
+		DeviceID  *uuid.UUID           `json:"device_id"`
+		Name      string               `json:"name"`
+		Platform  string               `json:"platform"`
+		Policy    domain.RoutingPolicy `json:"policy"`
+		FixedIP   string               `json:"fixed_ip"`
+		Purpose   string               `json:"purpose"`
+		RequestID *uuid.UUID           `json:"request_id"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
@@ -681,6 +682,21 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 	if purpose == "" {
 		purpose = string(domain.PurposeIssue)
 	}
+	// request_id 仅用于把一次性密码投递到对应的设备申请行；必须是
+	// 已通过且未揭示密码的申请，否则忽略（不影响签发本身）。
+	var requestID *uuid.UUID
+	if input.RequestID != nil {
+		if request, err := s.Store.FindDeviceRequest(r.Context(), *input.RequestID); err == nil && request.State == "approved" && request.PasswordRevealedAt == nil && request.VpnUsername == "" {
+			requestID = input.RequestID
+		}
+	}
+	// 未显式指定时，若该设备存在已通过且未投递密码的申请，自动关联，
+	// 使签发产生的密码能投递到用户的申请界面。
+	if requestID == nil && input.DeviceID != nil {
+		if pending, err := s.Store.FindPendingRevealRequest(r.Context(), *input.DeviceID); err == nil {
+			requestID = &pending.ID
+		}
+	}
 	commonName := "td-dev-" + uuid.NewString()[:8]
 	target := operations.IssueTarget{New: input.DeviceID == nil, UserID: input.UserID, Name: input.Name, Platform: input.Platform}
 	if input.DeviceID != nil {
@@ -693,6 +709,7 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 		FixedIP:    input.FixedIP,
 		ActorID:    &session.User.ID,
 		Device:     target,
+		RequestID:  requestID,
 	}
 	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if idempotencyKey == "" || len(idempotencyKey) > 200 {

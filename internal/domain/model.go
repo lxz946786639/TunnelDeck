@@ -188,6 +188,17 @@ type User struct {
 	UpdatedAt          time.Time    `json:"updated_at"`
 }
 
+// DeviceCertificateBrief is the latest certificate projection attached to
+// a device list row so the admin UI can act on the certificate (renew,
+// rotate, revoke) without an extra round trip per device.
+type DeviceCertificateBrief struct {
+	ID          uuid.UUID        `json:"id"`
+	Serial      string           `json:"serial"`
+	State       CertificateState `json:"state"`
+	NotAfter    *time.Time       `json:"not_after,omitempty"`
+	ConfigReady bool             `json:"config_ready"`
+}
+
 type Device struct {
 	ID             uuid.UUID   `json:"id"`
 	UserID         *uuid.UUID  `json:"user_id,omitempty"`
@@ -200,6 +211,11 @@ type Device struct {
 	LastSeenAt     *time.Time  `json:"last_seen_at,omitempty"`
 	CreatedAt      time.Time   `json:"created_at"`
 	PolicyRevision *uuid.UUID  `json:"policy_revision_id,omitempty"`
+	// Certificate carries the latest certificate projection for list rows.
+	Certificate *DeviceCertificateBrief `json:"certificate,omitempty"`
+	// VpnCredential is the safe display state of the device VPN password
+	// credential. It never contains any password or hash material.
+	VpnCredential *VpnCredentialState `json:"vpn_credential,omitempty"`
 }
 
 type Operation struct {

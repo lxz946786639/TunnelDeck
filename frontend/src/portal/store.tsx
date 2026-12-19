@@ -9,7 +9,7 @@ import {
   renameMyDevice,
   submitDeviceRequest,
 } from "../api/portal";
-import type { ApiDevice, ApiDeviceCertificate, ApiSession, ApiTrafficSummary } from "../api/types";
+import type { ApiDevice, ApiDeviceCertificate, ApiOneTimeCredential, ApiSession, ApiTrafficSummary } from "../api/types";
 
 export type PortalConnection = {
   id: string;
@@ -34,6 +34,15 @@ export type PortalRequest = {
   reason: string;
   status: string;
   createdAt: string;
+  vpnUsername?: string;
+  passwordRevealedAt?: string;
+};
+
+// 一次性 VPN 凭据：仅在申请界面揭示一次，服务端随即清空明文。
+export type PortalOneTimeCredential = {
+  requestId: string;
+  vpnUsername: string;
+  vpnPassword: string;
 };
 
 export type PortalDevice = ApiDevice & {
@@ -53,6 +62,7 @@ type PersonalData = {
   devices: PortalDevice[];
   sessions: PortalConnection[];
   requests: PortalRequest[];
+  oneTimeCredentials: PortalOneTimeCredential[];
   traffic: ApiTrafficSummary | null;
   stale: boolean;
   error: string;
@@ -71,6 +81,7 @@ function usePersonalData(session: Session): PersonalData {
   const [devices, setDevices] = useState<PortalDevice[]>([]);
   const [sessions, setSessions] = useState<PortalConnection[]>([]);
   const [requests, setRequests] = useState<PortalRequest[]>([]);
+  const [oneTimeCredentials, setOneTimeCredentials] = useState<PortalOneTimeCredential[]>([]);
   const [traffic, setTraffic] = useState<ApiTrafficSummary | null>(null);
   const [sample, setSample] = useState(() => new Date().toISOString());
   const [stale, setStale] = useState(true);
@@ -141,8 +152,19 @@ function usePersonalData(session: Session): PersonalData {
         reason: item.reason,
         status: item.state,
         createdAt: item.created_at,
+        vpnUsername: item.vpn_username,
+        passwordRevealedAt: item.password_revealed_at,
       })),
     );
+    // 一次性凭据：服务端在响应中返回本次揭示的明文（每个申请仅一次）。
+    const creds = (requestResult as { credentials?: ApiOneTimeCredential[] }).credentials;
+    if (Array.isArray(creds) && creds.length > 0) {
+      setOneTimeCredentials((prev) => {
+        const known = new Set(prev.map((c) => c.requestId));
+        const fresh = creds.filter((c) => !known.has(c.request_id));
+        return [...prev, ...fresh.map((c) => ({ requestId: c.request_id, vpnUsername: c.vpn_username, vpnPassword: c.vpn_password }))];
+      });
+    }
     setTraffic(trafficResult.summary);
     setSample(new Date().toISOString());
     setStale(false);
@@ -189,8 +211,8 @@ function usePersonalData(session: Session): PersonalData {
   };
 
   return useMemo(
-    () => ({ sample, devices, sessions, requests, traffic, stale, error, refresh, renameDevice, addRequest }),
-    [sample, devices, sessions, requests, traffic, stale, error],
+    () => ({ sample, devices, sessions, requests, oneTimeCredentials, traffic, stale, error, refresh, renameDevice, addRequest }),
+    [sample, devices, sessions, requests, oneTimeCredentials, traffic, stale, error],
   );
 }
 

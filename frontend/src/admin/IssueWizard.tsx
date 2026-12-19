@@ -361,7 +361,19 @@ export default function IssueWizard({
                 </div>
                 {operation.error_message && <Banner tone="bad">{operation.error_message}</Banner>}
                 {terminal && opState === "succeeded" && (
-                  <Banner tone="ok">证书已签发，设备配置已就绪。可在设备页下载配置。</Banner>
+                  <Banner tone="ok">
+                    证书已签发，设备配置已就绪。可在设备页下载配置。
+                    {Boolean(
+                      operation.result &&
+                        typeof operation.result === "object" &&
+                        "vpn_username" in operation.result &&
+                        (operation.result as { vpn_username?: string }).vpn_username !== undefined,
+                    ) && (
+                      <span className="mt-1 block text-xs">
+                        VPN 密码已自动生成：用户设备申请审批通过后，用户可在申请界面一次性获取；其他情况请由管理员在设备详情中重置后转告用户。
+                      </span>
+                    )}
+                  </Banner>
                 )}
                 {terminal && opState !== "succeeded" && (
                   <Banner tone="warn">任务未成功完成，请在运维管理中查看任务详情与步骤记录。</Banner>

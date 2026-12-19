@@ -39,6 +39,7 @@ export type Asset = {
   userId: string;
   name: string;
   platform: string;
+  certificateId?: string;
   certCN: string;
   certSerial: string;
   certStatus: CertStatus;
@@ -51,6 +52,8 @@ export type Asset = {
   failed: boolean;
   disconnected: boolean;
   memo: string;
+  vpnUsername?: string;
+  vpnCredentialState?: string;
 };
 
 export const now = () => new Date().toISOString();
@@ -81,24 +84,52 @@ function mapUser(user: ApiUser): Account {
   };
 }
 
+const CERT_STATUS_MAP: Record<string, CertStatus> = {
+  pending: "pending",
+  valid: "valid",
+  expiring: "expiring",
+  expired: "expired",
+  revoking: "revoking",
+  revoked: "revoked",
+  failed: "pending",
+};
+
 function mapDevice(device: ApiDevice): Asset {
+  const cert = device.certificate;
+  const certStatus: CertStatus = cert
+    ? (CERT_STATUS_MAP[cert.state] ?? "pending")
+    : device.config_ready
+      ? "valid"
+      : "pending";
+  const cred = device.vpn_credential;
   return {
     id: device.id,
     userId: device.user_id || "",
     name: device.name,
     platform: device.platform,
+    certificateId: cert?.id,
     certCN: device.current_cn || "",
-    certSerial: "",
-    certStatus: device.config_ready ? "valid" : "pending",
+    certSerial: cert?.serial || "",
+    certStatus,
     notBefore: device.created_at,
-    notAfter: "",
+    notAfter: cert?.not_after || "",
     fixedIp: null,
     lastSeenAt: device.last_seen_at,
-    configReady: device.config_ready,
-    unissued: !device.current_cn,
+    configReady: cert ? cert.config_ready : device.config_ready,
+    unissued: !device.current_cn && !cert,
     failed: device.state === "failed",
     disconnected: device.state !== "active",
     memo: device.note,
+    vpnUsername: cred?.username,
+    vpnCredentialState: cred
+      ? cred.locked
+        ? "locked"
+        : !cred.enabled
+          ? "disabled"
+          : cred.must_reset
+            ? "must_reset"
+            : "ready"
+      : undefined,
   };
 }
 

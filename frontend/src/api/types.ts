@@ -14,6 +14,14 @@ export type ApiUser = {
   updated_at: string
 }
 
+export type ApiDeviceCertificateBrief = {
+  id: string
+  serial: string
+  state: string
+  not_after?: string
+  config_ready: boolean
+}
+
 export type ApiDevice = {
   id: string
   user_id?: string
@@ -26,6 +34,8 @@ export type ApiDevice = {
   last_seen_at?: string
   created_at: string
   policy_revision_id?: string
+  certificate?: ApiDeviceCertificateBrief
+  vpn_credential?: ApiVpnCredential
 }
 
 export type ApiAuditEvent = {
@@ -189,6 +199,15 @@ export type ApiDeviceRequest = {
   reviewed_by?: string
   reviewed_at?: string
   created_at: string
+  vpn_username?: string
+  password_revealed_at?: string
+}
+
+// 一次性凭据：仅在申请界面揭示一次，之后服务端即清空明文。
+export type ApiOneTimeCredential = {
+  request_id: string
+  vpn_username: string
+  vpn_password: string
 }
 
 export type ApiClientPackage = {

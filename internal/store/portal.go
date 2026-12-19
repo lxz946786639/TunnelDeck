@@ -25,6 +25,15 @@ type DeviceRequest struct {
 	ReviewedBy *uuid.UUID `json:"reviewed_by,omitempty"`
 	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
+	// VpnUsername is the device VPN credential username delivered to the
+	// applicant after approval. It is not secret.
+	VpnUsername string `json:"vpn_username,omitempty"`
+	// VpnPasswordPlain is the one-time plaintext password. It is written by
+	// the issuance orchestrator, returned exactly once through
+	// RevealRequestPassword and then cleared. Never logged or audited.
+	VpnPasswordPlain string `json:"-"`
+	// PasswordRevealedAt marks that the one-time password has been revealed.
+	PasswordRevealedAt *time.Time `json:"password_revealed_at,omitempty"`
 }
 
 // CreateDeviceRequest stores a portal-submitted device request.
@@ -42,7 +51,8 @@ func (s *Store) ListDeviceRequests(ctx context.Context, userID *uuid.UUID, limit
 		limit = 50
 	}
 	query := `
-		SELECT id, user_id, device_id, kind, device_name, platform, reason, state, reviewed_by, reviewed_at, created_at
+		SELECT id, user_id, device_id, kind, device_name, platform, reason, state, reviewed_by, reviewed_at, created_at,
+			vpn_username, vpn_password_plain, password_revealed_at
 		FROM device_requests`
 	args := make([]any, 0, 2)
 	if userID != nil {
@@ -59,7 +69,7 @@ func (s *Store) ListDeviceRequests(ctx context.Context, userID *uuid.UUID, limit
 	result := make([]DeviceRequest, 0)
 	for rows.Next() {
 		var req DeviceRequest
-		if err := rows.Scan(&req.ID, &req.UserID, &req.DeviceID, &req.Kind, &req.DeviceName, &req.Platform, &req.Reason, &req.State, &req.ReviewedBy, &req.ReviewedAt, &req.CreatedAt); err != nil {
+		if err := rows.Scan(&req.ID, &req.UserID, &req.DeviceID, &req.Kind, &req.DeviceName, &req.Platform, &req.Reason, &req.State, &req.ReviewedBy, &req.ReviewedAt, &req.CreatedAt, &req.VpnUsername, &req.VpnPasswordPlain, &req.PasswordRevealedAt); err != nil {
 			return nil, err
 		}
 		result = append(result, req)
@@ -136,6 +146,86 @@ func (s *Store) FindOwnedDevice(ctx context.Context, userID, deviceID uuid.UUID)
 	}
 	d.State = domain.DeviceState(state)
 	return d, nil
+}
+
+// FindDeviceRequest returns one device request by id, including the
+// one-time credential columns needed by the approval and reveal flows.
+func (s *Store) FindDeviceRequest(ctx context.Context, id uuid.UUID) (DeviceRequest, error) {
+	var req DeviceRequest
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT id, user_id, device_id, kind, device_name, platform, reason, state, reviewed_by, reviewed_at, created_at,
+			vpn_username, vpn_password_plain, password_revealed_at
+		FROM device_requests WHERE id = $1`, id).
+		Scan(&req.ID, &req.UserID, &req.DeviceID, &req.Kind, &req.DeviceName, &req.Platform, &req.Reason, &req.State, &req.ReviewedBy, &req.ReviewedAt, &req.CreatedAt, &req.VpnUsername, &req.VpnPasswordPlain, &req.PasswordRevealedAt)
+	return req, err
+}
+
+// FindPendingRevealRequest returns the approved request for a device whose
+// one-time password has not been delivered yet (no username written, not
+// revealed). It lets the admin manual-issuance path attach the credential
+// delivery to the matching request. sql.ErrNoRows when none matches.
+func (s *Store) FindPendingRevealRequest(ctx context.Context, deviceID uuid.UUID) (DeviceRequest, error) {
+	var req DeviceRequest
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT id, user_id, device_id, kind, device_name, platform, reason, state, reviewed_by, reviewed_at, created_at,
+			vpn_username, vpn_password_plain, password_revealed_at
+		FROM device_requests
+		WHERE device_id = $1 AND state = 'approved' AND password_revealed_at IS NULL AND vpn_username = ''
+		ORDER BY created_at DESC
+		LIMIT 1`, deviceID).
+		Scan(&req.ID, &req.UserID, &req.DeviceID, &req.Kind, &req.DeviceName, &req.Platform, &req.Reason, &req.State, &req.ReviewedBy, &req.ReviewedAt, &req.CreatedAt, &req.VpnUsername, &req.VpnPasswordPlain, &req.PasswordRevealedAt)
+	return req, err
+}
+
+// SetRequestDeviceID links an approved request to the device created or
+// selected for it during auto-issuance.
+func (s *Store) SetRequestDeviceID(ctx context.Context, id, deviceID uuid.UUID) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE device_requests SET device_id = $2 WHERE id = $1`, id, deviceID)
+	return err
+}
+
+// SetRequestVpnCredential stores the one-time delivery payload for an
+// approved request: the VPN username and the plaintext password. The
+// plaintext is cleared as soon as the user reveals it; the persistent
+// credential row keeps only the Argon2ID hash.
+func (s *Store) SetRequestVpnCredential(ctx context.Context, id uuid.UUID, username, passwordPlain string) error {
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE device_requests SET vpn_username = $2, vpn_password_plain = $3, password_revealed_at = NULL
+		WHERE id = $1`, id, username, passwordPlain)
+	return err
+}
+
+// RevealRequestPassword atomically delivers the one-time password: only the
+// first caller that finds password_revealed_at IS NULL receives the
+// plaintext. The row is locked (FOR UPDATE) so concurrent callers cannot both
+// read it, then the plaintext column is cleared and the reveal timestamp
+// stamped in the same transaction. Losers of the race get sql.ErrNoRows.
+func (s *Store) RevealRequestPassword(ctx context.Context, id uuid.UUID) (string, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var username, password string
+	err = tx.QueryRowContext(ctx, `
+		SELECT vpn_username, vpn_password_plain
+		FROM device_requests
+		WHERE id = $1 AND password_revealed_at IS NULL AND vpn_password_plain <> ''
+		FOR UPDATE`, id).
+		Scan(&username, &password)
+	if err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE device_requests
+		SET password_revealed_at = now(), vpn_password_plain = ''
+		WHERE id = $1`, id); err != nil {
+		return "", err
+	}
+	if err := tx.Commit(); err != nil {
+		return "", err
+	}
+	return password, nil
 }
 
 var errNotFound = errors.New("record not found")

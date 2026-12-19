@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 
 	"ovpn-admin/internal/agentclient"
+	"ovpn-admin/internal/auth"
 	"ovpn-admin/internal/domain"
 	"ovpn-admin/internal/store"
 )
@@ -28,6 +29,9 @@ type IssueInput struct {
 	Device      IssueTarget          `json:"device"`
 	RenewedFrom *string              `json:"renewed_from_cn,omitempty"`
 	Rotation    *string              `json:"rotation_from_cn,omitempty"`
+	// RequestID links the issuance to an approved device request so the
+	// generated one-time password can be delivered to the applicant.
+	RequestID *uuid.UUID `json:"request_id,omitempty"`
 }
 
 // IssueTarget selects device ownership at orchestration time.
@@ -72,6 +76,9 @@ var ErrConfigNotReady = errors.New("config not ready after certificate issuance"
 type CertificateIssuer struct {
 	Store *store.Store
 	Agent agentclient.Client
+	// Auth generates and verifies VPN password credentials. Issuance uses
+	// it to produce the one-time password at the end of a successful run.
+	Auth *auth.Service
 }
 
 var _ Executor = (*CertificateIssuer)(nil)
@@ -102,6 +109,12 @@ type issueState struct {
 	policy domain.PolicyRevision
 	cert   domain.Certificate
 	ip     string
+	// vpnUsername/vpnPassword carry the freshly generated credential.
+	// The plaintext lives only in memory and is written back to an approved
+	// device request row for one-time delivery; it never enters the
+	// operation result, logs or audits.
+	vpnUsername string
+	vpnPassword string
 }
 
 func validateIssueInput(in IssueInput) error {
@@ -176,14 +189,22 @@ func (st *issueState) run(ctx context.Context) (any, error) {
 		configReady = record.ConfigReady
 		st.cert = record
 	}
-	return map[string]any{
+	result := map[string]any{
 		"device_id":    st.device.ID,
 		"common_name":  st.cert.CommonName,
 		"serial":       st.cert.Serial,
 		"policy_id":    st.policy.ID,
 		"config_ready": configReady,
 		"fixed_ip":     st.ip,
-	}, nil
+	}
+	if st.vpnUsername != "" {
+		// Only the username is reported here. The plaintext password is
+		// delivered exclusively through the approved device request row and
+		// never enters the operation result, logs or audits.
+		result["vpn_username"] = st.vpnUsername
+		result["vpn_credential_generated"] = true
+	}
+	return result, nil
 }
 
 // runIssueSteps executes the PKI and CCD steps. A failure after the
@@ -537,16 +558,32 @@ func (st *issueState) enableDownload(ctx context.Context) (any, error) {
 	return map[string]any{"config_ready": true}, nil
 }
 
-// ensureVpnCredential creates or refreshes the device VPN credential after a
-// successful issuance. The credential starts with an unusable hash and
-// must_reset=true; no plaintext password is generated here. The plaintext
-// password is only produced by the administrative reset endpoint.
+// ensureVpnCredential generates the device VPN password after a successful
+// issuance. The credential row keeps only the Argon2ID hash; the plaintext
+// password is delivered exclusively through an approved device request row
+// (one-time reveal) and never enters the operation result, logs or audits.
+// When the issuance was not triggered by a device request, the plaintext is
+// dropped and the administrator must use the reset endpoint instead.
 func (st *issueState) ensureVpnCredential(ctx context.Context) (any, error) {
-	cred, err := st.issuer.Store.EnsureVpnCredential(ctx, st.device.ID)
-	if err != nil {
-		return nil, fmt.Errorf("vpn credential ensure failed: %w", err)
+	if st.issuer.Auth == nil {
+		return nil, errors.New("vpn credential service is not configured")
 	}
-	return map[string]any{"credential_id": cred.ID, "username": cred.Username, "must_reset": cred.MustReset}, nil
+	password, err := st.issuer.Auth.ResetVpnPassword(ctx, st.device.ID)
+	if err != nil {
+		return nil, fmt.Errorf("vpn credential generation failed: %w", err)
+	}
+	cred, err := st.issuer.Store.FindVpnCredentialByDevice(ctx, st.device.ID)
+	if err != nil {
+		return nil, fmt.Errorf("vpn credential lookup failed: %w", err)
+	}
+	st.vpnUsername = cred.Username
+	st.vpnPassword = password
+	if st.in.RequestID != nil {
+		if err := st.issuer.Store.SetRequestVpnCredential(ctx, *st.in.RequestID, cred.Username, password); err != nil {
+			return nil, fmt.Errorf("device request credential delivery failed: %w", err)
+		}
+	}
+	return map[string]any{"credential_id": cred.ID, "username": cred.Username, "must_reset": cred.MustReset, "request_delivery": st.in.RequestID != nil}, nil
 }
 
 func (st *issueState) writeAudit(ctx context.Context) (any, error) {
