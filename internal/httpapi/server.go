@@ -188,7 +188,10 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"user": session.User})
+	// The browser loses its in-memory CSRF token on every page reload. Re-issue
+	// it here (a GET, so CSRF does not apply) so subsequent writes succeed
+	// without forcing the user to log in again.
+	writeJSON(w, http.StatusOK, map[string]any{"user": session.User, "csrf_token": session.RawCSRFToken()})
 }
 
 type passwordRequest struct {
@@ -720,6 +723,10 @@ func (s *Server) networkDefaults(w http.ResponseWriter, r *http.Request) {
 		NATEnabled     bool     `json:"nat_enabled"`
 		NATChain       string   `json:"nat_chain"`
 		ForwardEnabled bool     `json:"forward_enabled"`
+		// UpdatedAt is echoed back by the frontend from the GET response. The
+		// decoder disallows unknown fields, so accept (and ignore) it to avoid
+		// rejecting an otherwise-valid save as INVALID_JSON.
+		UpdatedAt *time.Time `json:"updated_at"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return

@@ -10,7 +10,10 @@ export async function login(username: string, password: string) {
 }
 
 export async function currentUser() {
-  const result = await apiFetch<{ user: ApiUser }>("/me")
+  const result = await apiFetch<{ user: ApiUser; csrf_token?: string }>("/me")
+  // The backend re-issues the CSRF token on every /me so a page reload does not
+  // drop the in-memory token and cause CSRF failures on later writes.
+  if (result.csrf_token) setCsrfToken(result.csrf_token)
   return result.user
 }
 
