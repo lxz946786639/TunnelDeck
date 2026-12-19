@@ -6,6 +6,7 @@ import {
   CardHeader,
   DescList,
   Field,
+  Mono,
   PageHeader,
   Input,
   SearchInput,
@@ -13,6 +14,7 @@ import {
   Tabs,
 } from "../../ds/primitives";
 import { Banner, EmptyState } from "../../ds/feedback";
+import { Tag } from "../../ds/status";
 import { Cert, Filter, useInventory, type Account, type Asset } from "../Inventory";
 import { ConfirmDialog, Drawer, Modal } from "../../ds/overlay";
 import { DataTable, FilterBar } from "../../ds/table";
@@ -27,11 +29,15 @@ import {
   downloadDeviceProfile,
   getDeviceIPAllocation,
   getDeviceRoutingPolicy,
+  getDeviceVpnCredential,
   listDeviceRequests,
+  resetDeviceVpnPassword,
   restoreDevice,
   reviewDeviceRequest,
+  setDeviceVpnCredentialEnabled,
+  unlockDeviceVpnCredential,
 } from "../../api/admin";
-import type { ApiDeviceRequest, ApiPolicyRevision } from "../../api/types";
+import type { ApiDeviceRequest, ApiPolicyRevision, ApiVpnCredential } from "../../api/types";
 
 const platforms = ["Windows", "macOS", "Linux", "iOS", "Android"];
 const deviceKind = (p: string) => (["iOS", "Android"].includes(p) ? "移动设备" : "计算机");
@@ -55,10 +61,13 @@ export default function Devices() {
   const [issue, setIssue] = useState<IssuePreset | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState("");
-  const [createPlatform, setCreatePlatform] = useState("Linux");
+  const [createPlatform, setCreatePlatform] = useState("Windows");
   const [createUser, setCreateUser] = useState("");
   const [createNote, setCreateNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [credential, setCredential] = useState<ApiVpnCredential | null>(null);
+  const [oneTimePassword, setOneTimePassword] = useState<{ username: string; password: string } | null>(null);
+  const [credBusy, setCredBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirmRevoke, setConfirmRevoke] = useState<Asset>();
   const [confirmDisable, setConfirmDisable] = useState<Asset>();
@@ -86,17 +95,59 @@ export default function Devices() {
     setPolicyData(null);
     setIp(null);
     try {
-      const [policy, allocation] = await Promise.all([
+      const [policy, allocation, cred] = await Promise.all([
         getDeviceRoutingPolicy(d.id).catch(() => null),
         getDeviceIPAllocation(d.id).catch(() => null),
+        getDeviceVpnCredential(d.id).catch(() => null),
       ]);
       setPolicyData({ active: policy?.active_policy, revisions: policy?.revisions ?? [] });
       setIp(allocation);
+      setCredential(cred?.credential ?? null);
+      setOneTimePassword(null);
     } catch {
       /* 详情加载失败不阻塞展示 */
     }
   };
 
+  const doResetVpnPassword = async (d: Asset) => {
+    setCredBusy(true);
+    try {
+      const result = await resetDeviceVpnPassword(d.id);
+      setOneTimePassword({ username: result.username, password: result.password });
+      const cred = await getDeviceVpnCredential(d.id).catch(() => null);
+      setCredential(cred?.credential ?? null);
+    } catch {
+      /* 重置失败时保持现有状态 */
+    } finally {
+      setCredBusy(false);
+    }
+  };
+
+  const doToggleVpnCredential = async (d: Asset, enabled: boolean) => {
+    setCredBusy(true);
+    try {
+      await setDeviceVpnCredentialEnabled(d.id, enabled);
+      const cred = await getDeviceVpnCredential(d.id).catch(() => null);
+      setCredential(cred?.credential ?? null);
+    } catch {
+      /* 切换失败时保持现有状态 */
+    } finally {
+      setCredBusy(false);
+    }
+  };
+
+  const doUnlockVpnCredential = async (d: Asset) => {
+    setCredBusy(true);
+    try {
+      await unlockDeviceVpnCredential(d.id);
+      const cred = await getDeviceVpnCredential(d.id).catch(() => null);
+      setCredential(cred?.credential ?? null);
+    } catch {
+      /* 解锁失败时保持现有状态 */
+    } finally {
+      setCredBusy(false);
+    }
+  };
   const doCreate = async () => {
     if (busy || createName.trim().length < 2) return;
     setBusy(true);
@@ -362,7 +413,7 @@ export default function Devices() {
           <DescList
             items={[
               { label: "设备名称", value: detail.name },
-              { label: "平台", value: detail.platform + "（" + deviceKind(detail.platform) + "）" },
+              { label: <span className="inline-flex items-center gap-1.5">平台 <Tag tone="neutral">标签</Tag></span>, value: detail.platform + "（" + deviceKind(detail.platform) + "）" },
               { label: "归属", value: ownerName(detail, users) },
               { label: "证书 CN", value: detail.certCN || "—" },
               { label: "序列号", value: detail.certSerial || "—" },
@@ -396,7 +447,55 @@ export default function Devices() {
               </>
             )}
           </div>
-          <div className="mt-6 flex flex-wrap gap-2 border-t border-line pt-4">
+          <div className="mt-6 space-y-3 border-t border-line pt-4">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-medium">VPN 认证（用户名密码）</p>
+              {credential?.exists && (
+                <Tag tone={credential.enabled ? (credential.locked ? "bad" : credential.must_reset ? "warn" : "ok") : "unk"}>
+                  {credential.locked ? "已锁定" : credential.enabled ? (credential.must_reset ? "待重置" : "已启用") : "已禁用"}
+                </Tag>
+              )}
+            </div>
+            {credential?.exists ? (
+              <DescList
+                items={[
+                  { label: "VPN 用户名", value: <Mono>{credential.username}</Mono> },
+                  { label: "认证模式", value: credential.mode === "password" ? "用户名密码" : credential.mode },
+                  { label: "凭据状态", value: credential.enabled ? "已启用" : "已禁用" },
+                  { label: "必须重置", value: credential.must_reset ? "是（首次使用前需重置）" : "否" },
+                  { label: "锁定状态", value: credential.locked ? "已锁定" + (credential.locked_until ? "（至 " + fmtDateTime(credential.locked_until, true) + "）" : "") : "未锁定" },
+                  { label: "失败次数", value: String(credential.failed_attempts) },
+                  { label: "最近认证成功", value: credential.last_success_at ? fmtDateTime(credential.last_success_at, true) : "—" },
+                ]}
+              />
+            ) : (
+              <p className="text-sm text-ink-2">该设备尚未创建 VPN 凭据。签发证书后会自动创建，或联系管理员处理。</p>
+            )}
+            {oneTimePassword && (
+              <Banner tone="warn" title="一次性密码（仅本次显示，不会再次展示）">
+                <div className="space-y-1">
+                  <p>用户名：<Mono>{oneTimePassword.username}</Mono></p>
+                  <p>密码：<Mono>{oneTimePassword.password}</Mono></p>
+                  <p className="text-xs text-ink-3">请立即保存并转告用户；刷新或关闭后无法再次查看。</p>
+                </div>
+              </Banner>
+            )}
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" loading={credBusy} onClick={() => void doResetVpnPassword(detail)}>
+                {credential?.must_reset ? "生成初始密码" : "重置密码"}
+              </Button>
+              {credential?.exists && (
+                <Button size="sm" loading={credBusy} onClick={() => void doToggleVpnCredential(detail, !credential.enabled)}>
+                  {credential.enabled ? "禁用密码认证" : "启用密码认证"}
+                </Button>
+              )}
+              {credential?.exists && credential.locked && (
+                <Button size="sm" loading={credBusy} onClick={() => void doUnlockVpnCredential(detail)}>
+                  解锁
+                </Button>
+              )}
+            </div>
+          </div>          <div className="mt-6 flex flex-wrap gap-2 border-t border-line pt-4">
             <Button icon={<Download size={14} />} disabled={!detail.configReady} onClick={() => void doDownload(detail)}>
               下载配置
             </Button>
@@ -442,7 +541,7 @@ export default function Devices() {
           <Field label="设备名称" required>
             <Input value={createName} onChange={(e) => setCreateName(e.target.value)} placeholder="例如：办公笔记本" />
           </Field>
-          <Field label="平台">
+          <Field label={<span className="inline-flex items-center gap-1.5">平台 <Tag tone="neutral">标签</Tag></span>} hint="平台仅用于管理分类、筛选与审计，不限制证书使用；证书不能限制平台。">
             <Select value={createPlatform} onChange={(e) => setCreatePlatform(e.target.value)}>
               {platforms.map((p) => (
                 <option key={p} value={p}>

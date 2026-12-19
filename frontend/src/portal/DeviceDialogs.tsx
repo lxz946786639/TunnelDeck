@@ -4,6 +4,7 @@ import Contact from "./Contact";
 import { useState, useEffect } from "react";
 import { Download, ShieldAlert } from "lucide-react";
 import { Button, Checkbox, DescList, Field, Input, Mono, Select, Textarea } from "../ds/primitives";
+import { Tag } from "../ds/status";
 import { Modal, useToast } from "../ds/overlay";
 import { Banner } from "../ds/feedback";
 import { fmtDate } from "../lib/format";
@@ -121,7 +122,7 @@ export function DownloadDialog({ device, onClose }: { device: PortalDevice | nul
       {device && (
         <div className="space-y-4">
           <Banner tone="neutral">
-            配置文件包含本设备的客户端证书与私钥，仅限本人使用。下载会记录审计，不会在页面回显内容。
+            配置文件包含本设备的客户端证书与私钥，仅限本人使用。下载会记录审计，不会在页面回显内容。连接时需要输入 VPN 用户名密码（由管理员生成，不会写入配置文件）。
           </Banner>
           {error && (
             <Banner tone="bad" title="下载失败">
@@ -132,7 +133,7 @@ export function DownloadDialog({ device, onClose }: { device: PortalDevice | nul
             cols={1}
             items={[
               { label: "设备", value: device.name },
-              { label: "平台", value: device.platform },
+              { label: <span className="inline-flex items-center gap-1.5">平台 <Tag tone="neutral">标签</Tag></span>, value: device.platform },
               { label: "创建时间", value: fmtDate(device.created_at) },
             ]}
           />

@@ -52,7 +52,7 @@ export default function IssueWizard({
   const [deviceId, pick] = useState(preset.deviceId ?? "");
   const [uid, setUid] = useState("");
   const [name, setName] = useState("");
-  const [platform, setPlatform] = useState("Linux");
+  const [platform, setPlatform] = useState("Windows");
   const [memo, setMemo] = useState("");
   const [fixedIp, setFixedIp] = useState("");
   const [draft, setDraft] = useState<PolicyDraft>(() => draftFrom());
@@ -285,7 +285,7 @@ export default function IssueWizard({
                 <Field label="设备名称" required error={name.trim() && problem ? problem : null}>
                   <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：办公笔记本" />
                 </Field>
-                <Field label="平台">
+                <Field label={<span className="inline-flex items-center gap-1.5">平台 <Tag tone="neutral">标签</Tag></span>} hint="平台仅用于管理分类、筛选与审计，不限制证书使用；证书不能限制平台。">
                   <Select value={platform} onChange={(e) => setPlatform(e.target.value)}>
                     {platforms.map((p) => (
                       <option key={p} value={p}>

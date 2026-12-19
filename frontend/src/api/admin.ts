@@ -1,5 +1,5 @@
 import { apiFetch, getCsrfToken } from "./client"
-import type { ApiAuditEvent, ApiDevice, ApiUser, ApiDeviceRequest } from "./types"
+import type { ApiAuditEvent, ApiDevice, ApiUser, ApiDeviceRequest, ApiVpnCredential } from "./types"
 import type { ApiOperation } from "./types"
 export type { ApiOperation } from "./types"
 
@@ -56,6 +56,18 @@ export const disableDevice = (id: string) =>
 
 export const restoreDevice = (id: string) =>
   apiFetch<{ ok: boolean; state: string }>(`/devices/${id}/restore`, { method: "POST" })
+
+export const getDeviceVpnCredential = (id: string) =>
+  apiFetch<{ credential: ApiVpnCredential }>(`/devices/${id}/vpn-credential`)
+
+export const resetDeviceVpnPassword = (id: string) =>
+  apiFetch<{ ok: boolean; username: string; password: string }>(`/devices/${id}/vpn-credential/reset`, { method: "POST" })
+
+export const setDeviceVpnCredentialEnabled = (id: string, enabled: boolean) =>
+  apiFetch<{ ok: boolean }>(`/devices/${id}/vpn-credential/${enabled ? "enable" : "disable"}`, { method: "POST" })
+
+export const unlockDeviceVpnCredential = (id: string) =>
+  apiFetch<{ ok: boolean }>(`/devices/${id}/vpn-credential/unlock`, { method: "POST" })
 
 export type CreateOperationInput = {
   type: string

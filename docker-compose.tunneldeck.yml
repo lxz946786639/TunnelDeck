@@ -64,6 +64,7 @@ services:
       TUNNELDECK_CLIENT_PROFILE_CIPHER: AES-128-CBC
       TUNNELDECK_CLIENT_PROFILE_TOPOLOGY: subnet
       TUNNELDECK_DOCKER_SOCKET: /var/run/docker.sock
+      TUNNELDECK_VPN_AUTH_SHARED_SECRET: ${TUNNELDECK_VPN_AUTH_SHARED_SECRET:?set TUNNELDECK_VPN_AUTH_SHARED_SECRET in .env}
     ports:
       - "18084:18084"
     volumes:
@@ -86,6 +87,9 @@ services:
     image: tunneldeck-openvpn:local
     container_name: tunneldeck-openvpn
     restart: unless-stopped
+    environment:
+      TUNNELDECK_VPN_AUTH_SHARED_SECRET: ${TUNNELDECK_VPN_AUTH_SHARED_SECRET:?set TUNNELDECK_VPN_AUTH_SHARED_SECRET in .env}
+      TUNNELDECK_VPN_AUTH_URL: http://tunneldeck-api:18084/api/v1/openvpn/auth
     cap_add:
       - NET_ADMIN
     devices:

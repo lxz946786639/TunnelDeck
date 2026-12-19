@@ -3,15 +3,11 @@ package auth
 import (
 	"context"
 	"crypto/rand"
-	"errors"
-	"fmt"
 	"math/big"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-
-	"ovpn-admin/internal/config"
 	"ovpn-admin/internal/domain"
 )
 
@@ -96,7 +92,3 @@ func (s *Service) VerifyVpnAuth(ctx context.Context, username, password, commonN
 	}
 	return VpnAuthResult{DeviceID: cred.DeviceID.String(), Username: cred.Username}, nil
 }
-
-var _ = config.NewToken
-var _ = errors.New
-var _ = fmt.Sprintf

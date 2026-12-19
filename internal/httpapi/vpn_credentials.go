@@ -86,6 +86,35 @@ func (s *Server) deviceVpnCredentialAction(w http.ResponseWriter, r *http.Reques
 	}
 }
 
+// myDeviceVpnCredential returns the safe credential state for one device the
+// user owns. It never includes any password or hash material.
+func (s *Server) myDeviceVpnCredential(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	session, ok := sessionFromContext(r.Context())
+	if !ok {
+		writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
+		return
+	}
+	id, err := uuid.Parse(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/me/devices/"), "/"))
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "设备标识无效", nil)
+		return
+	}
+	device, err := s.Store.FindOwnedDevice(r.Context(), session.User.ID, id)
+	if err != nil {
+		writeError(w, r, http.StatusNotFound, "DEVICE_NOT_FOUND", "设备不存在或不属于当前账号", nil)
+		return
+	}
+	state := domain.VpnCredentialState{Exists: false, DeviceID: device.ID}
+	if cred, err := s.Store.FindVpnCredentialByDevice(r.Context(), id); err == nil {
+		state = cred.StateOf()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"credential": state})
+}
+
 func (s *Server) vpnCredentialGet(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/devices/"), "/"))
 	if err != nil {

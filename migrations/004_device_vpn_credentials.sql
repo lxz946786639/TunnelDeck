@@ -30,7 +30,7 @@ INSERT INTO device_vpn_credentials(id, device_id, username, password_hash, mode,
 SELECT
   gen_random_uuid(),
   d.id,
-  'vpn-' || replace(d.id::text, '-', ''),
+  'vpn-' || d.id::text,
   '$argon2id$v=19$m=65536,t=3,p=2$' ||
     encode(gen_random_bytes(16), 'base64') || '$' ||
     encode(gen_random_bytes(32), 'base64'),
