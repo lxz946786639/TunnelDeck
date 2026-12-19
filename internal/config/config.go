@@ -45,6 +45,9 @@ type Config struct {
 	VpnAuthSharedSecret string
 	VpnAuthFailLimit    int
 	VpnAuthLock         time.Duration
+	// ServerConfPath points at the OpenVPN server.conf used to seed the
+	// initial server config revision on first boot. Empty disables seeding.
+	ServerConfPath string
 	// Client profile deployment defaults.
 	ClientProfileRemoteHost string
 	ClientProfileRemotePort int
@@ -103,6 +106,7 @@ func load() Config {
 		VpnAuthSharedSecret:     os.Getenv("TUNNELDECK_VPN_AUTH_SHARED_SECRET"),
 		VpnAuthFailLimit:        envInt("TUNNELDECK_VPN_AUTH_FAIL_LIMIT", 5),
 		VpnAuthLock:             envDuration("TUNNELDECK_VPN_AUTH_LOCK", 15*time.Minute),
+		ServerConfPath:          env("TUNNELDECK_SERVER_CONF_PATH", ""),
 		ClientProfileRemoteHost: env("TUNNELDECK_CLIENT_PROFILE_REMOTE_HOST", ""),
 		ClientProfileRemotePort: envInt("TUNNELDECK_CLIENT_PROFILE_REMOTE_PORT", 0),
 		ClientProfileProtocol:   env("TUNNELDECK_CLIENT_PROFILE_PROTOCOL", ""),

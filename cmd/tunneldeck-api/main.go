@@ -14,6 +14,7 @@ import (
 	"ovpn-admin/internal/config"
 	"ovpn-admin/internal/httpapi"
 	"ovpn-admin/internal/operations"
+	"ovpn-admin/internal/serverconf"
 	"ovpn-admin/internal/store"
 )
 
@@ -34,6 +35,15 @@ func main() {
 	}
 	if err := (&auth.Service{Store: db, Config: cfg}).Bootstrap(ctx); err != nil {
 		log.Fatal(err)
+	}
+	if cfg.ServerConfPath != "" {
+		if values, err := serverconf.Parse(cfg.ServerConfPath); err != nil {
+			log.Printf("server config seed: parse %s failed: %v", cfg.ServerConfPath, err)
+		} else if seeded, err := db.SeedDefaultServerConfig(ctx, values); err != nil {
+			log.Printf("server config seed failed: %v", err)
+		} else if seeded {
+			log.Printf("server config: seeded initial revision from %s", cfg.ServerConfPath)
+		}
 	}
 	agentClient := agentclient.Client{Network: "unix", Address: cfg.AgentSocket, Timeout: 15 * time.Second}
 	worker := operations.NewWorker(db, operations.AgentExecutor{Agent: agentClient}, cfg.OperationPoll, cfg.OperationLease)

@@ -167,6 +167,30 @@ func (s *Store) FindServerConfigRevision(ctx context.Context, id uuid.UUID) (Ser
 	return rev, nil
 }
 
+// SeedDefaultServerConfig inserts an initial applied server config revision
+// when the table is empty. It is idempotent: once any revision exists the
+// call is a no-op, so restarting the API never creates duplicate versions.
+// The revision is attributed to the system (created_by NULL) and marked with
+// precheck source "server.conf" so it is distinguishable from manual edits.
+func (s *Store) SeedDefaultServerConfig(ctx context.Context, values map[string]any) (bool, error) {
+	var count int
+	if err := s.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM server_config_revisions").Scan(&count); err != nil {
+		return false, err
+	}
+	if count > 0 {
+		return false, nil
+	}
+	precheck := map[string]any{"status": "ok", "source": "server.conf"}
+	_, err := s.DB.ExecContext(ctx, `
+		INSERT INTO server_config_revisions(id, version, values, diff, precheck, state, previous_id, created_by, applied_at)
+		VALUES ($1, 1, $2, '[]'::jsonb, $3, 'applied', NULL, NULL, now())`,
+		uuid.New(), mustJSON(values), mustJSON(precheck))
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // MarkServerConfigApplied marks a revision as applied.
 func (s *Store) MarkServerConfigApplied(ctx context.Context, id uuid.UUID) error {
 	_, err := s.DB.ExecContext(ctx, `

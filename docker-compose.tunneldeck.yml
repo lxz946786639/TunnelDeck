@@ -63,6 +63,7 @@ services:
       TUNNELDECK_CLIENT_PROFILE_PROTOCOL: tcp
       TUNNELDECK_CLIENT_PROFILE_CIPHER: AES-128-CBC
       TUNNELDECK_CLIENT_PROFILE_TOPOLOGY: subnet
+      TUNNELDECK_SERVER_CONF_PATH: /etc/openvpn/server.conf
       TUNNELDECK_DOCKER_SOCKET: /var/run/docker.sock
       TUNNELDECK_VPN_AUTH_SHARED_SECRET: ${TUNNELDECK_VPN_AUTH_SHARED_SECRET:?set TUNNELDECK_VPN_AUTH_SHARED_SECRET in .env}
     ports:
@@ -74,6 +75,9 @@ services:
       # network probe (one-shot netprobe collector). No other code path may
       # touch it; see internal/hostprobe.
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      # Read-only server.conf so the API can seed the initial server config
+      # revision on first boot. Same file the openvpn service consumes.
+      - ./conf/server.conf:/etc/openvpn/server.conf:ro
     depends_on:
       tunneldeck-postgres:
         condition: service_healthy
