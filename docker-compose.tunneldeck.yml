@@ -63,11 +63,16 @@ services:
       TUNNELDECK_CLIENT_PROFILE_PROTOCOL: tcp
       TUNNELDECK_CLIENT_PROFILE_CIPHER: AES-128-CBC
       TUNNELDECK_CLIENT_PROFILE_TOPOLOGY: subnet
+      TUNNELDECK_DOCKER_SOCKET: /var/run/docker.sock
     ports:
       - "18084:18084"
     volumes:
       - tunneldeck-socket:/run/tunneldeck
       - tunneldeck-backups:/var/lib/tunneldeck/backups
+      # Read-only Docker Engine API socket: used exclusively by the host
+      # network probe (one-shot netprobe collector). No other code path may
+      # touch it; see internal/hostprobe.
+      - /var/run/docker.sock:/var/run/docker.sock:ro
     depends_on:
       tunneldeck-postgres:
         condition: service_healthy
@@ -96,6 +101,17 @@ services:
     depends_on:
       tunneldeck-agent:
         condition: service_started
+
+  # One-shot host network probe collector. Never started by `docker compose
+  # up` (profile-gated); the API creates/deletes this image's container on
+  # demand through the read-only Docker socket. The profile exists so
+  # `docker compose build tunneldeck-netprobe` can produce the image.
+  tunneldeck-netprobe:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.tunneldeck-netprobe
+    image: tunneldeck-netprobe:local
+    profiles: ["netprobe"]
 
 volumes:
   tunneldeck-pg:

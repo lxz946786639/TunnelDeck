@@ -25,7 +25,7 @@ import (
 	"ovpn-admin/internal/pki"
 )
 
-const controlDir = "/run/tunneldeck"
+var controlDir = "/run/tunneldeck"
 
 var safeName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 var agentStartTime = time.Now()
@@ -147,9 +147,30 @@ func (s Server) Handle(ctx context.Context, request agentprotocol.Request) (any,
 		return s.runDiagnostic(ctx, payload.Check)
 	case "RestartOpenVPN":
 		return s.restartOpenVPN(ctx)
+	case "ReadHostProbe":
+		return s.readHostProbe()
 	default:
 		return nil, fmt.Errorf("operation %s is not implemented", request.Operation)
 	}
+}
+
+// readHostProbe returns the most recent host network probe report written by
+// the one-shot netprobe collector into the shared /run/tunneldeck volume. The
+// agent only ever reads this fixed file; it never executes discovery itself.
+func (s Server) readHostProbe() (any, error) {
+	body, err := os.ReadFile(filepath.Join(controlDir, "netprobe.response"))
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]any{"exists": false}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var report map[string]any
+	if err := json.Unmarshal(body, &report); err != nil {
+		return nil, fmt.Errorf("host probe report is corrupted: %w", err)
+	}
+	report["exists"] = true
+	return report, nil
 }
 
 func (s Server) ccdFile(name string) (string, error) {
@@ -651,5 +672,3 @@ var (
 	_ = sort.Strings
 	_ = strconv.Itoa
 )
-
-

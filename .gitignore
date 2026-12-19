@@ -21,3 +21,6 @@ packrd/
 *.sln
 
 .gopath/
+
+# 本地交叉编译产物（部署用，不入库）
+.build/

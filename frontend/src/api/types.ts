@@ -140,6 +140,15 @@ export type ApiNetworkDefaults = {
   updated_at?: string
 }
 
+export type ApiHostProbeResult = {
+  exists: boolean
+  routes: string[]
+  dns: string[]
+  collected_at?: string
+  host_routes_sha256?: string
+  fresh: boolean
+}
+
 export type ApiPoolUsage = {
   pool_id: string
   name: string

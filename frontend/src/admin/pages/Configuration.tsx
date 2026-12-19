@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { RotateCcw, Save, Network, Server } from "lucide-react";
+import { RotateCcw, Save, Network, Server, Radar } from "lucide-react";
 import {
   Button,
   Card,
@@ -23,13 +23,15 @@ import {
   getPoolUsage,
   getNatStatus,
   applyNetworkDefaults,
+  discoverNetwork,
+  runNetworkDiscover,
   listServerConfigRevisions,
   previewServerConfig,
   applyServerConfig,
   rollbackServerConfig,
   type ApiServerConfigRevision,
 } from "../../api/admin";
-import type { ApiNetworkDefaults, ApiPoolUsage } from "../../api/types";
+import type { ApiNetworkDefaults, ApiPoolUsage, ApiHostProbeResult } from "../../api/types";
 
 const blankDefaults = (): ApiNetworkDefaults => ({
   route_cidrs: [],
@@ -40,6 +42,27 @@ const blankDefaults = (): ApiNetworkDefaults => ({
   nat_chain: "TunnelDeck",
   forward_enabled: false,
 });
+
+function stringList(value: unknown): string[] {
+  if (Array.isArray(value)) return value.filter((item): item is string => typeof item === "string");
+  if (typeof value === "string") return cidrList(value);
+  return [];
+}
+
+function normalizeDefaults(value: unknown): ApiNetworkDefaults {
+  const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const base = blankDefaults();
+  return {
+    route_cidrs: stringList(raw.route_cidrs),
+    dns_servers: stringList(raw.dns_servers),
+    allowed_routes: stringList(raw.allowed_routes),
+    allowed_dns: stringList(raw.allowed_dns),
+    nat_enabled: typeof raw.nat_enabled === "boolean" ? raw.nat_enabled : base.nat_enabled,
+    nat_chain: typeof raw.nat_chain === "string" ? raw.nat_chain : base.nat_chain,
+    forward_enabled: typeof raw.forward_enabled === "boolean" ? raw.forward_enabled : base.forward_enabled,
+    updated_at: typeof raw.updated_at === "string" ? raw.updated_at : undefined,
+  };
+}
 
 function cidrList(value: string): string[] {
   return value
@@ -59,6 +82,9 @@ function NetworkPanel() {
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
   const [applyOpen, setApplyOpen] = useState(false);
+  const [probe, setProbe] = useState<ApiHostProbeResult | null>(null);
+  const [probeBusy, setProbeBusy] = useState(false);
+  const [probeError, setProbeError] = useState("");
 
   const load = async () => {
     setLoading(true);
@@ -69,7 +95,7 @@ function NetworkPanel() {
         getPoolUsage().catch(() => null),
         getNatStatus().catch(() => null),
       ]);
-      setDefaults(defaultsResult.defaults);
+      setDefaults(normalizeDefaults(defaultsResult?.defaults));
       setPool(poolResult?.pool ?? null);
       setNat(natResult?.nat ?? null);
     } catch (cause) {
@@ -80,6 +106,7 @@ function NetworkPanel() {
   };
   useEffect(() => {
     void load();
+    void loadProbe();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -109,6 +136,37 @@ function NetworkPanel() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const loadProbe = async () => {
+    try {
+      const result = await discoverNetwork();
+      setProbe(result?.probe ?? null);
+    } catch {
+      // 没有历史采集结果时静默忽略，不打扰手工填写流程。
+      setProbe(null);
+    }
+  };
+
+  const runProbe = async () => {
+    setProbeBusy(true);
+    setProbeError("");
+    try {
+      const result = await runNetworkDiscover();
+      setProbe(result?.probe ?? null);
+    } catch (cause) {
+      setProbeError(cause instanceof Error ? cause.message : "宿主网络探测执行失败");
+    } finally {
+      setProbeBusy(false);
+    }
+  };
+
+  const mergeUnique = (current: string[], incoming: string[]): string[] => {
+    const merged = [...current];
+    for (const item of incoming) {
+      if (item && !merged.includes(item)) merged.push(item);
+    }
+    return merged;
   };
 
   return (
@@ -186,6 +244,83 @@ function NetworkPanel() {
             <Button variant="primary" icon={<Save size={15} />} loading={busy} onClick={() => void save()}>
               保存默认值
             </Button>
+          </div>
+        </Card>
+        <Card>
+          <CardHeader
+            title="自动发现宿主机路由 / DNS"
+            desc="在宿主机上运行一次性采集容器（自动创建、自动删除），结果仅作为建议，需手动填入并保存。"
+            extra={
+              <Button
+                size="sm"
+                variant="primary"
+                icon={<Radar size={14} />}
+                loading={probeBusy}
+                onClick={() => void runProbe()}
+              >
+                检测网络路由
+              </Button>
+            }
+          />
+          <div className="space-y-3 px-4 py-4">
+            {probeError && <Banner tone="bad">{probeError}</Banner>}
+            {!probeError && !probe && (
+              <div className="text-sm text-ink-2">
+                尚未采集。点击“检测网络路由”在宿主机上发现业务网段与 DNS；采集容器执行后自动删除。
+              </div>
+            )}
+            {probe && probe.exists && (
+              <>
+                <div className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
+                  <Tag tone={probe.fresh ? "ok" : "warn"}>
+                    {probe.fresh ? "采集结果新鲜" : "采集结果较旧"}
+                  </Tag>
+                  {probe.collected_at && <span>采集时间：{fmtDateTime(probe.collected_at)}</span>}
+                  <span>路由 {probe.routes.length} 条 · DNS {probe.dns.length} 个</span>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <div className="mb-1 text-xs font-medium text-ink-2">发现的路由（CIDR）</div>
+                    <div className="max-h-40 overflow-auto rounded-md border border-line bg-subtle px-2.5 py-2 font-mono text-sm">
+                      {probe.routes.length ? probe.routes.join("\n") : "（无）"}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="mb-1 text-xs font-medium text-ink-2">发现的 DNS</div>
+                    <div className="max-h-40 overflow-auto rounded-md border border-line bg-subtle px-2.5 py-2 font-mono text-sm">
+                      {probe.dns.length ? probe.dns.join("\n") : "（无）"}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    size="sm"
+                    disabled={!probe.routes.length}
+                    onClick={() => setDefaults({ ...defaults, route_cidrs: mergeUnique(defaults.route_cidrs, probe.routes) })}
+                  >
+                    填入默认推送路由
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={!probe.dns.length}
+                    onClick={() => setDefaults({ ...defaults, dns_servers: mergeUnique(defaults.dns_servers, probe.dns) })}
+                  >
+                    填入默认 DNS
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={!probe.routes.length}
+                    onClick={() => setDefaults({ ...defaults, allowed_routes: mergeUnique(defaults.allowed_routes, probe.routes) })}
+                  >
+                    填入批准路由范围
+                  </Button>
+                </div>
+                <div className="text-xs text-ink-2">填入仅更新左侧表单，不会自动保存或下发。</div>
+              </>
+            )}
+            {probe && !probe.exists && (
+              <div className="text-sm text-ink-2">暂无采集结果，点击“检测网络路由”开始首次采集。</div>
+            )}
           </div>
         </Card>
         <div className="space-y-4">

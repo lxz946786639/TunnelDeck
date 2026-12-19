@@ -88,7 +88,7 @@ export function watchOperation(id: string, onUpdate: (operation: ApiOperation) =
   return () => { stopped = true; if (timer) clearTimeout(timer) }
 }
 
-import type { ApiSession, ApiTrafficSummary, ApiTrafficPoint, ApiTrafficRank, ApiAlert, ApiBackupRecord, ApiNetworkDefaults, ApiPoolUsage, ApiPolicyRevision, ApiClientPackage, ApiDiagnostic, ApiLogEntry } from "./types"
+import type { ApiSession, ApiTrafficSummary, ApiTrafficPoint, ApiTrafficRank, ApiAlert, ApiBackupRecord, ApiNetworkDefaults, ApiHostProbeResult, ApiPoolUsage, ApiPolicyRevision, ApiClientPackage, ApiDiagnostic, ApiLogEntry } from "./types"
 
 export const listSessions = () => apiFetch<{ items: ApiSession[]; next_cursor?: string }>("/sessions/active")
 export const listSessionHistory = () => apiFetch<{ items: ApiSession[]; next_cursor?: string }>("/sessions")
@@ -98,6 +98,8 @@ export const ackAlert = (id: string) => apiFetch<{ ok: boolean }>(`/alerts/${id}
 export const resolveAlert = (id: string, note = "") => apiFetch<{ ok: boolean }>(`/alerts/${id}/resolve`, { method: "POST", body: JSON.stringify({ note }) })
 export const listBackups = () => apiFetch<{ items: ApiBackupRecord[]; next_cursor?: string }>("/backups")
 export const getNetworkDefaults = () => apiFetch<{ defaults: ApiNetworkDefaults }>("/network/defaults")
+export const discoverNetwork = () => apiFetch<{ probe: ApiHostProbeResult }>("/network/discover")
+export const runNetworkDiscover = () => apiFetch<{ probe: ApiHostProbeResult }>("/network/discover/run", { method: "POST" })
 export const saveNetworkDefaults = (defaults: ApiNetworkDefaults) => apiFetch<{ ok: boolean }>("/network/defaults", { method: "POST", body: JSON.stringify(defaults) })
 export const getPoolUsage = () => apiFetch<{ pool: ApiPoolUsage }>("/network/pool")
 export const getDeviceRoutingPolicy = (id: string) => apiFetch<{ device_id: string; active_policy?: ApiPolicyRevision; revisions?: ApiPolicyRevision[] }>(`/devices/${id}/routing-policy`)

@@ -17,6 +17,7 @@ import (
 	"ovpn-admin/internal/auth"
 	"ovpn-admin/internal/config"
 	"ovpn-admin/internal/domain"
+	"ovpn-admin/internal/hostprobe"
 	"ovpn-admin/internal/operations"
 	"ovpn-admin/internal/store"
 )
@@ -26,6 +27,9 @@ type Server struct {
 	Store  *store.Store
 	Auth   *auth.Service
 	Agent  agentclient.Client
+	// HostProbe orchestrates the one-shot netprobe collector; nil falls back
+	// to a collector built from Config.DockerSocket.
+	HostProbe hostprobe.Collector
 }
 
 func NewServer(cfg config.Config, db *store.Store, agent agentclient.Client) *Server {
@@ -55,6 +59,8 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/certificates/issue", requireRole(domain.RoleAdmin, http.HandlerFunc(s.certificateIssue)))
 	protected.Handle("/api/v1/network/defaults", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkDefaults)))
 	protected.Handle("/api/v1/network/pool", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkPool)))
+	protected.Handle("/api/v1/network/discover", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkDiscover)))
+	protected.Handle("/api/v1/network/discover/run", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkDiscoverRun)))
 	protected.Handle("/api/v1/sessions/active", requireRole(domain.RoleAdmin, http.HandlerFunc(s.activeSessions)))
 	protected.Handle("/api/v1/sessions", requireRole(domain.RoleAdmin, http.HandlerFunc(s.sessionHistory)))
 	protected.Handle("/api/v1/traffic/summary", requireRole(domain.RoleAdmin, http.HandlerFunc(s.trafficSummary)))

@@ -90,6 +90,12 @@ func (c Client) RunPredefinedDiagnostic(ctx context.Context, requestID, check st
 	return c.call(ctx, requestID, "RunPredefinedDiagnostic", map[string]string{"check": check})
 }
 
+// ReadHostProbe returns the latest host route/DNS discovery report from the
+// shared collector volume (read-only; never triggers a collection itself).
+func (c Client) ReadHostProbe(ctx context.Context, requestID string) (any, error) {
+	return c.call(ctx, requestID, "ReadHostProbe", map[string]any{})
+}
+
 // RestartOpenVPN asks the agent to restart its managed OpenVPN process.
 func (c Client) RestartOpenVPN(ctx context.Context, requestID string) (any, error) {
 	return c.call(ctx, requestID, "RestartOpenVPN", map[string]any{})
