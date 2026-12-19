@@ -40,6 +40,13 @@ func GenerateVpnPassword() (string, error) {
 // only its hash and returns the plaintext once. The credential is marked
 // must_reset so the user is forced to change it on first use.
 func (s *Service) ResetVpnPassword(ctx context.Context, deviceID uuid.UUID) (string, error) {
+	// Ensure the row exists even when an operation was interrupted after the
+	// device was enabled but before the credential backfill step completed.
+	// Ensure never creates a usable password; it only establishes the safe
+	// placeholder/must-reset state before the real hash is written below.
+	if _, err := s.Store.EnsureVpnCredential(ctx, deviceID); err != nil {
+		return "", err
+	}
 	password, err := GenerateVpnPassword()
 	if err != nil {
 		return "", err
