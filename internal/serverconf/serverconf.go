@@ -17,7 +17,7 @@ import (
 // are absent from the file are omitted from the result (except the boolean
 // flags, which default to false). Returned values use the same types the
 // configuration page expects: strings for protocol/cipher/topology/keepalive/
-// log/status, integers for port/max_clients, and booleans for the flags.
+// log/status-version, integers for port/max_clients, and booleans for the flags.
 func Parse(path string) (map[string]any, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -67,9 +67,11 @@ func Parse(path string) (map[string]any, error) {
 			if v := normalizeVerb(value); v != "" {
 				values["log"] = v
 			}
-		case "status":
-			if v := normalizeStatus(value); v != "" {
-				values["status"] = v
+		case "status-version":
+			// The configuration page models OpenVPN status-version (1 or 3).
+			// The status log path/interval directive is not part of the page field set.
+			if value == "1" || value == "3" {
+				values["status"] = value
 			}
 		case "duplicate-cn":
 			values["duplicate_cn"] = true
@@ -127,16 +129,3 @@ func normalizeVerb(v string) string {
 	}
 }
 
-// normalizeStatus extracts the first integer from a status directive such as
-// "/var/log/openvpn/openvpn-status.log 30". The value is kept verbatim (as a
-// string) so the initial revision reflects the deployed file; the page's
-// 1/3 options are a separate concern.
-func normalizeStatus(v string) string {
-	fields := strings.Fields(v)
-	for _, field := range fields {
-		if _, err := strconv.Atoi(field); err == nil {
-			return field
-		}
-	}
-	return ""
-}

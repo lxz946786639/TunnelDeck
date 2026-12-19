@@ -17,11 +17,11 @@ func TestParseRealServerConf(t *testing.T) {
 	want := map[string]any{
 		"protocol":     "tcp",
 		"port":         1194,
-		"cipher":       "AES-128-CBC",
+		"cipher":       "AES-256-GCM",
 		"topology":     "subnet",
 		"persist_key":  true,
 		"log":          "level3",
-		"status":       "30",
+		"status":       "3",
 		"duplicate_cn": false,
 	}
 	for key, expected := range want {
@@ -33,9 +33,9 @@ func TestParseRealServerConf(t *testing.T) {
 	if _, ok := values["max_clients"]; ok {
 		t.Errorf("max_clients should be absent when not configured, got %v", values["max_clients"])
 	}
-	// keepalive is absent from the deployed file.
-	if _, ok := values["keepalive"]; ok {
-		t.Errorf("keepalive should be absent when not configured, got %v", values["keepalive"])
+	// keepalive is part of the recommended default template.
+	if got := values["keepalive"]; got != "10 60" {
+		t.Errorf("keepalive = %v, want \"10 60\"", got)
 	}
 }
 
@@ -53,7 +53,8 @@ func TestParseMinimal(t *testing.T) {
 		"max-clients 64\n" +
 		"verb 5\n" +
 		"duplicate-cn\n" +
-		"status /var/log/openvpn/openvpn-status.log 5\n"
+		"status /var/log/openvpn/openvpn-status.log 5\n" +
+		"status-version 1\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +70,7 @@ func TestParseMinimal(t *testing.T) {
 		"keepalive":    "10 60",
 		"max_clients":  64,
 		"log":          "level5",
-		"status":       "5",
+		"status":       "1",
 		"persist_key":  false,
 		"duplicate_cn": true,
 	}

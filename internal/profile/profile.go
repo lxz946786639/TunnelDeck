@@ -23,7 +23,7 @@ type Options struct {
 	Protocol string
 	// CASuffix is the PEM content of the CA certificate.
 	CASuffix string
-	// TLSCryptSuffix is the PEM content of the TLS-Auth key (empty when the
+	// TLSCryptSuffix is the PEM content of the tls-crypt key (empty when the
 	// server does not use tls-crypt).
 	TLSCryptSuffix string
 	// ClientCertSuffix and ClientKeySuffix are the PEM contents of the
@@ -117,18 +117,15 @@ func Build(opts Options) ([]byte, error) {
 	if opts.Topology == "subnet" {
 		b.WriteString("topology subnet\n")
 	}
-	// The deployment uses tls-auth (OpenVPN static key) on the server side;
-	// the client must send key-direction 1 or the server drops the handshake.
-	if opts.TLSCryptSuffix != "" {
-		b.WriteString("key-direction 1\n")
-	}
+	// The deployment uses tls-crypt on the server side; the client embeds the
+	// shared key in a <tls-crypt> block. tls-crypt needs no key-direction.
 	b.WriteString("\n<ca>\n")
 	b.WriteString(strings.TrimRight(opts.CASuffix, "\n"))
 	b.WriteString("\n</ca>\n")
 	if opts.TLSCryptSuffix != "" {
-		b.WriteString("\n<tls-auth>\n")
+		b.WriteString("\n<tls-crypt>\n")
 		b.WriteString(strings.TrimRight(opts.TLSCryptSuffix, "\n"))
-		b.WriteString("\n</tls-auth>\n")
+		b.WriteString("\n</tls-crypt>\n")
 	}
 	b.WriteString("\n<cert>\n")
 	b.WriteString(strings.TrimRight(opts.ClientCertSuffix, "\n"))

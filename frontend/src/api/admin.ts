@@ -215,6 +215,8 @@ export type ApiServerConfigRevision = {
 }
 export const listServerConfigRevisions = () =>
   apiFetch<{ items: ApiServerConfigRevision[]; next_cursor?: string }>("/server/config/revisions")
+export const getServerConfigDefaults = () =>
+  apiFetch<{ values: Record<string, unknown> }>("/server/config/defaults")
 export const previewServerConfig = (values: Record<string, unknown>) =>
   apiFetch<{ precheck: { status: string; values: Record<string, unknown>; agent?: unknown }; revision_id: string; revision: ApiServerConfigRevision }>( 
     "/server/config/preview",

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { RotateCcw, Save, Network, Server, Radar } from "lucide-react";
+import { RotateCcw, Save, Network, Server, Radar, Undo2 } from "lucide-react";
 import {
   Button,
   Card,
@@ -26,6 +26,7 @@ import {
   discoverNetwork,
   runNetworkDiscover,
   listServerConfigRevisions,
+  getServerConfigDefaults,
   previewServerConfig,
   applyServerConfig,
   rollbackServerConfig,
@@ -416,24 +417,28 @@ function NetworkPanel() {
 }
 
 /* ---------------- 服务配置 ---------------- */
-const serviceFields: {
+type ServiceField = {
   key: string;
   label: string;
   kind: "select" | "number" | "text" | "bool";
   options?: string[];
   hint?: string;
   restart?: boolean;
-}[] = [
-  { key: "protocol", label: "监听协议", kind: "select", options: ["udp", "tcp"], restart: true },
-  { key: "port", label: "监听端口", kind: "number", hint: "1–65535", restart: true },
-  { key: "cipher", label: "加密套件", kind: "select", options: ["AES-256-GCM", "AES-128-GCM"], restart: true },
-  { key: "topology", label: "拓扑", kind: "select", options: ["subnet", "net30", "p2p"], restart: true },
-  { key: "keepalive", label: "Keepalive（如 10 60）", kind: "text", hint: "间隔与超时（秒）", restart: true },
-  { key: "persist_key", label: "持久化本地端口", kind: "bool", restart: true },
-  { key: "max_clients", label: "客户端上限", kind: "number", hint: "≥1", restart: true },
-  { key: "log", label: "日志级别", kind: "select", options: ["level0", "level3", "level5"], restart: false },
-  { key: "status", label: "状态版本", kind: "select", options: ["1", "3"], restart: false },
-  { key: "duplicate_cn", label: "允许重复 CN", kind: "bool", restart: true },
+  impact?: string;
+  critical?: boolean;
+};
+
+const serviceFields: ServiceField[] = [
+  { key: "protocol", label: "监听协议", kind: "select", options: ["udp", "tcp"], restart: true, impact: "修改后已签发客户端的 .ovpn 配置将失效，需重新下载", critical: true },
+  { key: "port", label: "监听端口", kind: "number", hint: "容器内部端口（宿主机映射：11194）", restart: true, impact: "修改后客户端连接地址变更，已签发 .ovpn 需重新下载", critical: true },
+  { key: "cipher", label: "加密套件", kind: "select", options: ["AES-256-GCM", "AES-128-GCM"], restart: true, impact: "修改后客户端与服务端加密套件不匹配，握手将失败", critical: true },
+  { key: "topology", label: "拓扑", kind: "select", options: ["subnet", "net30", "p2p"], restart: true, impact: "修改后客户端 IP 分配方式变更，可能导致路由异常", critical: true },
+  { key: "keepalive", label: "Keepalive（如 10 60）", kind: "text", hint: "间隔与超时（秒）", restart: true, impact: "仅影响服务端心跳检测，不影响客户端连接" },
+  { key: "persist_key", label: "持久化本地端口", kind: "bool", restart: true, impact: "仅影响服务端进程行为，不影响客户端" },
+  { key: "max_clients", label: "客户端上限", kind: "number", hint: "≥1", restart: true, impact: "限制并发连接数，不影响已有客户端" },
+  { key: "log", label: "日志级别", kind: "select", options: ["level0", "level3", "level5"], restart: false, impact: "仅影响日志输出级别" },
+  { key: "status", label: "状态版本", kind: "select", options: ["1", "3"], restart: false, impact: "仅影响状态文件输出频率" },
+  { key: "duplicate_cn", label: "允许重复 CN", kind: "bool", restart: true, impact: "允许重复 CN 可能导致证书混淆，存在安全风险" },
 ];
 
 function ServicePanel() {
@@ -447,6 +452,8 @@ function ServicePanel() {
   const [applyId, setApplyId] = useState("");
   const [confirmApply, setConfirmApply] = useState(false);
   const [confirmRollback, setConfirmRollback] = useState(false);
+  const [confirmRestore, setConfirmRestore] = useState(false);
+  const [restoredDefaults, setRestoredDefaults] = useState<Record<string, string> | null>(null);
 
   const latest = revisions.find((r) => r.state === "applied") ?? revisions[0];
 
@@ -494,7 +501,7 @@ function ServicePanel() {
     setError("");
     setPreview(null);
     try {
-      const typed = toTyped({ ...currentValues, ...values });
+      const typed = toTyped({ ...currentValues, ...values, ...(restoredDefaults ?? {}) });
       const result = await previewServerConfig(typed);
       setPreview({ revision_id: result.revision_id, values: typed });
     } catch (cause) {
@@ -514,6 +521,7 @@ function ServicePanel() {
       setApplyId("");
       setPreview(null);
       setValues({});
+      setRestoredDefaults(null);
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "应用任务创建失败");
@@ -529,6 +537,7 @@ function ServicePanel() {
       await rollbackServerConfig();
       await refresh();
       setConfirmRollback(false);
+      setRestoredDefaults(null);
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "回滚任务创建失败");
@@ -537,7 +546,36 @@ function ServicePanel() {
     }
   };
 
-  const changedKeys = Object.keys(values).filter((k) => values[k] !== (currentValues[k] ?? ""));
+  // 恢复系统推荐默认值：从后端 /server/config/defaults 读取 server.conf 模板
+  // 解析出的推荐参数，覆盖表单草稿并自动进入预检流程。与"当前生效版本"无关，
+  // 也不同于"回滚到上一版本"。
+  const doRestoreDefaults = async () => {
+    setBusy(true);
+    setError("");
+    setConfirmRestore(false);
+    try {
+      const result = await getServerConfigDefaults();
+      const next: Record<string, string> = {};
+      for (const f of serviceFields) {
+        const v = result.values[f.key];
+        if (typeof v === "boolean") next[f.key] = v ? "true" : "false";
+        else if (v !== undefined && v !== null) next[f.key] = String(v);
+      }
+      setValues(next);
+      setRestoredDefaults(next);
+      setPreview(null);
+      await doPreview();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "推荐默认值读取失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const effectiveValues = { ...currentValues, ...(restoredDefaults ?? {}), ...values };
+  const changedKeys = serviceFields
+    .map((f) => f.key)
+    .filter((k) => effectiveValues[k] !== (currentValues[k] ?? ""));
 
   return (
     <div className="space-y-4">
@@ -548,16 +586,26 @@ function ServicePanel() {
             title="服务参数"
             desc="结构化编辑，不提供原始指令或路径输入；修改需预检后应用"
             extra={
-              <Button
-                size="sm"
-                variant="primary"
-                icon={<Server size={14} />}
-                loading={busy}
-                disabled={changedKeys.length === 0}
-                onClick={() => void doPreview()}
-              >
-                预检并生成版本
-              </Button>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  icon={<Undo2 size={14} />}
+                  disabled={changedKeys.length === 0 && restoredDefaults === null}
+                  onClick={() => setConfirmRestore(true)}
+                >
+                  恢复默认值
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon={<Server size={14} />}
+                  loading={busy}
+                  disabled={changedKeys.length === 0}
+                  onClick={() => void doPreview()}
+                >
+                  预检并生成版本
+                </Button>
+              </div>
             }
           />
           <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
@@ -588,6 +636,11 @@ function ServicePanel() {
                     onChange={(e) => edit(f.key, e.target.value)}
                   />
                 )}
+                {f.impact && (
+                  <p className={`mt-1 text-xs ${f.critical ? "text-bad" : "text-ink-3"}`}>
+                    {f.critical && "⚠️ "}{f.impact}
+                  </p>
+                )}
               </Field>
             ))}
           </div>
@@ -604,6 +657,23 @@ function ServicePanel() {
                   ? "本次修改包含需要重启服务的参数，应用后建议执行受控重启。"
                   : ""}
               </Banner>
+              {changedKeys.some((k) => serviceFields.find((f) => f.key === k)?.critical) && (
+                <Banner tone="warn" title="⚠️ 包含影响客户端连接的关键参数">
+                  <ul className="list-disc pl-5 mt-2 space-y-1">
+                    {changedKeys
+                      .map((k) => serviceFields.find((f) => f.key === k))
+                      .filter((f): f is ServiceField => Boolean(f?.critical))
+                      .map((f) => (
+                        <li key={f.key}>
+                          <strong>{f.label}</strong>：{f.impact}
+                        </li>
+                      ))}
+                  </ul>
+                  <p className="mt-2 text-sm">
+                    应用后需要重新签发或下载客户端配置才能恢复连接。
+                  </p>
+                </Banner>
+              )}
               <div className="mt-3 flex gap-2">
                 <Button variant="primary" size="sm" loading={busy} onClick={() => setConfirmApply(true)}>
                   确认应用
@@ -685,16 +755,36 @@ function ServicePanel() {
           target: "OpenVPN 服务参数（新版本）",
           impact: [
             "通过代理写入结构化配置并标记版本为已应用。",
+            ...changedKeys
+              .map((k) => serviceFields.find((f) => f.key === k))
+              .filter((f): f is ServiceField => Boolean(f?.critical))
+              .map((f) => `⚠️ ${f.label}：${f.impact}`),
             serviceFields.some((f) => f.restart && changedKeys.includes(f.key))
               ? "包含需重启参数：应用后需要受控重启才能生效。"
               : "无需重启即可生效。",
           ],
           interruption: "应用期间服务可能短暂中断。",
           confirmLabel: "创建应用任务",
+          danger: changedKeys.some((k) => serviceFields.find((f) => f.key === k)?.critical),
         }}
         onCancel={() => setConfirmApply(false)}
         onConfirm={() => preview && void doApply(preview.revision_id)}
         busy={busy}
+      />
+      <ConfirmDialog
+        open={confirmRestore}
+        spec={{
+          title: "恢复默认值",
+          target: "服务参数表单",
+          impact: [
+            "清空当前未应用的编辑草稿，表单恢复为当前生效（推荐默认）配置。",
+            "不会修改服务端任何文件，也不会创建配置版本。",
+          ],
+          interruption: "无服务中断。",
+          confirmLabel: "恢复默认值",
+        }}
+        onCancel={() => setConfirmRestore(false)}
+        onConfirm={() => void doRestoreDefaults()}
       />
       <ConfirmDialog
         open={confirmRollback}

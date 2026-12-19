@@ -85,6 +85,7 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/me/devices/", requireRole(domain.RoleUser, http.HandlerFunc(s.myDevicePortalSub)))
 	protected.Handle("/api/v1/sessions/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.sessionDisconnect)))
 	protected.Handle("/api/v1/server/config/revisions", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigRevisions)))
+	protected.Handle("/api/v1/server/config/defaults", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigDefaults)))
 	protected.Handle("/api/v1/server/config/preview", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigPreview)))
 	protected.Handle("/api/v1/server/config/apply", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigApply)))
 	protected.Handle("/api/v1/server/config/rollback", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigRollback)))

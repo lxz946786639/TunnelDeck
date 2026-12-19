@@ -16,7 +16,7 @@ func TestBuild(t *testing.T) {
 		TLSCryptSuffix:   "-----BEGIN OpenVPN Static key V1-----\nxyz\n-----END OpenVPN Static key V1-----",
 		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nccc\n-----END CERTIFICATE-----",
 		ClientKeySuffix:  "-----BEGIN PRIVATE KEY-----\nk\n-----END PRIVATE KEY-----",
-		Cipher:           "AES-128-CBC",
+		Cipher:           "AES-256-GCM",
 		RouteCIDRs:       []string{"192.168.1.0/24"},
 		DNSServers:       []string{"1.1.1.1"},
 		Topology:         "subnet",
@@ -32,9 +32,16 @@ func TestBuild(t *testing.T) {
 			t.Errorf("profile must not contain %q", forbidden)
 		}
 	}
-	for _, want := range []string{"client\n", "auth-user-pass\n", "remote vpn.example.com 11194\n", "proto tcp\n", "cipher AES-128-CBC\n", "<ca>\n", "<tls-auth>\n", "<cert>\n", "<key>\n", "route 192.168.1.0/24\n", "push \"dhcp-option DNS 1.1.1.1\"\n", "topology subnet\n", "key-direction 1\n"} {
+	for _, want := range []string{"client\n", "auth-user-pass\n", "remote vpn.example.com 11194\n", "proto tcp\n", "cipher AES-256-GCM\n", "<ca>\n", "<tls-crypt>\n", "<cert>\n", "<key>\n", "route 192.168.1.0/24\n", "push \"dhcp-option DNS 1.1.1.1\"\n", "topology subnet\n"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q", want)
+		}
+	}
+	// tls-crypt does not use key-direction; a stale tls-auth block would break
+	// handshakes against the tls-crypt server.
+	for _, unwanted := range []string{"key-direction", "<tls-auth>"} {
+		if strings.Contains(s, unwanted) {
+			t.Errorf("profile must not contain %q", unwanted)
 		}
 	}
 }
@@ -48,7 +55,7 @@ func TestBuildRejectsBadInput(t *testing.T) {
 		CASuffix:         "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----",
 		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nccc\n-----END CERTIFICATE-----",
 		ClientKeySuffix:  "-----BEGIN PRIVATE KEY-----\nk\n-----END PRIVATE KEY-----",
-		Cipher:           "AES-128-CBC",
+		Cipher:           "AES-256-GCM",
 	}
 	base.Cipher = ""
 	if _, err := Build(base); err == nil {

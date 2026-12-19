@@ -89,7 +89,7 @@ sync_files() {
       [ -f "$repo_root/$f" ] && cp -f "$repo_root/$f" "$DEPLOY_DIR/$f"
     done
     [ -d "$repo_root/deploy/hooks" ] && cp -rf "$repo_root/deploy/hooks/." "$DEPLOY_DIR/deploy/hooks/"
-    [ -d "$repo_root/conf" ] && cp -f "$repo_root/conf/server.conf" "$DEPLOY_DIR/conf/server.conf"
+    [ -f "$repo_root/deploy/conf/server.conf" ] && cp -f "$repo_root/deploy/conf/server.conf" "$DEPLOY_DIR/conf/server.conf"
     [ -d "$repo_root/migrations" ] && cp -rf "$repo_root/migrations/." "$DEPLOY_DIR/migrations/"
     for d in cmd internal; do
       [ -d "$repo_root/$d" ] && cp -rf "$repo_root/$d/." "$DEPLOY_DIR/$d/"
