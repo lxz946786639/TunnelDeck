@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 
@@ -207,5 +208,36 @@ func TestDeviceVpnCredentialActionRoutesBadID(t *testing.T) {
 	}
 	if code := decodeError(t, rec).Code; code != "INVALID_ID" {
 		t.Fatalf("expected INVALID_ID, got %s", code)
+	}
+}
+
+// TestIssuancePreviewAllowsSplitTunnelRoutes is a regression test for the
+// preview allowlist bug: issuancePreview used to call Normalize(nil, nil, ...),
+// which rejected every split-tunnel route with "route CIDR is not allowed" even
+// though certificate issuance (freezePolicy) accepts all IPv4 space. The
+// preview must use the same permissive allowlist so it does not block a policy
+// that issuance would accept. UserID/FixedIP are left empty so the handler
+// reaches Normalize without touching the (unavailable) test database.
+func TestIssuancePreviewAllowsSplitTunnelRoutes(t *testing.T) {
+	s := newTestServer(t)
+	body := `{"policy":{"mode":"split_tunnel","route_cidrs":["172.16.30.0/24","192.168.122.0/24"],"dns_servers":["114.114.114.114","8.8.8.8"]}}`
+	rec := callHandler(t, s, s.issuancePreview, http.MethodPost, "/api/v1/certificates/issuance-preview", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Blockers []string       `json:"blockers"`
+		Policy   map[string]any `json:"policy"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v (%s)", err, rec.Body.String())
+	}
+	for _, b := range resp.Blockers {
+		if strings.Contains(b, "not allowed") {
+			t.Fatalf("preview rejected an allowed route: %v", resp.Blockers)
+		}
+	}
+	if len(resp.Blockers) != 0 {
+		t.Fatalf("expected no blockers, got %v", resp.Blockers)
 	}
 }
