@@ -22,23 +22,20 @@ import (
 // The reset response is the only place a plaintext password is ever returned;
 // it is not persisted, logged or audited.
 func (s *Server) deviceVpnCredentialAction(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodGet {
-		s.vpnCredentialGet(w, r)
+	id, sub, ok := vpnCredentialRoute(w, r)
+	if !ok {
+		return
+	}
+	if r.Method == http.MethodGet && sub == "" {
+		s.vpnCredentialGetID(w, r, id)
 		return
 	}
 	if r.Method != http.MethodPost {
 		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
 		return
 	}
-	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/devices/"), "/")
-	parts := strings.Split(path, "/")
-	if len(parts) != 2 {
+	if sub == "" {
 		writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
-		return
-	}
-	id, err := uuid.Parse(parts[0])
-	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "设备标识无效", nil)
 		return
 	}
 	device, err := s.Store.FindDevice(r.Context(), id)
@@ -51,7 +48,7 @@ func (s *Server) deviceVpnCredentialAction(w http.ResponseWriter, r *http.Reques
 		writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
 		return
 	}
-	switch parts[1] {
+	switch sub {
 	case "reset":
 		password, err := s.Auth.ResetVpnPassword(r.Context(), id)
 		if err != nil {
@@ -116,11 +113,35 @@ func (s *Server) myDeviceVpnCredential(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) vpnCredentialGet(w http.ResponseWriter, r *http.Request) {
-	id, err := uuid.Parse(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/devices/"), "/"))
-	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "设备标识无效", nil)
+	id, _, ok := vpnCredentialRoute(w, r)
+	if !ok {
 		return
 	}
+	s.vpnCredentialGetID(w, r, id)
+}
+
+// vpnCredentialRoute parses the device id and optional sub-action from an
+// administrative VPN credential path such as
+func vpnCredentialRoute(w http.ResponseWriter, r *http.Request) (id uuid.UUID, sub string, ok bool) {
+	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/devices/"), "/")
+	parts := strings.Split(path, "/")
+	var err error
+	id, err = uuid.Parse(parts[0])
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "设备标识无效", nil)
+		return id, "", false
+	}
+	// parts[1] is the "vpn-credential" segment; the optional action
+	// (reset/enable/disable/unlock) is parts[2]. The bare GET endpoint
+	// has no action segment and therefore reports an empty sub.
+	if len(parts) > 2 {
+		sub = parts[2]
+	}
+	return id, sub, true
+}
+
+// vpnCredentialGetID renders the safe credential state for a device id.
+func (s *Server) vpnCredentialGetID(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	state, err := s.vpnCredentialState(r, id)
 	if err != nil {
 		writeError(w, r, http.StatusNotFound, "DEVICE_NOT_FOUND", "设备不存在", nil)

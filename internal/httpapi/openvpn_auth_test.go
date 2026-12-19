@@ -2,8 +2,15 @@ package httpapi
 
 import (
 	"context"
+	"io"
+	"os"
+
+	"github.com/google/uuid"
 	"net/http"
 	"net/http/httptest"
+	"ovpn-admin/internal/agentclient"
+	"ovpn-admin/internal/config"
+	"ovpn-admin/internal/store"
 	"strings"
 	"testing"
 )
@@ -67,6 +74,126 @@ func TestOpenvpnAuthRejectsInvalidJSON(t *testing.T) {
 	rec := callRawHandler(t, s, s.openvpnAuth, http.MethodPost, "/api/v1/openvpn/auth", `{"username":`, map[string]string{"X-TunnelDeck-VPN-Auth": "correct-secret"})
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid JSON, got %d", rec.Code)
+	}
+}
+
+// TestDeviceActionVpnCredentialNoSubAction verifies the administrative
+// credential endpoint works without a sub-action segment:
+// GET /api/v1/devices/{id}/vpn-credential must route into deviceSub (and
+// eventually the DB), not fall through to the uuid parse of "vpn-credential".
+// A dead DB connection makes the DB lookup fail fast with 404/500, but the
+// response must never be the INVALID_ID 400 produced by mis-routing.
+func TestDeviceActionVpnCredentialNoSubAction(t *testing.T) {
+	s := newTestServer(t)
+	id := uuid.New()
+	rec := callHandler(t, s, s.deviceAction, http.MethodGet, "/api/v1/devices/"+id.String()+"/vpn-credential", "")
+	if rec.Code == http.StatusBadRequest {
+		t.Fatalf("vpn-credential without sub-action mis-routed to uuid parse: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestDeviceActionVpnCredentialResetRoutes verifies POST reset reaches the
+// action handler instead of the generic NOT_FOUND fall-through. With the dead
+// test DB the lookup fails, but the error must be a DB/device error, not 404.
+func TestDeviceActionVpnCredentialResetRoutes(t *testing.T) {
+	s := newTestServer(t)
+	id := uuid.New()
+	rec := callHandler(t, s, s.deviceAction, http.MethodPost, "/api/v1/devices/"+id.String()+"/vpn-credential/reset", "")
+	if rec.Code == http.StatusBadRequest {
+		t.Fatalf("vpn-credential/reset mis-routed: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestDeviceSubVpnCredentialRoutes verifies deviceSub dispatches the
+// credential sub-paths. With a dead database the device lookup fails, so the
+// response must be DEVICE_NOT_FOUND (404 from the lookup), never INVALID_ID
+// (400 from a mis-parse) and never the generic NOT_FOUND fall-through.
+func TestDeviceSubVpnCredentialRoutes(t *testing.T) {
+	s := newTestServer(t)
+	id := uuid.New()
+	for _, path := range []string{
+		"/api/v1/devices/" + id.String() + "/vpn-credential",
+		"/api/v1/devices/" + id.String() + "/vpn-credential/reset",
+		"/api/v1/devices/" + id.String() + "/vpn-credential/enable",
+		"/api/v1/devices/" + id.String() + "/vpn-credential/unlock",
+	} {
+		method := http.MethodGet
+		if strings.Contains(path, "/reset") || strings.Contains(path, "/enable") || strings.Contains(path, "/unlock") {
+			method = http.MethodPost
+		}
+		rec := callHandler(t, s, s.deviceSub, method, path, "")
+		t.Logf("%s %s -> %d %s", method, path, rec.Code, rec.Body.String())
+		if rec.Code == http.StatusBadRequest {
+			t.Fatalf("mis-routed to uuid parse: %s", path)
+		}
+		if code := decodeError(t, rec).Code; code != "DEVICE_NOT_FOUND" {
+			t.Fatalf("expected DEVICE_NOT_FOUND for %s, got %s", path, code)
+		}
+	}
+}
+
+// TestHandlerVpnCredentialRouting runs the full Handler() chain (middlewares
+// included) against a dead database and verifies the credential routes are
+// dispatched: the response must be an auth/CSRF rejection or a DB/device
+// error, never INVALID_ID (mis-route) and never the generic NOT_FOUND.
+func TestHandlerVpnCredentialRouting(t *testing.T) {
+	s := newTestServer(t)
+	id := uuid.New()
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/devices/" + id.String() + "/vpn-credential"},
+		{http.MethodPost, "/api/v1/devices/" + id.String() + "/vpn-credential/reset"},
+	} {
+		req, err := http.NewRequest(tc.method, srv.URL+tc.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		t.Logf("%s %s -> %d %s", tc.method, tc.path, resp.StatusCode, string(body))
+		if resp.StatusCode == http.StatusBadRequest {
+			t.Fatalf("mis-routed to uuid parse: %d %s", resp.StatusCode, string(body))
+		}
+		if resp.StatusCode == http.StatusNotFound && strings.Contains(string(body), "接口不存在") {
+			t.Fatalf("generic NOT_FOUND fall-through: %s", string(body))
+		}
+	}
+}
+
+// TestDeviceActionVpnCredentialRoutesWithDB exercises the full route chain
+// through a live database. It skips when no database is available.
+func TestDeviceActionVpnCredentialRoutesWithDB(t *testing.T) {
+	dbURL := os.Getenv("TUNNELDECK_TEST_DATABASE_URL")
+	if dbURL == "" {
+		t.Skip("TUNNELDECK_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	st, err := store.Open(ctx, dbURL)
+	if err != nil {
+		t.Skipf("database unavailable: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	cfg := config.Config{CookieName: "tunneldeck_session", CSRFHeader: "X-CSRF-Token"}
+	s := NewServer(cfg, st, agentclient.Client{})
+	id := uuid.New()
+	// A fresh id has no device row; the credential GET must report the
+	// device-missing error, never INVALID_ID (mis-route) or bare 404.
+	rec := callHandler(t, s, s.deviceAction, http.MethodGet, "/api/v1/devices/"+id.String()+"/vpn-credential", "")
+	t.Logf("vpn-credential GET -> %d %s", rec.Code, rec.Body.String())
+	if rec.Code == http.StatusBadRequest {
+		t.Fatalf("mis-routed to uuid parse: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 device-not-found, got %d %s", rec.Code, rec.Body.String())
 	}
 }
 

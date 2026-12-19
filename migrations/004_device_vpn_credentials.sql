@@ -31,9 +31,12 @@ SELECT
   gen_random_uuid(),
   d.id,
   'vpn-' || d.id::text,
-  '$argon2id$v=19$m=65536,t=3,p=2$' ||
-    encode(gen_random_bytes(16), 'base64') || '$' ||
-    encode(gen_random_bytes(32), 'base64'),
+  -- Placeholder hash: deterministic and structurally valid Argon2ID, but
+  -- the embedded salt/hash bytes can never match any real password. The
+  -- value only needs to be unusable, not secret: must_reset blocks usage
+  -- until an administrator generates a real password. (PostgreSQL 15 has
+  -- no gen_random_bytes(), so a fixed placeholder is used instead.)
+  '$argon2id$v=19$m=65536,t=3,p=2$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
   'password',
   CASE WHEN d.state IN ('pending', 'active', 'expiring') THEN true ELSE false END,
   true

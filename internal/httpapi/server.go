@@ -465,7 +465,7 @@ func (s *Server) deviceAction(w http.ResponseWriter, r *http.Request) {
 	// Route Phase 9 sub-paths to their handlers.
 	if len(parts) >= 2 {
 		switch parts[1] {
-		case "routing-policy", "ip-allocation", "profile-download":
+		case "routing-policy", "ip-allocation", "profile-download", "vpn-credential":
 			s.deviceSub(w, r)
 			return
 		}
