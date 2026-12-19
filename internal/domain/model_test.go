@@ -34,6 +34,28 @@ func TestRoutingPolicyNormalizeCanonicalizesAndRejectsUnsafeRoutes(t *testing.T)
 	}
 }
 
+func TestRoutingPolicyNormalizeEmptyAllowlistIsUnrestricted(t *testing.T) {
+	vpn := netip.MustParsePrefix("10.8.0.0/24")
+	policy, err := (RoutingPolicy{
+		Mode:        PolicySplitTunnel,
+		RouteCIDRs:  []string{"192.168.50.0/24"},
+		DNSServers:  []string{"114.114.114.114", "8.8.8.8"},
+		Inherited:   true,
+		Source:      "admin_custom",
+	}).Normalize(nil, nil, vpn)
+	if err != nil {
+		t.Fatalf("empty allowlists should be unrestricted: %v", err)
+	}
+	if len(policy.DNSServers) != 2 {
+		t.Fatalf("unexpected dns result: %#v", policy.DNSServers)
+	}
+	policy, err = (RoutingPolicy{Mode: PolicySplitTunnel, RouteCIDRs: []string{"192.168.50.0/24"}}).
+		Normalize([]netip.Prefix{}, []netip.Prefix{}, vpn)
+	if err != nil {
+		t.Fatalf("empty (non-nil) allowlists should be unrestricted: %v", err)
+	}
+}
+
 func TestFullTunnelClearsSplitRoutes(t *testing.T) {
 	policy, err := (RoutingPolicy{Mode: PolicyFullTunnel, RouteCIDRs: []string{"10.20.0.0/16"}}).Normalize(nil, nil, netip.MustParsePrefix("10.8.0.0/24"))
 	if err == nil || !strings.Contains(err.Error(), "cannot include split routes") {

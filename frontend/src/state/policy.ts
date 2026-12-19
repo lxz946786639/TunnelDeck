@@ -84,6 +84,31 @@ function containsRoute(outer: string, inner: string) {
     b = parseCidr(inner);
   return !!a && !!b && a.start <= b.start && b.end <= a.end;
 }
+
+/** DNS 地址白名单校验：批准列表为空表示不限制；与后端 Normalize 语义一致。 */
+export function dnsErrors(list: string[], allowed: string[] = []) {
+  return list.map((raw) => {
+    const v = raw.trim();
+    if (!v) return "请填写 DNS 地址或删除该行";
+    if (!ipv4(v)) return "格式无效，应为 IPv4 地址，例如 223.5.5.5";
+    if (allowed.length && !allowed.some((a) => allowedDnsContains(a, v)))
+      return "不在服务端批准 DNS 范围内";
+    return "";
+  });
+}
+const ipv4 = (v: string) => {
+  const p = v.split(".");
+  return p.length === 4 && p.every((x) => /^(0|[1-9]\d{0,2})$/.test(x) && +x <= 255);
+};
+/** 批准项可以是单个 IP（/32）或网段；空批准列表已由调用方放行。 */
+function allowedDnsContains(allowedRaw: string, address: string) {
+  const v = allowedRaw.trim();
+  const slash = v.indexOf("/");
+  if (slash < 0) return v === address;
+  const cidr = parseCidr(v);
+  const addrNum = octets(address);
+  return !!cidr && addrNum !== null && addrNum >= cidr.start && addrNum < cidr.end;
+}
 export const normalize = (list: string[]) =>
   [...new Set(list.map(canonical))].sort((a, b) => parseCidr(a)!.start - parseCidr(b)!.start);
 
@@ -150,7 +175,13 @@ export function diff(prev: Resolved | undefined, next: Resolved) {
 type Ctx = { defaults: Defaults; allowedRoutes: string[]; allowedDns: string[] };
 /** 预检基于服务端批准范围与实际默认值，不再包含任何演示场景分支。 */
 export function precheck(d: PolicyDraft, p: Resolved | null, ctx: Ctx): Check[] {
-  const errors = d.mode === "split_tunnel" ? routeErrors(d.routes, ctx.allowedRoutes).filter(Boolean) : [];
+  // Validate the resolved policy (what will actually be submitted) against the
+  // server allowlists. Empty allowlist = unrestricted, matching backend Normalize.
+  const routeList = p && p.mode === "split_tunnel" ? p.routes : [];
+  const errors = [
+    ...routeErrors(routeList, ctx.allowedRoutes).filter(Boolean),
+    ...dnsErrors(p?.dns ?? [], ctx.allowedDns).filter(Boolean),
+  ];
   const list: Check[] = [
     {
       name: "允许网段与 DNS",

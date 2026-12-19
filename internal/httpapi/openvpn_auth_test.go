@@ -241,3 +241,34 @@ func TestIssuancePreviewAllowsSplitTunnelRoutes(t *testing.T) {
 		t.Fatalf("expected no blockers, got %v", resp.Blockers)
 	}
 }
+
+// TestRoutingPolicyPreviewEmptyAllowlistIsUnrestricted is a regression test for
+// the policy-preview bug: with an empty allowed_dns/allowed_routes (e.g. a fresh
+// deployment or a latest revision with empty allowlists), Normalize used to
+// reject every DNS/route with "DNS address is not allowed". An empty allowlist
+// now means "unrestricted", matching issuance-time freezePolicy. The test DB is
+// unreachable, so LatestNetworkDefaults returns zero values, which is exactly
+// the empty-allowlist scenario.
+func TestRoutingPolicyPreviewEmptyAllowlistIsUnrestricted(t *testing.T) {
+	s := newTestServer(t)
+	body := `{"mode":"split_tunnel","route_cidrs":["172.16.30.0/24","192.168.122.0/24"],"dns_servers":["114.114.114.114","8.8.8.8"],"inherited":true}`
+	rec := callHandler(t, s, s.previewRoutingPolicy, http.MethodPost, "/api/v1/devices/00000000-0000-0000-0000-000000000001/routing-policy/preview", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d %s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Policy struct {
+			DNSServers []string `json:"dns_servers"`
+			RouteCIDRs []string `json:"route_cidrs"`
+		} `json:"policy"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v (%s)", err, rec.Body.String())
+	}
+	if len(resp.Policy.DNSServers) != 2 {
+		t.Fatalf("expected 2 dns servers, got %v", resp.Policy.DNSServers)
+	}
+	if len(resp.Policy.RouteCIDRs) != 2 {
+		t.Fatalf("expected 2 route cidrs, got %v", resp.Policy.RouteCIDRs)
+	}
+}

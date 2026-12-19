@@ -211,8 +211,8 @@ function NetworkPanel() {
     <div className="space-y-4">
       {error && <Banner tone="bad">{error}</Banner>}
       {saved && <Banner tone="ok">网络默认值已保存。已签发证书不会回写，新签发设备将使用新默认值。</Banner>}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card className="lg:col-span-2">
           <CardHeader
             title="默认路由与 DNS"
             desc="签发时“继承服务端默认”的来源；保存后不回写已签发证书。"
@@ -271,20 +271,20 @@ function NetworkPanel() {
                 />
                 启用内核转发
               </label>
-              <Field label="NAT 规则链">
-                <Input
-                  className="w-44"
-                  value={defaults.nat_chain}
-                  onChange={(e) => setDefaults({ ...defaults, nat_chain: e.target.value })}
-                />
-              </Field>
             </div>
+            <Field label="NAT 规则链">
+              <Input
+                className="w-44"
+                value={defaults.nat_chain}
+                onChange={(e) => setDefaults({ ...defaults, nat_chain: e.target.value })}
+              />
+            </Field>
             <Button variant="primary" icon={<Save size={15} />} loading={busy} onClick={() => void save()}>
               保存默认值
             </Button>
           </div>
         </Card>
-        <Card>
+        <Card className="self-start lg:col-span-1">
           <CardHeader
             title="自动发现宿主机路由 / DNS"
             desc="在宿主机上运行一次性采集容器（自动创建、自动删除），结果仅作为建议，需手动填入并保存。"
@@ -316,7 +316,7 @@ function NetworkPanel() {
                   {probe.collected_at && <span>采集时间：{fmtDateTime(probe.collected_at)}</span>}
                   <span>路由 {probe.routes.length} 条 · DNS {probe.dns.length} 个</span>
                 </div>
-                <div className="grid gap-3 sm:grid-cols-2">
+                <div className="grid gap-3">
                   <div>
                     <div className="mb-1 text-xs font-medium text-ink-2">发现的路由（CIDR）</div>
                     <div className="max-h-40 overflow-auto rounded-md border border-line bg-subtle px-2.5 py-2 font-mono text-sm">
@@ -361,100 +361,100 @@ function NetworkPanel() {
             )}
           </div>
         </Card>
-        <div className="space-y-4">
-          <Card>
-            <CardHeader
-              title="地址池用量"
-              desc="实际占用来自数据库分配记录"
-              extra={
-                nat && (
-                  <Tag tone={nat.expected.enabled && nat.expected.forward_enabled ? "ok" : "warn"}>
-                    {nat.expected.enabled && nat.expected.forward_enabled ? "NAT 已生效" : "NAT 未完全生效"}
-                  </Tag>
-                )
-              }
-            />
-            {pool ? (
-              <div className="px-4 py-4">
-                <DescList
-                  items={[
-                    { label: "地址池", value: pool.cidr + "（" + pool.name + "）" },
-                    { label: "总地址", value: String(pool.total) },
-                    { label: "已分配", value: String(pool.used) },
-                    { label: "可用", value: String(pool.available) },
-                    {
-                      label: "使用率",
-                      value:
-                        Math.round(pool.usage_ratio * 100) + "%" +
-                        (pool.usage_ratio > 0.85 ? "（偏高，请扩容）" : ""),
-                    },
-                  ]}
-                />
-              </div>
-            ) : (
-              <div className="px-4 py-4 text-sm text-ink-2">地址池信息不可用（未初始化或读取失败）。</div>
-            )}
-          </Card>
-          <Card>
-            <CardHeader
-              title="NAT 与实际状态"
-              desc="期望配置与实际生效状态的对照"
-              extra={
-                <div className="flex flex-wrap gap-2">
-                  <Button size="sm" icon={<Radar size={14} />} disabled={natBusy} onClick={() => void doProbeNat()}>
-                    {natBusy ? "检测中…" : "检测实际状态"}
-                  </Button>
-                  <Button size="sm" icon={<Network size={14} />} disabled={natBusy} onClick={() => setNatApplyOpen(true)}>
-                    应用到宿主机
-                  </Button>
-                  <Button size="sm" icon={<Network size={14} />} onClick={() => setApplyOpen(true)}>
-                    应用到设备
-                  </Button>
-                </div>
-              }
-            />
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader
+            title="地址池用量"
+            desc="实际占用来自数据库分配记录"
+            extra={
+              nat && (
+                <Tag tone={nat.expected.enabled && nat.expected.forward_enabled ? "ok" : "warn"}>
+                  {nat.expected.enabled && nat.expected.forward_enabled ? "NAT 已生效" : "NAT 未完全生效"}
+                </Tag>
+              )
+            }
+          />
+          {pool ? (
             <div className="px-4 py-4">
-              {natError && (
-                <Banner tone="bad" className="mb-3">
-                  {natError}
-                </Banner>
-              )}
               <DescList
                 items={[
+                  { label: "地址池", value: pool.cidr + "（" + pool.name + "）" },
+                  { label: "总地址", value: String(pool.total) },
+                  { label: "已分配", value: String(pool.used) },
+                  { label: "可用", value: String(pool.available) },
                   {
-                    label: "期望 NAT",
-                    value: defaults.nat_enabled ? "启用（" + defaults.nat_chain + "）" : "未启用",
-                  },
-                  {
-                    label: "期望转发",
-                    value: defaults.forward_enabled ? "启用" : "未启用",
-                  },
-                  {
-                    label: "实际 NAT",
-                    value: nat
-                      ? nat.actual.stale
-                        ? "未知（未探测）"
-                        : nat.actual.exists
-                          ? "启用（" + nat.actual.chain + "）"
-                          : "未启用"
-                      : "未知",
-                  },
-                  {
-                    label: "实际转发",
-                    value: nat && !nat.actual.stale ? (nat.actual.forward_enabled ? "启用" : "未启用") : "未知",
-                  },
-                  {
-                    label: "探测时间",
-                    value: nat && nat.actual.probed_at ? fmtDateTime(nat.actual.probed_at) : "—",
+                    label: "使用率",
+                    value:
+                      Math.round(pool.usage_ratio * 100) + "%" +
+                      (pool.usage_ratio > 0.85 ? "（偏高，请扩容）" : ""),
                   },
                 ]}
               />
-              <Banner tone="neutral" className="mt-4">
-                “应用到宿主机”会按当前默认值配置宿主机 iptables NAT 链（TunnelDeck 链跳转 + 按目的网段 MASQUERADE），并开启内核转发；“应用到设备”仅下发设备 CCD，不改宿主机防火墙。
-              </Banner>
             </div>
-          </Card>
-        </div>
+          ) : (
+            <div className="px-4 py-4 text-sm text-ink-2">地址池信息不可用（未初始化或读取失败）。</div>
+          )}
+        </Card>
+        <Card>
+          <CardHeader
+            title="NAT 与实际状态"
+            desc="期望配置与实际生效状态的对照"
+            extra={
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" icon={<Radar size={14} />} disabled={natBusy} onClick={() => void doProbeNat()}>
+                  {natBusy ? "检测中…" : "检测实际状态"}
+                </Button>
+                <Button size="sm" icon={<Network size={14} />} disabled={natBusy} onClick={() => setNatApplyOpen(true)}>
+                  应用到宿主机
+                </Button>
+                <Button size="sm" icon={<Network size={14} />} onClick={() => setApplyOpen(true)}>
+                  应用到设备
+                </Button>
+              </div>
+            }
+          />
+          <div className="px-4 py-4">
+            {natError && (
+              <Banner tone="bad" className="mb-3">
+                {natError}
+              </Banner>
+            )}
+            <DescList
+              items={[
+                {
+                  label: "期望 NAT",
+                  value: defaults.nat_enabled ? "启用（" + defaults.nat_chain + "）" : "未启用",
+                },
+                {
+                  label: "期望转发",
+                  value: defaults.forward_enabled ? "启用" : "未启用",
+                },
+                {
+                  label: "实际 NAT",
+                  value: nat
+                    ? nat.actual.stale
+                      ? "未知（未探测）"
+                      : nat.actual.exists
+                        ? "启用（" + nat.actual.chain + "）"
+                        : "未启用"
+                    : "未知",
+                },
+                {
+                  label: "实际转发",
+                  value: nat && !nat.actual.stale ? (nat.actual.forward_enabled ? "启用" : "未启用") : "未知",
+                },
+                {
+                  label: "探测时间",
+                  value: nat && nat.actual.probed_at ? fmtDateTime(nat.actual.probed_at) : "—",
+                },
+              ]}
+            />
+            <Banner tone="neutral" className="mt-4">
+              “应用到宿主机”会按当前默认值配置宿主机 iptables NAT 链（TunnelDeck 链跳转 + 按目的网段 MASQUERADE），并开启内核转发；“应用到设备”仅下发设备 CCD，不改宿主机防火墙。
+            </Banner>
+          </div>
+        </Card>
       </div>
       <ConfirmDialog
         open={applyOpen}
