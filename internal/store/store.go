@@ -333,7 +333,13 @@ func (s *Store) FindDevice(ctx context.Context, id uuid.UUID) (domain.Device, er
 
 func (s *Store) SetDeviceState(ctx context.Context, id uuid.UUID, state domain.DeviceState) error {
 	_, err := s.DB.ExecContext(ctx, "UPDATE devices SET state = $2, disabled_at = CASE WHEN $2 = 'disabled' THEN now() ELSE NULL END WHERE id = $1 AND deleted_at IS NULL", id, state)
-	return err
+	if err != nil {
+		return err
+	}
+	if state == domain.DeviceDisabled {
+		return s.DisableVpnCredentialsForDevice(ctx, id)
+	}
+	return nil
 }
 
 func (s *Store) GetOperation(ctx context.Context, id uuid.UUID) (domain.Operation, error) {
@@ -553,5 +559,11 @@ func (s *Store) SetDeviceStateForUser(ctx context.Context, userID uuid.UUID, sta
 		UPDATE devices SET state = $2, disabled_at = CASE WHEN $2 = 'disabled' THEN now() ELSE NULL END,
 			config_ready = CASE WHEN $2 = 'disabled' THEN false ELSE config_ready END
 		WHERE user_id = $1 AND deleted_at IS NULL`, userID, state)
-	return err
+	if err != nil {
+		return err
+	}
+	if state == domain.DeviceDisabled {
+		return s.DisableVpnCredentialsForUser(ctx, userID)
+	}
+	return nil
 }
