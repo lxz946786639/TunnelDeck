@@ -17,6 +17,7 @@ import (
 
 	"ovpn-admin/internal/auth"
 	"ovpn-admin/internal/domain"
+	"ovpn-admin/internal/hostprobe"
 	"ovpn-admin/internal/operations"
 	"ovpn-admin/internal/profile"
 	"ovpn-admin/internal/store"
@@ -1582,6 +1583,7 @@ func clientPackageArchiveExtension(filename string) string {
 	}
 	return extension
 }
+
 // clientPackagePublish publishes a draft package.
 
 func (s *Server) clientPackagePublish(w http.ResponseWriter, r *http.Request) {
@@ -1923,4 +1925,117 @@ func parsePrefixes(values []string) []netip.Prefix {
 
 	return result
 
+}
+
+// hostProbeReport is the normalized shape returned by /network/discover and
+// /network/discover/run. It is fed exclusively by the fixed one-shot netprobe
+// collector; no request field can influence what gets executed.
+type hostProbeReport struct {
+	Exists      bool      `json:"exists"`
+	Routes      []string  `json:"routes"`
+	DNS         []string  `json:"dns"`
+	CollectedAt time.Time `json:"collected_at,omitempty"`
+	SHA256      string    `json:"host_routes_sha256,omitempty"`
+	Fresh       bool      `json:"fresh"`
+}
+
+const hostProbeFreshWindow = 10 * time.Minute
+
+func newHostProbeReport() hostProbeReport {
+	return hostProbeReport{Routes: []string{}, DNS: []string{}}
+}
+
+// normalizeAgentProbe converts the agent ReadHostProbe payload (a decoded
+// JSON document of unknown shape) into the normalized report.
+func normalizeAgentProbe(payload any) (hostProbeReport, error) {
+	report := newHostProbeReport()
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return report, err
+	}
+	var parsed struct {
+		Exists      bool      `json:"exists"`
+		Routes      []string  `json:"routes"`
+		DNS         []string  `json:"dns"`
+		CollectedAt time.Time `json:"collected_at"`
+		SHA256      string    `json:"host_routes_sha256"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return report, fmt.Errorf("invalid host probe payload: %w", err)
+	}
+	report.Exists = parsed.Exists
+	report.Routes = append([]string{}, parsed.Routes...)
+	report.DNS = append([]string{}, parsed.DNS...)
+	report.CollectedAt = parsed.CollectedAt
+	report.SHA256 = parsed.SHA256
+	if !parsed.CollectedAt.IsZero() {
+		report.Fresh = time.Since(parsed.CollectedAt) <= hostProbeFreshWindow
+	}
+	return report, nil
+}
+
+// networkDiscover returns the most recent host probe report without
+// triggering a new collection.
+func (s *Server) networkDiscover(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	payload, err := s.Agent.ReadHostProbe(r.Context(), requestIDFromContext(r.Context()))
+	if err != nil {
+		writeError(w, r, http.StatusBadGateway, "HOST_PROBE_READ_FAILED", "宿主网络探测结果读取失败", map[string]any{"detail": err.Error()})
+		return
+	}
+	report, err := normalizeAgentProbe(payload)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "HOST_PROBE_INVALID", "宿主网络探测结果格式无效", nil)
+		return
+	}
+	s.audit(r, nil, "network.discover_read", "system", nil, "succeeded", nil)
+	writeJSON(w, http.StatusOK, map[string]any{"probe": report})
+}
+
+// networkDiscoverRun creates the one-shot netprobe collector container via
+// the read-only Docker socket, waits for it to finish, removes it and audits
+// the run. The request body is ignored; discovery parameters are fixed.
+func (s *Server) networkDiscoverRun(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	collector := s.HostProbe
+	if collector == nil {
+		collector = hostprobe.New(s.Config.DockerSocket)
+	}
+	result, err := collector.InstallAndCollect(r.Context())
+	if err != nil {
+		s.audit(r, nil, "network.discover_run", "system", nil, "failed", map[string]any{"error": err.Error()})
+		writeError(w, r, http.StatusBadGateway, "HOST_PROBE_RUN_FAILED", "宿主网络探测执行失败", map[string]any{"detail": err.Error()})
+		return
+	}
+	report := hostProbeReport{
+		Exists:      true,
+		Routes:      result.Routes,
+		DNS:         result.DNS,
+		CollectedAt: result.CollectedAt,
+		SHA256:      result.SHA256,
+		Fresh:       true,
+	}
+	if report.Routes == nil {
+		report.Routes = []string{}
+	}
+	if report.DNS == nil {
+		report.DNS = []string{}
+	}
+	session, _ := sessionFromContext(r.Context())
+	var actorID *uuid.UUID
+	if session.User.ID.String() != "" {
+		actorID = &session.User.ID
+	}
+	s.audit(r, actorID, "network.discover_run", "system", nil, "succeeded", map[string]any{
+		"routes_found": len(report.Routes),
+		"dns_found":    len(report.DNS),
+		"sha256":       report.SHA256,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"probe": report})
 }

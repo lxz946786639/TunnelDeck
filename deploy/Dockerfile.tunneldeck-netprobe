@@ -1,0 +1,18 @@
+# TunnelDeck host network probe collector (one-shot, created on demand by the
+# API through the Docker Engine API; never started by `docker compose up`).
+#
+# alpine + iproute2 provides `ip`; bind-tools provides dig/nslookup for
+# diagnostic parity with the host tooling. The script is fixed and accepts no
+# arguments; see deploy/netprobe.sh.
+FROM docker.m.daocloud.io/library/alpine:3.20
+
+RUN apk add --no-cache iproute2 bind-tools ca-certificates
+
+COPY deploy/netprobe.sh /usr/local/bin/netprobe.sh
+RUN chmod 0755 /usr/local/bin/netprobe.sh
+
+# Runs in the host network namespace; privileged only because reading the
+# host routing table via netlink in a host-network alpine container is
+# already available without caps — privileged is kept per the deployment
+# decision for kernel-route visibility across interfaces.
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/netprobe.sh"]

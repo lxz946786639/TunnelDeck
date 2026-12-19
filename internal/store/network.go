@@ -14,14 +14,14 @@ import (
 
 // NetworkDefaults holds the server-wide routing and DNS defaults.
 type NetworkDefaults struct {
-	RouteCIDRs      []string `json:"route_cidrs"`
-	DNSServers      []string `json:"dns_servers"`
-	AllowedRoutes   []string `json:"allowed_routes"`
-	AllowedDNS      []string `json:"allowed_dns"`
-	NATEnabled      bool     `json:"nat_enabled"`
-	NATChain        string   `json:"nat_chain"`
-	ForwardEnabled  bool     `json:"forward_enabled"`
-	UpdatedAt       time.Time `json:"updated_at"`
+	RouteCIDRs     []string  `json:"route_cidrs"`
+	DNSServers     []string  `json:"dns_servers"`
+	AllowedRoutes  []string  `json:"allowed_routes"`
+	AllowedDNS     []string  `json:"allowed_dns"`
+	NATEnabled     bool      `json:"nat_enabled"`
+	NATChain       string    `json:"nat_chain"`
+	ForwardEnabled bool      `json:"forward_enabled"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // SaveNetworkDefaults stores the global defaults as a network config revision.
@@ -47,9 +47,25 @@ func (s *Store) LatestNetworkDefaults(ctx context.Context) (NetworkDefaults, err
 	if err != nil {
 		return NetworkDefaults{}, err
 	}
-	var defaults NetworkDefaults
+	defaults := NetworkDefaults{}
 	if err := json.Unmarshal(body, &defaults); err != nil {
 		return NetworkDefaults{}, err
+	}
+	// Normalize legacy revisions where JSON fields were stored as null.
+	if defaults.RouteCIDRs == nil {
+		defaults.RouteCIDRs = []string{}
+	}
+	if defaults.DNSServers == nil {
+		defaults.DNSServers = []string{}
+	}
+	if defaults.AllowedRoutes == nil {
+		defaults.AllowedRoutes = []string{}
+	}
+	if defaults.AllowedDNS == nil {
+		defaults.AllowedDNS = []string{}
+	}
+	if defaults.NATChain == "" {
+		defaults.NATChain = "TunnelDeck"
 	}
 	return defaults, nil
 }
@@ -124,9 +140,9 @@ func (s *Store) PolicyUsageStats(ctx context.Context) (PolicyUsageSummary, error
 
 // NATStatus reports the state of the TunnelDeck-managed NAT chain.
 type NATStatus struct {
-	Chain          string `json:"chain"`
-	Exists         bool   `json:"exists"`
-	ForwardEnabled bool   `json:"forward_enabled"`
+	Chain          string     `json:"chain"`
+	Exists         bool       `json:"exists"`
+	ForwardEnabled bool       `json:"forward_enabled"`
 	UpdatedAt      *time.Time `json:"updated_at,omitempty"`
 }
 

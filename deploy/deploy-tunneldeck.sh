@@ -84,7 +84,8 @@ sync_files() {
   if [ "$repo_root" != "$DEPLOY_DIR" ]; then
     echo "== 同步源文件到 $DEPLOY_DIR =="
     for f in docker-compose.tunneldeck.yml Dockerfile.tunneldeck Dockerfile.tunneldeck-agent \
-             deploy/Dockerfile.tunneldeck-openvpn deploy/entrypoint.tunneldeck-openvpn.sh; do
+             deploy/Dockerfile.tunneldeck-openvpn deploy/entrypoint.tunneldeck-openvpn.sh \
+             deploy/Dockerfile.tunneldeck-netprobe deploy/netprobe.sh; do
       [ -f "$repo_root/$f" ] && cp -f "$repo_root/$f" "$DEPLOY_DIR/$f"
     done
     [ -d "$repo_root/deploy/hooks" ] && cp -rf "$repo_root/deploy/hooks/." "$DEPLOY_DIR/deploy/hooks/"
@@ -161,6 +162,7 @@ EOF
 }
 
 build_agent() { sync_files; echo "== 构建 agent =="; $COMPOSE build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} tunneldeck-agent; }
+build_netprobe() { sync_files; echo "== 构建 netprobe 采集器镜像 =="; $COMPOSE build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} tunneldeck-netprobe; }
 build_openvpn() { sync_files; echo "== 构建 openvpn =="; $COMPOSE build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} tunneldeck-openvpn; }
 
 # ---- 辅助命令 ----
@@ -174,6 +176,8 @@ esac
 has api && build_api
 has agent && build_agent
 has openvpn && build_openvpn
+# netprobe 采集器镜像随 api 一并构建（API 通过 docker.sock 按需创建其容器）
+has api && build_netprobe
 has postgres && echo "== postgres 使用官方镜像，无需构建；如需重建容器: $COMPOSE up -d --force-recreate tunneldeck-postgres"
 
 # ---- 重启 ----

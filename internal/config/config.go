@@ -29,13 +29,16 @@ type Config struct {
 	CCDPath           string
 	EasyRSABin        string
 	OpenVPNManagement string
-	HookSpoolDir       string
+	HookSpoolDir      string
 	BackupPath        string
 	MigrationsPath    string
 	StaticPath        string
 	BootstrapAdmin    string
 	BootstrapPassword string
 	Environment       string
+	// DockerSocket is the read-only mounted Docker Engine API socket used by
+	// the host network probe collector. Empty disables host discovery.
+	DockerSocket string
 	// Client profile deployment defaults.
 	ClientProfileRemoteHost string
 	ClientProfileRemotePort int
@@ -90,6 +93,7 @@ func load() Config {
 		BootstrapAdmin:          env("TUNNELDECK_BOOTSTRAP_ADMIN", "admin"),
 		BootstrapPassword:       os.Getenv("TUNNELDECK_BOOTSTRAP_PASSWORD"),
 		Environment:             env("TUNNELDECK_ENV", "production"),
+		DockerSocket:            env("TUNNELDECK_DOCKER_SOCKET", "/var/run/docker.sock"),
 		ClientProfileRemoteHost: env("TUNNELDECK_CLIENT_PROFILE_REMOTE_HOST", ""),
 		ClientProfileRemotePort: envInt("TUNNELDECK_CLIENT_PROFILE_REMOTE_PORT", 0),
 		ClientProfileProtocol:   env("TUNNELDECK_CLIENT_PROFILE_PROTOCOL", ""),

@@ -90,10 +90,12 @@ export const normalize = (list: string[]) =>
 /** 由服务端网络默认值推导签发继承快照。 */
 export function defaultsFrom(defaults: ApiNetworkDefaults | null): Defaults {
   if (!defaults) return null;
+  const routeCidrs = Array.isArray(defaults.route_cidrs) ? defaults.route_cidrs : [];
+  const dnsServers = Array.isArray(defaults.dns_servers) ? defaults.dns_servers : [];
   return {
-    mode: defaults.route_cidrs.length ? "split_tunnel" : "full_tunnel",
-    routes: [...defaults.route_cidrs],
-    dns: [...defaults.dns_servers],
+    mode: routeCidrs.length ? "split_tunnel" : "full_tunnel",
+    routes: [...routeCidrs],
+    dns: [...dnsServers],
   };
 }
 export function resolve(d: PolicyDraft, defaults: Defaults): Resolved | null {
