@@ -35,6 +35,10 @@ type Session struct {
 	User      domain.User
 	Token     string
 	CSRFToken string
+	// csrfTokenRaw carries the plaintext CSRF token when a request needs to
+	// re-issue it to the client (e.g. GET /me after a reload). It is left empty
+	// on the login path, where the caller already holds the plaintext.
+	csrfTokenRaw string
 }
 
 type Service struct {
@@ -147,6 +151,17 @@ func (s *Service) Login(ctx context.Context, username, password, sourceIP, userA
 	return Session{ID: id, User: u, Token: token, CSRFToken: csrf}, nil
 }
 
+// NewSessionWithCSRF builds a Session carrying the raw CSRF token so the
+// http layer can hand it back to the browser. Only the hash is persisted, so
+// the plaintext cannot be recovered from storage later.
+func (s *Service) NewSessionWithCSRF(id uuid.UUID, user domain.User, token, csrfToken string) Session {
+	return Session{ID: id, User: user, Token: token, CSRFToken: csrfToken, csrfTokenRaw: csrfToken}
+}
+
+// RawCSRFToken returns the plaintext CSRF token if this Session was built via
+// NewSessionWithCSRF.
+func (sess Session) RawCSRFToken() string { return sess.csrfTokenRaw }
+
 func (s *Service) FromRequest(ctx context.Context, token string) (Session, string, error) {
 	if token == "" {
 		return Session{}, "", errors.New("unauthenticated")
@@ -164,7 +179,7 @@ func (s *Service) FromRequest(ctx context.Context, token string) (Session, strin
 		_ = s.Store.RevokeSession(ctx, sessionID)
 		return Session{}, "", errors.New("unauthenticated")
 	}
-	return Session{ID: sessionID, User: u}, csrfHash, nil
+	return Session{ID: sessionID, User: u, csrfTokenRaw: csrfHash}, csrfHash, nil
 }
 
 func CSRFMatches(storedHashHex, value string) bool {

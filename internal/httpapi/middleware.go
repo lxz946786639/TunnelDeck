@@ -49,11 +49,14 @@ func (s *Server) withSession(next http.Handler) http.Handler {
 			writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
 			return
 		}
-		session, _, err := s.Auth.FromRequest(r.Context(), cookie.Value)
+		session, csrfHash, err := s.Auth.FromRequest(r.Context(), cookie.Value)
 		if err != nil {
 			writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "会话已失效，请重新登录", nil)
 			return
 		}
+		// Carry the plaintext CSRF token (the stored hash is the value the client
+		// must echo back) so GET /me can re-issue it after a page reload.
+		session = s.Auth.NewSessionWithCSRF(session.ID, session.User, session.Token, csrfHash)
 		ctx := context.WithValue(r.Context(), sessionKey, session)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
