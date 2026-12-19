@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Download, Plus, RefreshCcw, Settings2, ShieldX, RotateCw, KeyRound, ChevronDown, Copy, Check } from "lucide-react";
+import { Download, Plus, RefreshCcw, Settings2, ShieldX, RotateCw, KeyRound, Copy, Check } from "lucide-react";
 import {
   Button,
   Card,
@@ -16,7 +16,7 @@ import {
 import { Banner, EmptyState } from "../../ds/feedback";
 import { Tag } from "../../ds/status";
 import { Cert, expiring, canRenew, canRotate, canRevoke, Filter, useInventory, type Account, type Asset } from "../Inventory";
-import { ConfirmDialog, Drawer, Modal, Popover } from "../../ds/overlay";
+import { ConfirmDialog, Drawer, Modal } from "../../ds/overlay";
 import { DataTable, FilterBar } from "../../ds/table";
 import { fmtDateTime } from "../../lib/format";
 import { useOps } from "../../state/ops";
@@ -72,7 +72,7 @@ export default function Devices() {
   const [confirmRevoke, setConfirmRevoke] = useState<Asset>();
   const [confirmCertAction, setConfirmCertAction] = useState<{ asset: Asset; action: "renew" | "rotate" }>();
   const [confirmDisable, setConfirmDisable] = useState<Asset>();
-  const [certMenuFor, setCertMenuFor] = useState<string>();
+
   const [copied, setCopied] = useState<string>();
   const [notice, setNotice] = useState("");
   const [requests, setRequests] = useState<ApiDeviceRequest[]>([]);
@@ -202,7 +202,6 @@ export default function Devices() {
       setCenterOpen(true);
       setConfirmRevoke(undefined);
       setConfirmCertAction(undefined);
-      setCertMenuFor(undefined);
       await refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "证书任务创建失败");
@@ -394,92 +393,43 @@ export default function Devices() {
                 key: "actions",
                 title: "操作",
                 render: (d) => (
-                  <div className="relative flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                  <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                     <Button size="sm" icon={<Download size={13} />} disabled={!d.configReady} onClick={() => void doDownload(d)}>
                       下载
                     </Button>
                     <Button size="sm" icon={<Settings2 size={13} />} onClick={() => setPolicyOpen(d)}>
                       策略
                     </Button>
-                    <Button
-                      size="sm"
-                      onClick={() => setCertMenuFor(certMenuFor === d.id ? undefined : d.id)}
-                      aria-label="证书操作"
-                    >
-                      证书操作
-                      <ChevronDown size={13} />
-                    </Button>
-                    <Popover open={certMenuFor === d.id} onClose={() => setCertMenuFor(undefined)} className="w-44">
-                      {/* 未签发 / 已吊销 / 签发中：只能（重新）签发 */}
-                      {(d.unissued || d.certStatus === "revoked" || d.certStatus === "pending") && d.certificateId !== undefined && (
-                        <button
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-ink hover:bg-subtle"
-                          onClick={() => {
-                            setCertMenuFor(undefined);
-                            setIssue({ kind: "existing", deviceId: d.id });
-                          }}
-                        >
-                          <Plus size={13} />
-                          {d.unissued ? "签发" : "重新签发"}
-                        </button>
-                      )}
-                      {/* 可续期 / 可轮换 / 可吊销：按状态门禁显示 */}
-                      {d.certificateId && (canRenew(d) || canRotate(d) || canRevoke(d)) && (
-                        <>
-                          {canRenew(d) && (
-                            <button
-                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-ink hover:bg-subtle disabled:opacity-50"
-                              disabled={busy}
-                              onClick={() => {
-                                setCertMenuFor(undefined);
-                                setConfirmCertAction({ asset: d, action: "renew" });
-                              }}
-                            >
-                              <RotateCw size={13} />
-                              续期
-                            </button>
-                          )}
-                          {canRotate(d) && (
-                            <button
-                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-ink hover:bg-subtle disabled:opacity-50"
-                              disabled={busy}
-                              onClick={() => {
-                                setCertMenuFor(undefined);
-                                setConfirmCertAction({ asset: d, action: "rotate" });
-                              }}
-                            >
-                              <KeyRound size={13} />
-                              轮换
-                            </button>
-                          )}
-                          {canRevoke(d) && (
-                            <button
-                              className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-bad hover:bg-bad-soft disabled:opacity-50"
-                              disabled={busy}
-                              onClick={() => {
-                                setCertMenuFor(undefined);
-                                setConfirmRevoke(d);
-                              }}
-                            >
-                              <ShieldX size={13} />
-                              吊销
-                            </button>
-                          )}
-                        </>
-                      )}
-                      {/* 有证书但当前状态无任何可用操作 */}
-                      {d.certificateId && !d.unissued && !canRenew(d) && !canRotate(d) && !canRevoke(d) && (
-                        <p className="px-2.5 py-1.5 text-xs text-ink-3">当前状态无可执行操作</p>
-                      )}
-                      {/* 已吊销：提示重新签发 */}
-                      {d.certStatus === "revoked" && (
-                        <p className="px-2.5 py-1 text-xs text-ink-3">证书已吊销，如需继续请重新签发</p>
-                      )}
-                      {/* 证书信息缺失 */}
-                      {!d.certificateId && !d.unissued && (
-                        <p className="px-2.5 py-1.5 text-xs text-ink-3">证书信息缺失，无法操作</p>
-                      )}
-                    </Popover>
+                    {/* 未签发 / 已吊销 / 签发中：可（重新）签发 */}
+                    {(d.unissued || d.certStatus === "revoked" || d.certStatus === "pending") && (
+                      <Button size="sm" variant="primary" icon={<Plus size={13} />} onClick={() => setIssue({ kind: "existing", deviceId: d.id })}>
+                        {d.unissued ? "签发" : "重新签发"}
+                      </Button>
+                    )}
+                    {/* 可续期 / 可轮换 / 可吊销：按状态门禁平铺 */}
+                    {d.certificateId && canRenew(d) && (
+                      <Button size="sm" icon={<RotateCw size={13} />} disabled={busy} onClick={() => setConfirmCertAction({ asset: d, action: "renew" })}>
+                        续期
+                      </Button>
+                    )}
+                    {d.certificateId && canRotate(d) && (
+                      <Button size="sm" icon={<KeyRound size={13} />} disabled={busy} onClick={() => setConfirmCertAction({ asset: d, action: "rotate" })}>
+                        轮换
+                      </Button>
+                    )}
+                    {d.certificateId && canRevoke(d) && (
+                      <Button size="sm" variant="danger-outline" icon={<ShieldX size={13} />} disabled={busy} onClick={() => setConfirmRevoke(d)}>
+                        吊销
+                      </Button>
+                    )}
+                    {/* 有证书但当前状态无任何可用操作（如签发中） */}
+                    {d.certificateId && !d.unissued && d.certStatus !== "pending" && d.certStatus !== "revoked" && !canRenew(d) && !canRotate(d) && !canRevoke(d) && (
+                      <span className="text-xs text-ink-3">签发中…</span>
+                    )}
+                    {/* 证书信息缺失 */}
+                    {!d.certificateId && !d.unissued && d.certStatus !== "revoked" && (
+                      <span className="text-xs text-ink-3">证书信息缺失</span>
+                    )}
                   </div>
                 ),
               },
