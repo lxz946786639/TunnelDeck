@@ -1,6 +1,6 @@
 import { useLayer } from "../ds/overlay";
 import { useState, useEffect, type ReactNode } from "react";
-import { Bell, Menu, X, ListChecks } from "lucide-react";
+import { Bell, Menu, X, ListChecks, Palette } from "lucide-react";
 import { adminNav } from "./nav";
 import TaskCenter from "./TaskCenter";
 import { Link, useRouter } from "../lib/router";
@@ -94,6 +94,16 @@ export default function AdminShell({ crumbs, children }: { crumbs: Crumb[]; chil
           ))}
         </nav>
         <div className="border-t border-white/8 px-4 py-3">
+          <Link
+            to="/admin/design"
+            className={cx(
+              "mb-2 flex items-center gap-2 text-xs hover:text-white",
+              path.startsWith("/admin/design") ? "text-white" : "text-sidebar-ink",
+            )}
+          >
+            <Palette className="size-3.5" />
+            组件规范
+          </Link>
           <p className="text-[11px] leading-relaxed text-white/35">
             TunnelDeck 管理控制台
             <br />
