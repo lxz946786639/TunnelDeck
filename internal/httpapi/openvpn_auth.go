@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
-
 )
 
 // vpnAuthRequest is the JSON payload of the restricted OpenVPN
@@ -56,4 +55,3 @@ func (s *Server) openvpnAuth(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
 }
-

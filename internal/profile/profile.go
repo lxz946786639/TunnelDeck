@@ -102,6 +102,10 @@ func Build(opts Options) ([]byte, error) {
 
 	var b strings.Builder
 	b.WriteString("client\n")
+	// The server enforces certificate + username/password for every client.
+	// The profile never embeds credentials; the client prompts for them or
+	// uses credentials saved by the user in the client UI.
+	b.WriteString("auth-user-pass\n")
 	b.WriteString("dev tun\n")
 	fmt.Fprintf(&b, "remote %s %d\n", opts.RemoteHost, opts.RemotePort)
 	b.WriteString("proto " + opts.Protocol + "\n")

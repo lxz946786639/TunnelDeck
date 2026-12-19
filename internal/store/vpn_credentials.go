@@ -40,7 +40,7 @@ var (
 // device. The device UUID is not a secret, so exposing the username is safe;
 // it is only an identifier for the second factor.
 func GenerateVpnUsername(deviceID uuid.UUID) string {
-	return "vpn-" + fmt.Sprintf("%x", deviceID)
+	return "vpn-" + deviceID.String()
 }
 
 // NewVpnUsername generates a unique random VPN username.
@@ -84,6 +84,7 @@ func (s *Store) UpsertVpnCredential(ctx context.Context, deviceID uuid.UUID, use
 func (s *Store) EnsureVpnCredential(ctx context.Context, deviceID uuid.UUID) (domain.DeviceVpnCredential, error) {
 	return s.UpsertVpnCredential(ctx, deviceID, GenerateVpnUsername(deviceID), "", "password")
 }
+
 // ResetVpnCredential stores a new password hash for the device credential,
 // clears the lock state and marks the credential as must-reset. The plaintext
 // password is returned only to the caller of this request and is never

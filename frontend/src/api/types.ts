@@ -242,6 +242,21 @@ export type ApiDiagnostic = {
   details: Record<string, unknown>
   checked_at?: string
 }
+export type ApiVpnCredential = {
+  exists: boolean
+  device_id: string
+  username?: string
+  mode?: string
+  enabled: boolean
+  must_reset: boolean
+  failed_attempts: number
+  locked: boolean
+  locked_until?: string
+  last_success_at?: string
+  created_at?: string
+  updated_at?: string
+}
+
 export type ApiDeviceCertificate = {
   id: string
   common_name?: string

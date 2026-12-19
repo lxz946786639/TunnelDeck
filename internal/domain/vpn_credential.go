@@ -11,18 +11,18 @@ import (
 // credential only supplements it; it is never written into client profiles.
 // One device owns at most one credential row.
 type DeviceVpnCredential struct {
-	ID              uuid.UUID  `json:"id"`
-	DeviceID        uuid.UUID  `json:"device_id"`
-	Username        string     `json:"username"`
-	PasswordHash    string     `json:"-"`
-	Mode            string     `json:"mode"`
-	Enabled         bool       `json:"enabled"`
-	MustReset       bool       `json:"must_reset"`
-	FailedAttempts  int        `json:"failed_attempts"`
-	LockedUntil     *time.Time `json:"locked_until,omitempty"`
-	LastSuccessAt   *time.Time `json:"last_success_at,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	ID             uuid.UUID  `json:"id"`
+	DeviceID       uuid.UUID  `json:"device_id"`
+	Username       string     `json:"username"`
+	PasswordHash   string     `json:"-"`
+	Mode           string     `json:"mode"`
+	Enabled        bool       `json:"enabled"`
+	MustReset      bool       `json:"must_reset"`
+	FailedAttempts int        `json:"failed_attempts"`
+	LockedUntil    *time.Time `json:"locked_until,omitempty"`
+	LastSuccessAt  *time.Time `json:"last_success_at,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 // VpnCredentialState summarizes the authentication posture of one device

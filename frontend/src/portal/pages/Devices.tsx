@@ -4,7 +4,7 @@ import { Bytes } from "../../ds/status";
 
 import { unavailable } from "../portalApi";
 import Contact from "../Contact";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Download, Laptop, Monitor, Pencil, Plus, RefreshCcw, Smartphone } from "lucide-react";
 import { Button, Card, CardHeader, DescList, Mono, PageHeader } from "../../ds/primitives";
 import { Tag, certStatusMeta } from "../../ds/status";
@@ -15,6 +15,8 @@ import { daysUntil, fmtDate, fmtDateTime, fmtRelative } from "../../lib/format";
 import { MAX_DEVICES } from "../portalApi";
 import { usePortal, type PortalDevice } from "../store";
 import { DownloadDialog, NewDeviceDialog, ReissueDialog, RenameDialog } from "../DeviceDialogs";
+import { myDeviceVpnCredential } from "../../api/portal";
+import type { ApiVpnCredential } from "../../api/types";
 
 export function PlatformIcon({ p, className = "size-5" }: { p: string; className?: string }) {
   if (p === "iOS" || p === "Android") return <Smartphone className={className} />;
@@ -52,9 +54,25 @@ export default function Devices({ id }: { id: string }) {
   const [download, setDownload] = useState<PortalDevice | null>(null);
   const [reissue, setReissue] = useState<PortalDevice | null>(null);
   const [newOpen, setNewOpen] = useState(false);
+  const [credential, setCredential] = useState<ApiVpnCredential | null>(null);
   const active = devices.filter((d) => d.certStatus !== "revoked");
   const pendingNew = requests.filter((r) => r.kind === "new_device" && r.status === "pending").length;
   const full = active.length + pendingNew >= MAX_DEVICES;
+
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    myDeviceVpnCredential(id)
+      .then((result) => {
+        if (!cancelled) setCredential(result.credential);
+      })
+      .catch(() => {
+        if (!cancelled) setCredential(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id, devices]);
 
   if (id) {
     const d = devices.find((x) => x.id === id);
@@ -89,7 +107,24 @@ export default function Devices({ id }: { id: string }) {
               { label: "上行合计", value: <Bytes value={history.reduce((n, c) => n + c.bytesOut, 0)} /> },
             ]}
           />
-          {reason && (
+          {credential?.exists && (
+            <div className="mt-4 rounded-md border border-line bg-subtle px-3 py-2.5">
+              <div className="flex items-center justify-between">
+                <p className="text-sm font-medium">VPN 认证（用户名密码）</p>
+                <Tag tone={credential.enabled ? (credential.locked ? "bad" : credential.must_reset ? "warn" : "ok") : "unk"}>
+                  {credential.locked ? "已锁定" : credential.enabled ? (credential.must_reset ? "待重置" : "已启用") : "已禁用"}
+                </Tag>
+              </div>
+              <p className="mt-1.5 text-xs text-ink-2">
+                VPN 用户名：<Mono className="text-ink-2">{credential.username}</Mono>
+                {credential.last_success_at && <> · 最近认证成功 {fmtDateTime(credential.last_success_at)}</>}
+              </p>
+              {credential.must_reset && (
+                <p className="mt-1 text-xs text-warn">初始密码尚未设置，请联系管理员生成一次性密码后再连接。</p>
+              )}
+              <p className="mt-1 text-xs text-ink-3">下载的配置不包含密码；连接时由客户端提示输入用户名密码。</p>
+            </div>
+          )}          {reason && (
             <Banner tone="warn" className="mt-4">
               {reason} · <Contact />
             </Banner>

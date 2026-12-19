@@ -1,5 +1,5 @@
 import { apiFetch } from "./client"
-import type { ApiDevice, ApiSession, ApiTrafficSummary, ApiDeviceRequest } from "./types"
+import type { ApiDevice, ApiSession, ApiTrafficSummary, ApiDeviceRequest, ApiVpnCredential } from "./types"
 
 export const myDevices = () => apiFetch<{ items: ApiDevice[]; next_cursor?: string }>("/me/devices")
 export const mySessions = () => apiFetch<{ items: ApiSession[]; next_cursor?: string }>("/me/sessions")
@@ -24,6 +24,9 @@ export const myDeviceCertificates = (deviceId: string) =>
 export const renameMyDevice = (deviceId: string, name: string) =>
   apiFetch<{ ok: boolean }>(`/me/devices/${deviceId}/rename`, { method: "POST", body: JSON.stringify({ name }) })
 
+
+export const myDeviceVpnCredential = (deviceId: string) =>
+  apiFetch<{ credential: ApiVpnCredential }>(`/me/devices/${deviceId}/vpn-credential`)
 const fileURL = async (path: string, fallbackMessage: string): Promise<Blob> => {
   const response = await fetch(path, { credentials: "include" })
   if (!response.ok) throw new Error((await response.text()) || fallbackMessage)

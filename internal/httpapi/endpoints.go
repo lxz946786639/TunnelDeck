@@ -116,6 +116,9 @@ func (s *Server) myDevicePortalSub(w http.ResponseWriter, r *http.Request) {
 	case "rename":
 		s.myDeviceRename(w, r)
 		return
+	case "vpn-credential":
+		s.myDeviceVpnCredential(w, r)
+		return
 	}
 	writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
 }

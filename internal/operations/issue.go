@@ -20,14 +20,14 @@ import (
 // IssueInput is the frozen payload of a certificate_issue operation. It is
 // validated at request time and never re-read from the HTTP request.
 type IssueInput struct {
-	CommonName  string         `json:"common_name"`
-	Purpose     string         `json:"purpose"`
+	CommonName  string               `json:"common_name"`
+	Purpose     string               `json:"purpose"`
 	Policy      domain.RoutingPolicy `json:"policy"`
-	FixedIP     string         `json:"fixed_ip,omitempty"`
-	ActorID     *uuid.UUID     `json:"actor_id,omitempty"`
-	Device      IssueTarget    `json:"device"`
-	RenewedFrom *string        `json:"renewed_from_cn,omitempty"`
-	Rotation    *string        `json:"rotation_from_cn,omitempty"`
+	FixedIP     string               `json:"fixed_ip,omitempty"`
+	ActorID     *uuid.UUID           `json:"actor_id,omitempty"`
+	Device      IssueTarget          `json:"device"`
+	RenewedFrom *string              `json:"renewed_from_cn,omitempty"`
+	Rotation    *string              `json:"rotation_from_cn,omitempty"`
 }
 
 // IssueTarget selects device ownership at orchestration time.
@@ -41,19 +41,19 @@ type IssueTarget struct {
 }
 
 const (
-	StepValidate     = "validate"
-	StepDevice       = "device"
-	StepQuota        = "quota"
-	StepPolicy       = "policy"
-	StepIP           = "ip"
-	StepIssue        = "issue"
-	StepVerify       = "verify"
-	StepCCDWrite     = "ccd_write"
-	StepCCDRead      = "ccd_read"
-	StepCRL          = "crl"
-	StepEnable       = "enable"
+	StepValidate      = "validate"
+	StepDevice        = "device"
+	StepQuota         = "quota"
+	StepPolicy        = "policy"
+	StepIP            = "ip"
+	StepIssue         = "issue"
+	StepVerify        = "verify"
+	StepCCDWrite      = "ccd_write"
+	StepCCDRead       = "ccd_read"
+	StepCRL           = "crl"
+	StepEnable        = "enable"
 	StepVpnCredential = "vpn_credential"
-	StepAudit        = "audit"
+	StepAudit         = "audit"
 )
 
 var issueSteps = []string{
@@ -177,12 +177,12 @@ func (st *issueState) run(ctx context.Context) (any, error) {
 		st.cert = record
 	}
 	return map[string]any{
-		"device_id":     st.device.ID,
-		"common_name":   st.cert.CommonName,
-		"serial":        st.cert.Serial,
-		"policy_id":     st.policy.ID,
-		"config_ready":  configReady,
-		"fixed_ip":      st.ip,
+		"device_id":    st.device.ID,
+		"common_name":  st.cert.CommonName,
+		"serial":       st.cert.Serial,
+		"policy_id":    st.policy.ID,
+		"config_ready": configReady,
+		"fixed_ip":     st.ip,
 	}, nil
 }
 
@@ -246,6 +246,12 @@ func (st *issueState) runIssueSteps(ctx context.Context) error {
 
 	if _, err := st.step(ctx, StepEnable, func() (any, error) {
 		return st.enableDownload(ctx)
+	}); err != nil {
+		return err
+	}
+
+	if _, err := st.step(ctx, StepVpnCredential, func() (any, error) {
+		return st.ensureVpnCredential(ctx)
 	}); err != nil {
 		return err
 	}
@@ -479,9 +485,9 @@ func (st *issueState) readBackCCD(ctx context.Context) (any, error) {
 	}
 	body, _ := json.Marshal(result)
 	var parsed struct {
-		Exists      bool   `json:"exists"`
-		Content     string `json:"content"`
-		ContentSHA  string `json:"content_sha256"`
+		Exists     bool   `json:"exists"`
+		Content    string `json:"content"`
+		ContentSHA string `json:"content_sha256"`
 	}
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return nil, err
@@ -530,6 +536,18 @@ func (st *issueState) enableDownload(ctx context.Context) (any, error) {
 		return nil, err
 	}
 	return map[string]any{"config_ready": true}, nil
+}
+
+// ensureVpnCredential creates or refreshes the device VPN credential after a
+// successful issuance. The credential starts with an unusable hash and
+// must_reset=true; no plaintext password is generated here. The plaintext
+// password is only produced by the administrative reset endpoint.
+func (st *issueState) ensureVpnCredential(ctx context.Context) (any, error) {
+	cred, err := st.issuer.Store.EnsureVpnCredential(ctx, st.device.ID)
+	if err != nil {
+		return nil, fmt.Errorf("vpn credential ensure failed: %w", err)
+	}
+	return map[string]any{"credential_id": cred.ID, "username": cred.Username, "must_reset": cred.MustReset}, nil
 }
 
 func (st *issueState) writeAudit(ctx context.Context) (any, error) {

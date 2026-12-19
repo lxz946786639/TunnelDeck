@@ -66,6 +66,35 @@ ssh app227 'cd /opt/docker-data/TunnelDeck && ./deploy/deploy-tunneldeck.sh api 
 
 > agent 的 `--prebuilt` 支持：脚本目前 `--prebuilt` 只处理 api。agent 二进制更新可用同样思路，或临时用 `docker cp` + `docker restart tunneldeck-agent`。
 
+## 平台标签与 VPN 用户名密码认证（本次更新）
+
+本次更新包含两部分：平台字段明确为管理标签（默认 Windows，字段旁显示"标签"），以及 OpenVPN 连接新增"客户端证书 + 用户名密码"双因素认证。
+
+### 行为变化
+
+- 新建设备默认平台为 `Windows`；平台仅用于管理分类、筛选与审计，**不写入证书，也不能限制证书使用平台**。
+- OpenVPN 全局启用用户名密码校验（`auth-user-pass-verify`）。客户端证书仍是必需的第一因素；用户名密码是服务端额外校验的第二因素。
+- 每台设备拥有独立凭据（VPN 用户名 + Argon2ID 密码哈希）。密码只在管理端"重置并展示"时一次性返回，不写入数据库、日志、审计或 `.ovpn` 文件。
+- 新签发设备自动创建凭据（初始为"待重置"状态）；管理员在设备详情"VPN 认证"区域生成一次性密码。
+- 设备停用、证书吊销、账号到期都会自动禁用对应凭据。
+- `.ovpn` 配置新增 `auth-user-pass` 指令，客户端连接时会提示输入用户名密码；配置文件本身不包含任何凭据。
+
+### 部署顺序（必须遵守）
+
+由于用户名密码校验是全局启用的，存量设备在凭据未就绪前将无法连接。请按以下顺序操作：
+
+1. **应用数据库迁移**：更新 `migrations/`（新增 `004_device_vpn_credentials.sql`），重启 api 容器自动执行迁移。迁移会为所有存量设备生成凭据记录（不可用占位哈希 + `must_reset=true`），**不会产生明文密码**。
+2. **配置共享密钥**：在 227 的 `.env` 中设置 `TUNNELDECK_VPN_AUTH_SHARED_SECRET`（强随机，如 `openssl rand -hex 32`），用于 OpenVPN 校验脚本调用受限内部接口。
+3. **更新 API**：部署新 API（含前端），迁移与凭据接口生效。
+4. **为存量设备生成密码**：管理员在设备详情页"VPN 认证"区域逐台"生成初始密码"，把一次性用户名密码转告用户。
+5. **用户重新下载配置**：用户重新下载 `.ovpn`（不含密码），并在客户端输入新凭据。
+6. **最后启用 OpenVPN 校验**：部署新 openvpn 配置（`auth-user-pass-verify`）并重启 openvpn 容器。此步骤之前所有设备仍可凭证书连接；此步骤之后所有设备必须同时具备有效证书与凭据。
+
+### 回滚说明
+
+- 回滚 API 镜像即可恢复旧行为（旧 API 不校验用户名密码）。
+- `auth-user-pass-verify` 行可从 `conf/server.conf` 移除并重启 openvpn 容器，立即恢复仅证书认证。
+- 凭据表与迁移可保留，不影响旧版本运行。
 ## 注意事项
 
 - 227 部署目录是 `/opt/docker-data/TunnelDeck`，源码镜像在 `/tmp/td-src`（GitHub 拉取经常超时，推荐 scp 直接传文件）。

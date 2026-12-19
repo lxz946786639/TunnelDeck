@@ -231,7 +231,7 @@ export function Field({
   children,
   htmlFor,
 }: {
-  label: string;
+  label: ReactNode;
   required?: boolean;
   hint?: ReactNode;
   error?: string | null;
