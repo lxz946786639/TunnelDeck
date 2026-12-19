@@ -638,13 +638,11 @@ func (s *Server) issuancePreview(w http.ResponseWriter, r *http.Request) {
 	if policy.Mode == "" {
 		policy.Mode = domain.PolicyFullTunnel
 	}
-	// Mirror the issuance orchestrator (freezePolicy): certificate issuance
-	// validates routes/DNS against a permissive allowlist that contains all
-	// IPv4 space, so the preview must use the same prefixes. Passing nil here
-	// (the previous behavior) rejected every split-tunnel route and made the
-	// preview fail even though issuance would succeed.
-	permissive := []netip.Prefix{netip.PrefixFrom(netip.AddrFrom4([4]byte{0, 0, 0, 0}), 0)}
-	normalized, err := policy.Normalize(permissive, permissive, netip.Prefix{})
+	// Mirror the issuance orchestrator (freezePolicy): both validate against
+	// the server allowlists (empty = unrestricted, configured = strict), so the
+	// preview must use the same prefixes.
+	defaults, _ := s.Store.LatestNetworkDefaults(r.Context())
+	normalized, err := policy.Normalize(parsePrefixes(defaults.AllowedRoutes), parsePrefixes(defaults.AllowedDNS), netip.Prefix{})
 	if err != nil {
 		blockers = append(blockers, err.Error())
 	}

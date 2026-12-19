@@ -329,12 +329,11 @@ func (st *issueState) freezePolicy(ctx context.Context) (domain.PolicyRevision, 
 		source = domain.PolicySourceServerDefault
 	}
 	// Normalize validates CIDR syntax, duplicates, overlaps and VPN conflicts.
-	// An empty allowedRoutes list would reject every split route, so we pass a
-	// permissive prefix that contains all IPv4 space. The admin allowlist is
-	// enforced at the HTTP layer before the operation is queued.
-	allowedRoutes := []netip.Prefix{netip.PrefixFrom(netip.AddrFrom4([4]byte{0, 0, 0, 0}), 0)}
-	allowedDNS := []netip.Prefix{netip.PrefixFrom(netip.AddrFrom4([4]byte{0, 0, 0, 0}), 0)}
-	normalized, err := policy.Normalize(allowedRoutes, allowedDNS, netip.Prefix{})
+	// Use the same allowlists as the HTTP layer (adjustRoutingPolicy /
+	// previewRoutingPolicy) so issuance and policy adjustment enforce identical
+	// semantics: empty allowlist = unrestricted, configured list = strict.
+	defaults, _ := st.issuer.Store.LatestNetworkDefaults(ctx)
+	normalized, err := policy.Normalize(parsePrefixes(defaults.AllowedRoutes), parsePrefixes(defaults.AllowedDNS), netip.Prefix{})
 	if err != nil {
 		return domain.PolicyRevision{}, err
 	}
@@ -607,4 +606,26 @@ func stepIndex(name string) int {
 		}
 	}
 	return len(issueSteps)
+}
+
+// parsePrefixes converts string CIDRs/IPs to netip.Prefix, skipping invalid
+// entries. Single IP addresses become /32 (IPv4) or /128 (IPv6) prefixes so
+// they work as DNS allowlist entries.
+func parsePrefixes(values []string) []netip.Prefix {
+	result := make([]netip.Prefix, 0, len(values))
+	for _, raw := range values {
+		raw = strings.TrimSpace(raw)
+		if prefix, err := netip.ParsePrefix(raw); err == nil {
+			result = append(result, prefix)
+			continue
+		}
+		if addr, err := netip.ParseAddr(raw); err == nil {
+			bits := 32
+			if addr.Is6() {
+				bits = 128
+			}
+			result = append(result, netip.PrefixFrom(addr, bits))
+		}
+	}
+	return result
 }
