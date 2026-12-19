@@ -311,7 +311,7 @@ export function PolicyAdjust({ deviceId, deviceName, current, onClose, onApplied
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [preview, setPreview] = useState<{ policy: Record<string, unknown>; conflicts?: unknown[] } | null>(null);
+  const [preview, setPreview] = useState<{ policy: Record<string, unknown> } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const def = defaultsFrom(defaults);
   const resolved = resolve(draft, def);
@@ -445,12 +445,6 @@ export function PolicyAdjust({ deviceId, deviceName, current, onClose, onApplied
                       {JSON.stringify(preview.policy)}
                     </span>
                   ),
-                },
-                {
-                  label: "全局推送冲突",
-                  value: Array.isArray(preview.conflicts) && preview.conflicts.length
-                    ? preview.conflicts.length + " 项冲突，应用时将被拒绝"
-                    : "无",
                 },
               ]}
             />

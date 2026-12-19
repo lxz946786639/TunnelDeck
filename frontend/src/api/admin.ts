@@ -115,7 +115,7 @@ export const runNetworkDiscover = () => apiFetch<{ probe: ApiHostProbeResult }>(
 export const saveNetworkDefaults = (defaults: ApiNetworkDefaults) => apiFetch<{ ok: boolean }>("/network/defaults", { method: "POST", body: JSON.stringify(defaults) })
 export const getPoolUsage = () => apiFetch<{ pool: ApiPoolUsage }>("/network/pool")
 export const getDeviceRoutingPolicy = (id: string) => apiFetch<{ device_id: string; active_policy?: ApiPolicyRevision; revisions?: ApiPolicyRevision[] }>(`/devices/${id}/routing-policy`)
-export const previewRoutingPolicy = (id: string, policy: Record<string, unknown>) => apiFetch<{ policy: Record<string, unknown>; conflicts?: unknown[] }>(`/devices/${id}/routing-policy/preview`, { method: "POST", body: JSON.stringify(policy) })
+export const previewRoutingPolicy = (id: string, policy: Record<string, unknown>) => apiFetch<{ policy: Record<string, unknown }>(`/devices/${id}/routing-policy/preview`, { method: "POST", body: JSON.stringify(policy) })
 export const applyRoutingPolicy = (id: string, policy: Record<string, unknown>) => apiFetch<{ operation_id: string; operation: ApiOperation; revision?: ApiPolicyRevision }>(`/devices/${id}/routing-policy`, { method: "POST", body: JSON.stringify(policy) })
 export const getDeviceIPAllocation = (id: string) => apiFetch<{ device_id: string; allocated: boolean; address?: string }>(`/devices/${id}/ip-allocation`)
 export const disconnectSession = (id: string) => apiFetch<{ operation_id: string; operation: ApiOperation }>(`/sessions/${id}/disconnect`, { method: "POST" })

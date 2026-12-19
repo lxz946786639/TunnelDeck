@@ -402,9 +402,10 @@ func (s *Server) previewRoutingPolicy(w http.ResponseWriter, r *http.Request) {
 
 	}
 
-	conflicts, _ := s.Store.CheckGlobalPushConflicts(r.Context())
-
-	writeJSON(w, http.StatusOK, map[string]any{"policy": normalized, "conflicts": conflicts})
+	// Single-device policy preview must not surface global drift conflicts:
+	// CheckGlobalPushConflicts flags every split-tunnel device unconditionally
+	// (no real comparison) and is meant for global-push alerting only.
+	writeJSON(w, http.StatusOK, map[string]any{"policy": normalized})
 
 }
 
