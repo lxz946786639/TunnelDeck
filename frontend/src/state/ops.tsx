@@ -149,6 +149,7 @@ type Ctx = {
   refresh: () => Promise<void>
   submit: (spec: SubmitSpec, initiator: string, remote?: boolean) => Operation
   syncRemote: (id: string, patch: Partial<Operation>) => void
+  upsertOperation: (op: Operation) => void
   openOp: (id: string | null) => void
   openedId: string | null
   centerOpen: boolean
@@ -213,6 +214,18 @@ export function OpsProvider({ children }: { children: ReactNode }) {
     }
   }
 
+  // upsertOperation inserts or updates a task in the local list so callers can
+  // surface a freshly created operation without waiting for the next poll.
+  const upsertOperation = (op: Operation) => {
+    setOps((current) => {
+      const index = current.findIndex((item) => item.id === op.id)
+      if (index === -1) return [op, ...current]
+      const next = current.slice()
+      next[index] = op
+      return next
+    })
+  }
+
   const startWatch = (id: string) => {
     const stop = watchOperation(id, (remote) => {
       setOps((current) => current.map((op) => (op.id === remote.id ? fromApiOperation(remote) : op)))
@@ -228,7 +241,7 @@ export function OpsProvider({ children }: { children: ReactNode }) {
 
   return (
     <OpsCtx.Provider
-      value={{ ops, loading, error, refresh, submit, syncRemote, openOp: setOpenedId, openedId, centerOpen, setCenterOpen }}
+      value={{ ops, loading, error, refresh, submit, syncRemote, upsertOperation, openOp: setOpenedId, openedId, centerOpen, setCenterOpen }}
     >
       {children}
     </OpsCtx.Provider>

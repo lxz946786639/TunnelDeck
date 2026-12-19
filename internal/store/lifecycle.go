@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"time"
 )
 
 // MarkCertificateRevoked marks the newest certificate for a common name as
@@ -22,6 +23,18 @@ func (s *Store) MarkCertificateRevoked(ctx context.Context, cn string) error {
 		UPDATE device_vpn_credentials SET enabled = false, updated_at = now()
 		WHERE device_id = (SELECT device_id FROM certificates WHERE common_name = $1
 			ORDER BY issued_at DESC LIMIT 1)`, cn)
+	return err
+}
+
+// MarkCertificateRenewed 续期成功后刷新该 CN 最新证书：状态置为有效、
+// 更新到期时间、恢复配置就绪，并清空吊销时间。
+func (s *Store) MarkCertificateRenewed(ctx context.Context, cn string, notAfter time.Time) error {
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE certificates SET state = 'valid', not_after = $2, config_ready = true, revoked_at = NULL
+		WHERE id = (
+			SELECT id FROM certificates WHERE common_name = $1
+			ORDER BY issued_at DESC LIMIT 1
+		)`, cn, notAfter)
 	return err
 }
 
