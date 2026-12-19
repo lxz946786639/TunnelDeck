@@ -12,6 +12,7 @@ import (
 	"ovpn-admin/internal/agentclient"
 	"ovpn-admin/internal/auth"
 	"ovpn-admin/internal/config"
+	"ovpn-admin/internal/hostnat"
 	"ovpn-admin/internal/httpapi"
 	"ovpn-admin/internal/operations"
 	"ovpn-admin/internal/serverconf"
@@ -53,6 +54,7 @@ func main() {
 	worker.ServerConfigApply = &operations.ServerConfigApplyExecutor{Store: db, Agent: agentClient}
 	worker.ServerConfigRollback = &operations.ServerConfigRollbackExecutor{Store: db, Agent: agentClient}
 	worker.NetworkApply = &operations.NetworkApplyExecutor{Store: db, Agent: agentClient}
+	worker.NetworkNatApply = &operations.NetworkNatApplyExecutor{Store: db, HostNAT: hostnat.New(cfg.DockerSocket)}
 	worker.BackupRestore = &operations.BackupRestoreExecutor{Store: db, Agent: agentClient, Config: cfg}
 	worker.ServiceRestart = &operations.ServiceRestartExecutor{Store: db, Agent: agentClient}
 	go worker.Run(ctx)

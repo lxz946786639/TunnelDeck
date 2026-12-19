@@ -1129,32 +1129,6 @@ func (s *Server) serverConfigRollback(w http.ResponseWriter, r *http.Request) {
 
 }
 
-// networkNAT returns the current NAT chain status.
-
-func (s *Server) networkNAT(w http.ResponseWriter, r *http.Request) {
-
-	if r.Method != http.MethodGet {
-
-		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
-
-		return
-
-	}
-
-	defaults, err := s.Store.LatestNetworkDefaults(r.Context())
-
-	if err != nil {
-
-		writeError(w, r, http.StatusInternalServerError, "NAT_STATUS_FAILED", "NAT 状态读取失败", nil)
-
-		return
-
-	}
-
-	writeJSON(w, http.StatusOK, map[string]any{"nat": map[string]any{"enabled": defaults.NATEnabled, "chain": defaults.NATChain, "forward_enabled": defaults.ForwardEnabled}})
-
-}
-
 // networkApply creates an operation to push defaults to existing devices.
 
 func (s *Server) networkApply(w http.ResponseWriter, r *http.Request) {

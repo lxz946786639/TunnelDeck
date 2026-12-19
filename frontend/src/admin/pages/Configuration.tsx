@@ -22,6 +22,8 @@ import {
   saveNetworkDefaults,
   getPoolUsage,
   getNatStatus,
+  probeHostNat,
+  applyHostNat,
   applyNetworkDefaults,
   discoverNetwork,
   runNetworkDiscover,
@@ -33,6 +35,7 @@ import {
   type ApiServerConfigRevision,
 } from "../../api/admin";
 import type { ApiNetworkDefaults, ApiPoolUsage, ApiHostProbeResult } from "../../api/types";
+import type { ApiNatStatus } from "../../api/admin";
 
 const blankDefaults = (): ApiNetworkDefaults => ({
   route_cidrs: [],
@@ -78,7 +81,7 @@ function NetworkPanel() {
   const [defaults, setDefaults] = useState<ApiNetworkDefaults>(blankDefaults());
   const [loading, setLoading] = useState(true);
   const [pool, setPool] = useState<ApiPoolUsage | null>(null);
-  const [nat, setNat] = useState<{ enabled: boolean; chain: string; forward_enabled: boolean } | null>(null);
+  const [nat, setNat] = useState<ApiNatStatus["nat"] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
@@ -86,6 +89,9 @@ function NetworkPanel() {
   const [probe, setProbe] = useState<ApiHostProbeResult | null>(null);
   const [probeBusy, setProbeBusy] = useState(false);
   const [probeError, setProbeError] = useState("");
+  const [natBusy, setNatBusy] = useState(false);
+  const [natError, setNatError] = useState("");
+  const [natApplyOpen, setNatApplyOpen] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -136,6 +142,37 @@ function NetworkPanel() {
       setError(cause instanceof Error ? cause.message : "网络应用任务创建失败");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const doProbeNat = async () => {
+    setNatBusy(true);
+    setNatError("");
+    try {
+      const result = await probeHostNat();
+      if (result?.nat) {
+        setNat((prev) => (prev ? { ...prev, actual: result.nat } : prev));
+      }
+      await load();
+    } catch (cause) {
+      setNatError(cause instanceof Error ? cause.message : "宿主 NAT 状态探测失败");
+    } finally {
+      setNatBusy(false);
+    }
+  };
+
+  const doApplyNatHost = async () => {
+    setNatBusy(true);
+    setNatError("");
+    try {
+      await applyHostNat();
+      await refresh();
+      setNatApplyOpen(false);
+      await load();
+    } catch (cause) {
+      setNatError(cause instanceof Error ? cause.message : "宿主 NAT 应用任务创建失败");
+    } finally {
+      setNatBusy(false);
     }
   };
 
@@ -331,8 +368,8 @@ function NetworkPanel() {
               desc="实际占用来自数据库分配记录"
               extra={
                 nat && (
-                  <Tag tone={nat.enabled && nat.forward_enabled ? "ok" : "warn"}>
-                    {nat.enabled && nat.forward_enabled ? "NAT 已生效" : "NAT 未完全生效"}
+                  <Tag tone={nat.expected.enabled && nat.expected.forward_enabled ? "ok" : "warn"}>
+                    {nat.expected.enabled && nat.expected.forward_enabled ? "NAT 已生效" : "NAT 未完全生效"}
                   </Tag>
                 )
               }
@@ -363,12 +400,25 @@ function NetworkPanel() {
               title="NAT 与实际状态"
               desc="期望配置与实际生效状态的对照"
               extra={
-                <Button size="sm" icon={<Network size={14} />} onClick={() => setApplyOpen(true)}>
-                  应用到设备
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" icon={<Radar size={14} />} disabled={natBusy} onClick={() => void doProbeNat()}>
+                    {natBusy ? "检测中…" : "检测实际状态"}
+                  </Button>
+                  <Button size="sm" icon={<Network size={14} />} disabled={natBusy} onClick={() => setNatApplyOpen(true)}>
+                    应用到宿主机
+                  </Button>
+                  <Button size="sm" icon={<Network size={14} />} onClick={() => setApplyOpen(true)}>
+                    应用到设备
+                  </Button>
+                </div>
               }
             />
             <div className="px-4 py-4">
+              {natError && (
+                <Banner tone="bad" className="mb-3">
+                  {natError}
+                </Banner>
+              )}
               <DescList
                 items={[
                   {
@@ -381,16 +431,26 @@ function NetworkPanel() {
                   },
                   {
                     label: "实际 NAT",
-                    value: nat ? (nat.enabled ? "启用（" + nat.chain + "）" : "未启用") : "未知",
+                    value: nat
+                      ? nat.actual.stale
+                        ? "未知（未探测）"
+                        : nat.actual.exists
+                          ? "启用（" + nat.actual.chain + "）"
+                          : "未启用"
+                      : "未知",
                   },
                   {
                     label: "实际转发",
-                    value: nat ? (nat.forward_enabled ? "启用" : "未启用") : "未知",
+                    value: nat && !nat.actual.stale ? (nat.actual.forward_enabled ? "启用" : "未启用") : "未知",
+                  },
+                  {
+                    label: "探测时间",
+                    value: nat && nat.actual.probed_at ? fmtDateTime(nat.actual.probed_at) : "—",
                   },
                 ]}
               />
               <Banner tone="neutral" className="mt-4">
-                应用操作会创建后台任务，将当前默认值下发到所选设备的 CCD；不直接修改服务器系统配置。
+                “应用到宿主机”会按当前默认值配置宿主机 iptables NAT 链（TunnelDeck 链跳转 + 按目的网段 MASQUERADE），并开启内核转发；“应用到设备”仅下发设备 CCD，不改宿主机防火墙。
               </Banner>
             </div>
           </Card>
@@ -411,6 +471,23 @@ function NetworkPanel() {
         onCancel={() => setApplyOpen(false)}
         onConfirm={() => void doApply()}
         busy={busy}
+      />
+      <ConfirmDialog
+        open={natApplyOpen}
+        spec={{
+          title: "应用 NAT 到宿主机",
+          target: "宿主机 iptables（nat 表）",
+          impact: [
+            "按当前默认值创建/更新 TunnelDeck NAT 链：来源为 VPN 地址池，按批准路由范围逐网段 MASQUERADE。",
+            "需要时开启内核转发（ip_forward=1）。",
+            "仅修改 TunnelDeck 专属链与跳转规则，不影响其他防火墙规则。",
+          ],
+          interruption: "任务执行期间宿主机 NAT 规则短暂变更。",
+          confirmLabel: "创建应用任务",
+        }}
+        onCancel={() => setNatApplyOpen(false)}
+        onConfirm={() => void doApplyNatHost()}
+        busy={natBusy}
       />
     </div>
   );

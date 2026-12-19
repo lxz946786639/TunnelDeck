@@ -85,7 +85,7 @@ sync_files() {
     echo "== 同步源文件到 $DEPLOY_DIR =="
     for f in docker-compose.tunneldeck.yml Dockerfile.tunneldeck Dockerfile.tunneldeck-agent \
              deploy/Dockerfile.tunneldeck-openvpn deploy/entrypoint.tunneldeck-openvpn.sh \
-             deploy/Dockerfile.tunneldeck-netprobe deploy/netprobe.sh; do
+             deploy/Dockerfile.tunneldeck-netprobe deploy/netprobe.sh deploy/natprobe.sh; do
       [ -f "$repo_root/$f" ] && cp -f "$repo_root/$f" "$DEPLOY_DIR/$f"
     done
     [ -d "$repo_root/deploy/hooks" ] && cp -rf "$repo_root/deploy/hooks/." "$DEPLOY_DIR/deploy/hooks/"
