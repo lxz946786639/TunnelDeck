@@ -49,14 +49,13 @@ func (s *Server) withSession(next http.Handler) http.Handler {
 			writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
 			return
 		}
-		session, csrfHash, err := s.Auth.FromRequest(r.Context(), cookie.Value)
+		session, _, err := s.Auth.FromRequest(r.Context(), cookie.Value)
 		if err != nil {
 			writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "会话已失效，请重新登录", nil)
 			return
 		}
-		// Carry the plaintext CSRF token (the stored hash is the value the client
-		// must echo back) so GET /me can re-issue it after a page reload.
-		session = s.Auth.NewSessionWithCSRF(session.ID, session.User, session.Token, csrfHash)
+		// FromRequest derives the CSRF token from the session token and carries it
+		// on the session so GET /me can re-issue it after a page reload.
 		ctx := context.WithValue(r.Context(), sessionKey, session)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
@@ -84,8 +83,8 @@ func (s *Server) withCSRF(next http.Handler) http.Handler {
 			writeError(w, r, http.StatusForbidden, "CSRF_REQUIRED", "缺少会话", nil)
 			return
 		}
-		_, csrfHash, err := s.Auth.FromRequest(r.Context(), cookie.Value)
-		if err != nil || !auth.CSRFMatches(csrfHash, r.Header.Get(s.Config.CSRFHeader)) {
+		_, _, err = s.Auth.FromRequest(r.Context(), cookie.Value)
+		if err != nil || !auth.CSRFMatches(s.Config.CSRFSecret, cookie.Value, r.Header.Get(s.Config.CSRFHeader)) {
 			writeError(w, r, http.StatusForbidden, "CSRF_REQUIRED", "CSRF 校验失败", nil)
 			return
 		}

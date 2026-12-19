@@ -1,18 +1,16 @@
 package httpapi
 
 import (
-	"crypto/sha256"
+	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"context"
-
 	"github.com/google/uuid"
 
 	"ovpn-admin/internal/auth"
+	"ovpn-admin/internal/config"
 	"ovpn-admin/internal/domain"
 )
 
@@ -42,18 +40,19 @@ func TestNetworkDefaultsSaveAcceptsRoundTrippedUpdatedAt(t *testing.T) {
 	}
 }
 
-// TestMeReissuesCSRFToken verifies that GET /me returns the plaintext CSRF token
-// carried on the request session, so the frontend can restore it after a page
-// reload instead of failing every subsequent write with a CSRF error.
+// TestMeReissuesCSRFToken verifies that GET /me returns the CSRF token derived
+// from the session token, so the frontend can restore it after a page reload
+// instead of failing every subsequent write with a CSRF error.
 func TestMeReissuesCSRFToken(t *testing.T) {
 	s := newTestServer(t)
 	user := domain.User{ID: uuid.New(), Username: "admin", Role: domain.RoleAdmin}
-	token := "session-token"
-	csrf := "csrf-plaintext"
-	session := s.Auth.NewSessionWithCSRF(uuid.New(), user, token, csrf)
-	ctx := withRequestContext(session)
+	sessionToken := "session-token"
+	expected := config.DeriveCSRFToken(s.Config.CSRFSecret, sessionToken)
+	// Build the session the same way FromRequest does: derive the CSRF token
+	// from the session token and carry it for re-issue.
+	session := auth.Session{ID: uuid.New(), User: user, Token: sessionToken, CSRFToken: expected}
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
-	req = req.WithContext(ctx)
+	req = req.WithContext(withRequestContext(session))
 	rec := httptest.NewRecorder()
 	s.me(rec, req)
 	if rec.Code != http.StatusOK {
@@ -66,22 +65,25 @@ func TestMeReissuesCSRFToken(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decode /me payload: %v", err)
 	}
-	if payload.CSRFToken != csrf {
-		t.Fatalf("expected /me to re-issue CSRF token %q, got %q", csrf, payload.CSRFToken)
+	if payload.CSRFToken != expected {
+		t.Fatalf("expected /me to re-issue derived CSRF token %q, got %q", expected, payload.CSRFToken)
 	}
 }
 
-// TestCSRFMatchesAcceptsReissuedToken documents the contract the frontend relies
-// on: the token served by /me (the stored hash) must pass CSRFMatches, so a
-// request carrying it back in the header is accepted after a reload.
-func TestCSRFMatchesAcceptsReissuedToken(t *testing.T) {
-	csrf := "csrf-plaintext"
-	digest := sha256.Sum256([]byte(csrf))
-	storedHashHex := fmt.Sprintf("%x", digest)
-	if !auth.CSRFMatches(storedHashHex, csrf) {
-		t.Fatalf("CSRFMatches must accept the token re-issued by /me")
+// TestCSRFMatchesAcceptsDerivedToken documents the contract the frontend relies
+// on: the token derived for a session must pass CSRFMatches, and an empty or
+// wrong token must be rejected.
+func TestCSRFMatchesAcceptsDerivedToken(t *testing.T) {
+	secret := "test-secret"
+	sessionToken := "session-token"
+	derived := config.DeriveCSRFToken(secret, sessionToken)
+	if !auth.CSRFMatches(secret, sessionToken, derived) {
+		t.Fatalf("CSRFMatches must accept the derived token")
 	}
-	if auth.CSRFMatches(storedHashHex, "") {
-		t.Fatalf("CSRFMatches must reject an empty token (the reload bug)")
+	if auth.CSRFMatches(secret, sessionToken, "") {
+		t.Fatalf("CSRFMatches must reject an empty token")
+	}
+	if auth.CSRFMatches(secret, sessionToken, "wrong-token") {
+		t.Fatalf("CSRFMatches must reject a wrong token")
 	}
 }
