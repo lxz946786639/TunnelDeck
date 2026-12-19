@@ -272,3 +272,19 @@ func TestRoutingPolicyPreviewEmptyAllowlistIsUnrestricted(t *testing.T) {
 		t.Fatalf("expected 2 route cidrs, got %v", resp.Policy.RouteCIDRs)
 	}
 }
+
+// TestDeviceSubRoutesPreviewAction verifies the device sub-router dispatches
+// routing-policy/preview to previewRoutingPolicy instead of falling through to
+// adjustRoutingPolicy (which would create a real certificate_policy_apply
+// operation when the user only clicked preview).
+func TestDeviceSubRoutesPreviewAction(t *testing.T) {
+	s := newTestServer(t)
+	body := `{"mode":"split_tunnel","route_cidrs":["172.16.30.0/24"],"dns_servers":["114.114.114.114"]}`
+	rec := callHandler(t, s, s.deviceSub, http.MethodPost, "/api/v1/devices/00000000-0000-0000-0000-000000000001/routing-policy/preview", body)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 from preview, got %d %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "certificate_policy_apply") {
+		t.Fatalf("preview must not create an apply operation: %s", rec.Body.String())
+	}
+}
