@@ -20,6 +20,7 @@ import (
 	"ovpn-admin/internal/hostprobe"
 	"ovpn-admin/internal/operations"
 	"ovpn-admin/internal/profile"
+	"ovpn-admin/internal/serverconf"
 	"ovpn-admin/internal/store"
 )
 
@@ -738,7 +739,7 @@ func (s *Server) buildClientProfile(r *http.Request, device domain.Device) ([]by
 	}
 	cipher := s.Config.ClientProfileCipher
 	if cipher == "" {
-		cipher = "AES-128-CBC"
+		cipher = "AES-256-GCM"
 	}
 	topology := s.Config.ClientProfileTopology
 	if topology == "" {
@@ -873,6 +874,27 @@ func (s *Server) serverConfigRevisions(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
 
+}
+
+// serverConfigDefaults returns the recommended default service parameters
+// parsed from the deployed server.conf template. It is the single source of
+// truth for the configuration page's "restore defaults" action and never
+// depends on the currently applied revision.
+func (s *Server) serverConfigDefaults(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	if s.Config.ServerConfPath == "" {
+		writeError(w, r, http.StatusNotFound, "SERVER_CONF_NOT_CONFIGURED", "未配置 server.conf 路径，无法提供推荐默认值", nil)
+		return
+	}
+	values, err := serverconf.Parse(s.Config.ServerConfPath)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "SERVER_CONF_PARSE_FAILED", "推荐默认值解析失败", map[string]any{"detail": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"values": values})
 }
 
 // serverConfigPreview validates a proposed server config through the agent's

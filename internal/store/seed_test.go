@@ -34,12 +34,13 @@ func TestSeedDefaultServerConfigIdempotent(t *testing.T) {
 	values := map[string]any{
 		"protocol":     "tcp",
 		"port":         1194,
-		"cipher":       "AES-128-CBC",
+		"cipher":       "AES-256-GCM",
 		"topology":     "subnet",
 		"persist_key":  true,
 		"log":          "level3",
-		"status":       "30",
+		"status":       "3",
 		"duplicate_cn": false,
+		"keepalive":    "10 60",
 	}
 
 	// First call: should seed.

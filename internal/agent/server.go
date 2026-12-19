@@ -280,7 +280,7 @@ func (s Server) readClientMaterial(cn string) (any, error) {
 	certPath := filepath.Join(pki, "issued", cn+".crt")
 	keyPath := filepath.Join(pki, "private", cn+".key")
 	caPath := filepath.Join(pki, "ca.crt")
-	tlsPath := filepath.Join(pki, "ta.key")
+	tlsPath := filepath.Join(pki, "tls-crypt.key")
 	certBytes, err := os.ReadFile(certPath)
 	if err != nil {
 		return nil, fmt.Errorf("client certificate unreadable: %w", err)
@@ -293,12 +293,11 @@ func (s Server) readClientMaterial(cn string) (any, error) {
 	if err != nil {
 		return nil, fmt.Errorf("CA certificate unreadable: %w", err)
 	}
-	var tlsBytes []byte
-	if stat, statErr := os.Stat(tlsPath); statErr == nil && !stat.IsDir() {
-		tlsBytes, err = os.ReadFile(tlsPath)
-		if err != nil {
-			return nil, fmt.Errorf("TLS crypt key unreadable: %w", err)
-		}
+	// server.conf mandates tls-crypt; a missing key means the OpenVPN
+	// entrypoint never generated it and profiles cannot be built safely.
+	tlsBytes, err := os.ReadFile(tlsPath)
+	if err != nil {
+		return nil, fmt.Errorf("TLS crypt key unreadable: %w", err)
 	}
 	return clientMaterialPayload{CommonName: cn, Cert: string(certBytes), Key: string(keyBytes), TLSCrypt: string(tlsBytes), CA: string(caBytes)}, nil
 }

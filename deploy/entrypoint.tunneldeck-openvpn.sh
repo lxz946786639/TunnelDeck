@@ -20,6 +20,16 @@ find "$HOOK_SPOOL" -type f -exec chmod 666 {} + 2>/dev/null || true
 mkdir -p "$CONTROL_DIR" 2>/dev/null || true
 chmod 700 "$CONTROL_DIR" 2>/dev/null || true
 
+# tls-crypt 静态密钥：首次启动自动生成。agent（非 root）挂载同一 PKI 卷
+# 读取该文件嵌入客户端 .ovpn，因此必须保证 other 可读（0644）。
+TLSCRUIT_KEY="/etc/openvpn/pki/tls-crypt.key"
+if [ ! -f "$TLSCRUIT_KEY" ]; then
+    mkdir -p /etc/openvpn/pki
+    echo "entrypoint: generating tls-crypt key $TLSCRUIT_KEY"
+    openvpn --genkey --secret "$TLSCRUIT_KEY"
+fi
+chmod 0644 "$TLSCRUIT_KEY" 2>/dev/null || true
+
 if command -v iptables >/dev/null 2>&1; then
     if ! iptables -t nat -S POSTROUTING 2>/dev/null | grep -q -- "--comment tunneldeck"; then
         iptables -t nat -A POSTROUTING -s "$VPN_SUBNET" -j MASQUERADE -m comment --comment tunneldeck \
