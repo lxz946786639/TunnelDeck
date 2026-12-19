@@ -92,15 +92,20 @@ func (p RoutingPolicy) Normalize(allowedRoutes, allowedDNS []netip.Prefix, vpn n
 				return RoutingPolicy{}, fmt.Errorf("invalid route CIDR: %s", raw)
 			}
 			prefix = prefix.Masked()
-			allowed := false
-			for _, candidate := range allowedRoutes {
-				if candidate.Contains(prefix.Addr()) && candidate.Bits() <= prefix.Bits() {
-					allowed = true
-					break
+			// An empty allowedRoutes list means "no allowlist configured", which is
+			// treated as unrestricted (mirrors freezePolicy's permissive prefix used
+			// at issuance time). A configured list is enforced strictly.
+			if len(allowedRoutes) > 0 {
+				allowed := false
+				for _, candidate := range allowedRoutes {
+					if candidate.Contains(prefix.Addr()) && candidate.Bits() <= prefix.Bits() {
+						allowed = true
+						break
+					}
 				}
-			}
-			if !allowed {
-				return RoutingPolicy{}, fmt.Errorf("route CIDR is not allowed: %s", prefix)
+				if !allowed {
+					return RoutingPolicy{}, fmt.Errorf("route CIDR is not allowed: %s", prefix)
+				}
 			}
 			if prefix.Overlaps(vpn) {
 				return RoutingPolicy{}, fmt.Errorf("route CIDR overlaps VPN network: %s", prefix)
@@ -135,15 +140,20 @@ func (p RoutingPolicy) Normalize(allowedRoutes, allowedDNS []netip.Prefix, vpn n
 		if _, ok := seenDNS[key]; ok {
 			continue
 		}
-		allowed := false
-		for _, candidate := range allowedDNS {
-			if candidate.Contains(address) {
-				allowed = true
-				break
+		// An empty allowedDNS list means "no allowlist configured": treated as
+		// unrestricted, matching the permissive allowlist used at issuance time.
+		// A configured list is enforced strictly.
+		if len(allowedDNS) > 0 {
+			allowed := false
+			for _, candidate := range allowedDNS {
+				if candidate.Contains(address) {
+					allowed = true
+					break
+				}
 			}
-		}
-		if !allowed {
-			return RoutingPolicy{}, fmt.Errorf("DNS address is not allowed: %s", key)
+			if !allowed {
+				return RoutingPolicy{}, fmt.Errorf("DNS address is not allowed: %s", key)
+			}
 		}
 		seenDNS[key] = struct{}{}
 		dns = append(dns, key)
