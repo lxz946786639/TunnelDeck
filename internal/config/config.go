@@ -39,6 +39,12 @@ type Config struct {
 	// DockerSocket is the read-only mounted Docker Engine API socket used by
 	// the host network probe collector. Empty disables host discovery.
 	DockerSocket string
+	// OpenVPN second-factor (auth-user-pass-verify) settings. The shared
+	// secret authenticates the restricted internal auth endpoint used by the
+	// OpenVPN verification script.
+	VpnAuthSharedSecret string
+	VpnAuthFailLimit    int
+	VpnAuthLock         time.Duration
 	// Client profile deployment defaults.
 	ClientProfileRemoteHost string
 	ClientProfileRemotePort int
@@ -94,6 +100,9 @@ func load() Config {
 		BootstrapPassword:       os.Getenv("TUNNELDECK_BOOTSTRAP_PASSWORD"),
 		Environment:             env("TUNNELDECK_ENV", "production"),
 		DockerSocket:            env("TUNNELDECK_DOCKER_SOCKET", "/var/run/docker.sock"),
+		VpnAuthSharedSecret: os.Getenv("TUNNELDECK_VPN_AUTH_SHARED_SECRET"),
+		VpnAuthFailLimit:    envInt("TUNNELDECK_VPN_AUTH_FAIL_LIMIT", 5),
+		VpnAuthLock:         envDuration("TUNNELDECK_VPN_AUTH_LOCK", 15*time.Minute),
 		ClientProfileRemoteHost: env("TUNNELDECK_CLIENT_PROFILE_REMOTE_HOST", ""),
 		ClientProfileRemotePort: envInt("TUNNELDECK_CLIENT_PROFILE_REMOTE_PORT", 0),
 		ClientProfileProtocol:   env("TUNNELDECK_CLIENT_PROFILE_PROTOCOL", ""),

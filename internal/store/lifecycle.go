@@ -13,6 +13,15 @@ func (s *Store) MarkCertificateRevoked(ctx context.Context, cn string) error {
 			SELECT id FROM certificates WHERE common_name = $1
 			ORDER BY issued_at DESC LIMIT 1
 		)`, cn)
+	if err != nil {
+		return err
+	}
+	// A revoked certificate must never keep a usable second factor: disable
+	// the VPN credential for the owning device in the same step.
+	_, err = s.DB.ExecContext(ctx, `
+		UPDATE device_vpn_credentials SET enabled = false, updated_at = now()
+		WHERE device_id = (SELECT device_id FROM certificates WHERE common_name = $1
+			ORDER BY issued_at DESC LIMIT 1)`, cn)
 	return err
 }
 

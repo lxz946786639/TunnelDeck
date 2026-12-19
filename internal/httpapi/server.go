@@ -41,6 +41,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /health/live", s.live)
 	mux.HandleFunc("GET /health/ready", s.ready)
 	mux.Handle("/api/v1/auth/login", http.HandlerFunc(s.login))
+	// Restricted internal endpoint used by the OpenVPN auth-user-pass-verify script.
+	mux.Handle("POST /api/v1/openvpn/auth", http.HandlerFunc(s.openvpnAuth))
 
 	protected := http.NewServeMux()
 	protected.HandleFunc("POST /api/v1/auth/logout", s.logout)

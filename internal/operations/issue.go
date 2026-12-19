@@ -52,13 +52,14 @@ const (
 	StepCCDRead      = "ccd_read"
 	StepCRL          = "crl"
 	StepEnable       = "enable"
+	StepVpnCredential = "vpn_credential"
 	StepAudit        = "audit"
 )
 
 var issueSteps = []string{
 	StepValidate, StepDevice, StepQuota, StepPolicy, StepIP,
 	StepIssue, StepVerify, StepCCDWrite, StepCCDRead, StepCRL,
-	StepEnable, StepAudit,
+	StepEnable, StepVpnCredential, StepAudit,
 }
 
 // ErrConfigNotReady marks an operation where the certificate was issued but
