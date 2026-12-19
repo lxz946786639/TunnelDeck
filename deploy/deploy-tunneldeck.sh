@@ -112,6 +112,11 @@ build_api() {
     cat > .build/Dockerfile.api.prebuilt <<'EOF'
 FROM docker.m.daocloud.io/library/debian:bookworm-slim
 RUN useradd --system --home-dir /var/lib/tunneldeck --create-home --shell /usr/sbin/nologin tunneldeck
+# The host docker group owns /var/run/docker.sock (read-only mounted for the
+# one-shot host network probe). Add the numeric gid so the tunneldeck user can
+# reach the Docker Engine API; matches the main Dockerfile.tunneldeck.
+RUN groupadd --system --gid 981 dockerhost 2>/dev/null || true \
+ && usermod -aG dockerhost tunneldeck
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client && rm -rf /var/lib/apt/lists/*
 COPY .build/tunneldeck-api /app/tunneldeck-api
@@ -140,6 +145,11 @@ EOF
     cat > .build/Dockerfile.api.host <<'EOF'
 FROM docker.m.daocloud.io/library/debian:bookworm-slim
 RUN useradd --system --home-dir /var/lib/tunneldeck --create-home --shell /usr/sbin/nologin tunneldeck
+# The host docker group owns /var/run/docker.sock (read-only mounted for the
+# one-shot host network probe). Add the numeric gid so the tunneldeck user can
+# reach the Docker Engine API; matches the main Dockerfile.tunneldeck.
+RUN groupadd --system --gid 981 dockerhost 2>/dev/null || true \
+ && usermod -aG dockerhost tunneldeck
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client && rm -rf /var/lib/apt/lists/*
 COPY .build/tunneldeck-api /app/tunneldeck-api
