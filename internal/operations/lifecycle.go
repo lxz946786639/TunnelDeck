@@ -33,6 +33,14 @@ type lifecycleInput struct {
 	ActorID       *uuid.UUID `json:"actor_id,omitempty"`
 }
 
+// derefUUID converts a nullable policy reference into the store input value.
+func derefUUID(id *uuid.UUID) uuid.UUID {
+	if id == nil {
+		return uuid.Nil
+	}
+	return *id
+}
+
 func (e *LifecycleExecutor) Execute(ctx context.Context, op domain.Operation, input json.RawMessage) (any, error) {
 	var in lifecycleInput
 	if len(input) > 0 && string(input) != "null" {
@@ -95,15 +103,22 @@ func (e *LifecycleExecutor) rotate(ctx context.Context, op domain.Operation, in 
 	// certificate before treating the new CN as the device's active PKI state.
 	if in.DeviceID != nil {
 		issuedAt := time.Now().UTC()
+		// The new certificate inherits the device's currently active policy so
+		// issued_policy_revision_id always references an existing revision.
+		var issuedPolicyID *uuid.UUID
+		if revision, err := e.Store.LatestPolicyRevision(ctx, *in.DeviceID); err == nil {
+			issuedPolicyID = &revision.ID
+		}
 		record, err := e.Store.CreateCertificateRecord(ctx, store.IssueCertificateInput{
-			DeviceID:    *in.DeviceID,
-			CommonName:  in.NewCommonName,
-			Serial:      parsed.Serial,
-			Fingerprint: parsed.Fingerprint,
-			NotBefore:   issuedAt,
-			NotAfter:    issuedAt.AddDate(1, 0, 0),
-			OperationID: op.ID,
-			Metadata:    map[string]any{"purpose": "rotate", "renewed_from_cn": in.OldCommonName},
+			DeviceID:         *in.DeviceID,
+			CommonName:       in.NewCommonName,
+			Serial:           parsed.Serial,
+			Fingerprint:      parsed.Fingerprint,
+			IssuedPolicyID:   derefUUID(issuedPolicyID),
+			NotBefore:        issuedAt,
+			NotAfter:         issuedAt.AddDate(1, 0, 0),
+			OperationID:      op.ID,
+			Metadata:         map[string]any{"purpose": "rotate", "renewed_from_cn": in.OldCommonName},
 		})
 		if err != nil {
 			return nil, err

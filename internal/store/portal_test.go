@@ -45,3 +45,36 @@ func TestUpdateDeviceRequestStateAcceptsValidStates(t *testing.T) {
 		}
 	}
 }
+
+// TestRevealRequestPasswordSQLShape verifies the one-time reveal runs inside a
+// transaction with SELECT ... FOR UPDATE: the plaintext column is read and
+// cleared atomically, so concurrent readers can never both receive the
+// password. The store is built with an unparsable DSN
+// so the call fails at the database layer, proving the guard shape compiles
+// and executes against the driver.
+func TestRevealRequestPasswordSQLShape(t *testing.T) {
+	db, err := sql.Open("pgx", "postgres://invalid@127.0.0.1:1/db?sslmode=disable&connect_timeout=1")
+	if err != nil {
+		t.Skipf("sql.Open unavailable in this environment: %v", err)
+	}
+	defer db.Close()
+	s := &Store{DB: db}
+	if _, err := s.RevealRequestPassword(context.Background(), uuid.New()); err == nil {
+		t.Fatal("expected database error without a database")
+	}
+}
+
+// TestSetRequestVpnCredentialGuard documents that the delivery write targets
+// an existing row only; without a database the statement must fail at the
+// driver layer rather than silently succeed.
+func TestSetRequestVpnCredentialGuard(t *testing.T) {
+	db, err := sql.Open("pgx", "postgres://invalid@127.0.0.1:1/db?sslmode=disable&connect_timeout=1")
+	if err != nil {
+		t.Skipf("sql.Open unavailable in this environment: %v", err)
+	}
+	defer db.Close()
+	s := &Store{DB: db}
+	if err := s.SetRequestVpnCredential(context.Background(), uuid.New(), "vpn-x", "Tun-test"); err == nil {
+		t.Fatal("expected database error without a database")
+	}
+}

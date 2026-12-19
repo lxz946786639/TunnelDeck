@@ -527,7 +527,26 @@ func (s *Server) myDeviceRequests(w http.ResponseWriter, r *http.Request) {
 
 		}
 
-		writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+		// 一次性凭据投递：已批准且密码未揭示的申请，原子揭示并清空明文。
+		// 每个申请只返回一次明文密码；并发请求只有一个能拿到。
+		credentials := make([]map[string]any, 0)
+		for _, item := range items {
+			if item.State != "approved" || item.VpnUsername == "" || item.PasswordRevealedAt != nil {
+				continue
+			}
+			password, err := s.Store.RevealRequestPassword(r.Context(), item.ID)
+			if err != nil {
+				continue
+			}
+			_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "device_request.password_revealed", "device_request", &item.ID, requestIDFromContext(r.Context()), "portal", "succeeded", nil)
+			credentials = append(credentials, map[string]any{
+				"request_id":   item.ID,
+				"vpn_username": item.VpnUsername,
+				"vpn_password": password,
+			})
+		}
+
+		writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil, "credentials": credentials})
 
 		return
 

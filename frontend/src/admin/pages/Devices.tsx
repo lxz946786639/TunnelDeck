@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Download, Plus, RefreshCcw, Settings2, ShieldX, RotateCw, KeyRound } from "lucide-react";
+import { Download, Plus, RefreshCcw, Settings2, ShieldX, RotateCw, KeyRound, ChevronDown, Copy, Check } from "lucide-react";
 import {
   Button,
   Card,
@@ -15,8 +15,8 @@ import {
 } from "../../ds/primitives";
 import { Banner, EmptyState } from "../../ds/feedback";
 import { Tag } from "../../ds/status";
-import { Cert, Filter, useInventory, type Account, type Asset } from "../Inventory";
-import { ConfirmDialog, Drawer, Modal } from "../../ds/overlay";
+import { Cert, expiring, Filter, useInventory, type Account, type Asset } from "../Inventory";
+import { ConfirmDialog, Drawer, Modal, Popover } from "../../ds/overlay";
 import { DataTable, FilterBar } from "../../ds/table";
 import { fmtDateTime } from "../../lib/format";
 import { useOps } from "../../state/ops";
@@ -71,6 +71,9 @@ export default function Devices() {
   const [error, setError] = useState("");
   const [confirmRevoke, setConfirmRevoke] = useState<Asset>();
   const [confirmDisable, setConfirmDisable] = useState<Asset>();
+  const [certMenuFor, setCertMenuFor] = useState<string>();
+  const [copied, setCopied] = useState<string>();
+  const [notice, setNotice] = useState("");
   const [requests, setRequests] = useState<ApiDeviceRequest[]>([]);
   const [requestsLoading, setRequestsLoading] = useState(false);
 
@@ -172,12 +175,18 @@ export default function Devices() {
   };
 
   const doCertAction = async (d: Asset, action: "renew" | "rotate" | "revoke") => {
+    if (!d.certificateId) {
+      setError("该设备暂无可操作的证书，请先签发");
+      return;
+    }
     setBusy(true);
     setError("");
     try {
-      const result = await certificateAction(d.id, action);
+      const result = await certificateAction(d.certificateId, action);
       openOp(result.operation_id);
       setConfirmRevoke(undefined);
+      setCertMenuFor(undefined);
+      await refresh();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "证书任务创建失败");
     } finally {
@@ -236,7 +245,14 @@ export default function Devices() {
     setBusy(true);
     setError("");
     try {
-      await reviewDeviceRequest(r.id, action);
+      const result = await reviewDeviceRequest(r.id, action);
+      if (action === "approve") {
+        if (result.operation_id) {
+          setNotice("申请已通过，已自动创建签发任务；签发成功后用户可在申请界面一次性获取 VPN 密码。");
+        } else if (result.issue_error) {
+          setError("申请已通过，但自动签发任务创建失败：" + result.issue_error + "。可在设备列表手动签发。");
+        }
+      }
       await loadRequests();
       await refresh();
     } catch (cause) {
@@ -270,6 +286,7 @@ export default function Devices() {
           </>
         }
       />
+      {notice && <Banner tone="ok" className="mb-4">{notice}</Banner>}
       {error && <Banner tone="bad" className="mb-4">{error}</Banner>}
       <div className="mb-5 overflow-auto">
         <Tabs
@@ -315,6 +332,35 @@ export default function Devices() {
               { key: "cn", title: "证书 CN", render: (d) => (d.certCN ? <span className="font-mono text-xs">{d.certCN}</span> : "—") },
               { key: "serial", title: "序列号", render: (d) => (d.certSerial ? <span className="font-mono text-xs">{d.certSerial}</span> : "—") },
               { key: "cert", title: "证书状态", render: (d) => <Cert d={d} /> },
+              {
+                key: "expiry",
+                title: "到期时间",
+                sortValue: (d) => d.notAfter || "",
+                render: (d) =>
+                  d.notAfter ? (
+                    <span className={expiring(d) ? "text-warn" : undefined}>
+                      {fmtDateTime(d.notAfter)}
+                      {expiring(d) && <small className="block text-warn">30 天内到期</small>}
+                    </span>
+                  ) : (
+                    "—"
+                  ),
+              },
+              {
+                key: "vpn",
+                title: "VPN 凭据",
+                render: (d) =>
+                  d.vpnUsername ? (
+                    <span>
+                      <span className="block max-w-40 truncate font-mono text-xs">{d.vpnUsername}</span>
+                      <Tag tone={d.vpnCredentialState === "locked" ? "bad" : d.vpnCredentialState === "disabled" ? "unk" : d.vpnCredentialState === "must_reset" ? "warn" : "ok"}>
+                        {d.vpnCredentialState === "locked" ? "已锁定" : d.vpnCredentialState === "disabled" ? "已禁用" : d.vpnCredentialState === "must_reset" ? "待重置" : "已启用"}
+                      </Tag>
+                    </span>
+                  ) : (
+                    "—"
+                  ),
+              },
               { key: "state", title: "设备状态", render: (d) => deviceState(d) },
               {
                 key: "ip",
@@ -331,31 +377,66 @@ export default function Devices() {
                 key: "actions",
                 title: "操作",
                 render: (d) => (
-                  <div className="flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
+                  <div className="relative flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                     <Button size="sm" icon={<Download size={13} />} disabled={!d.configReady} onClick={() => void doDownload(d)}>
                       下载
                     </Button>
                     <Button size="sm" icon={<Settings2 size={13} />} onClick={() => setPolicyOpen(d)}>
                       策略
                     </Button>
-                    {(d.unissued || d.certStatus === "revoked") && (
-                      <Button size="sm" onClick={() => setIssue({ kind: "existing", deviceId: d.id })}>
-                        签发
-                      </Button>
-                    )}
-                    {!d.unissued && d.certStatus !== "revoked" && (
-                      <>
-                        <Button size="sm" icon={<RotateCw size={13} />} onClick={() => void doCertAction(d, "renew")}>
-                          续期
-                        </Button>
-                        <Button size="sm" icon={<KeyRound size={13} />} onClick={() => void doCertAction(d, "rotate")}>
-                          轮换
-                        </Button>
-                        <Button size="sm" variant="danger-outline" icon={<ShieldX size={13} />} onClick={() => setConfirmRevoke(d)}>
-                          吊销
-                        </Button>
-                      </>
-                    )}
+                    <Button
+                      size="sm"
+                      onClick={() => setCertMenuFor(certMenuFor === d.id ? undefined : d.id)}
+                      aria-label="证书操作"
+                    >
+                      证书操作
+                      <ChevronDown size={13} />
+                    </Button>
+                    <Popover open={certMenuFor === d.id} onClose={() => setCertMenuFor(undefined)} className="w-40">
+                      {(d.unissued || d.certStatus === "revoked" || d.certStatus === "pending") && (
+                        <button
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-ink hover:bg-subtle"
+                          onClick={() => {
+                            setCertMenuFor(undefined);
+                            setIssue({ kind: "existing", deviceId: d.id });
+                          }}
+                        >
+                          <Plus size={13} />
+                          签发
+                        </button>
+                      )}
+                      {!d.unissued && d.certStatus !== "revoked" && d.certificateId && (
+                        <>
+                          <button
+                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-ink hover:bg-subtle"
+                            onClick={() => void doCertAction(d, "renew")}
+                          >
+                            <RotateCw size={13} />
+                            续期
+                          </button>
+                          <button
+                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-ink hover:bg-subtle"
+                            onClick={() => void doCertAction(d, "rotate")}
+                          >
+                            <KeyRound size={13} />
+                            轮换
+                          </button>
+                          <button
+                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-bad hover:bg-bad-soft"
+                            onClick={() => {
+                              setCertMenuFor(undefined);
+                              setConfirmRevoke(d);
+                            }}
+                          >
+                            <ShieldX size={13} />
+                            吊销
+                          </button>
+                        </>
+                      )}
+                      {!d.unissued && d.certStatus !== "revoked" && !d.certificateId && (
+                        <p className="px-2.5 py-1.5 text-xs text-ink-3">证书信息缺失，无法操作</p>
+                      )}
+                    </Popover>
                   </div>
                 ),
               },
@@ -416,8 +497,10 @@ export default function Devices() {
               { label: <span className="inline-flex items-center gap-1.5">平台 <Tag tone="neutral">标签</Tag></span>, value: detail.platform + "（" + deviceKind(detail.platform) + "）" },
               { label: "归属", value: ownerName(detail, users) },
               { label: "证书 CN", value: detail.certCN || "—" },
+              { label: "证书 ID", value: detail.certificateId ? <Mono>{detail.certificateId}</Mono> : "—" },
               { label: "序列号", value: detail.certSerial || "—" },
               { label: "证书状态", value: <Cert d={detail} /> },
+              { label: "到期时间", value: detail.notAfter ? <span className={expiring(detail) ? "text-warn" : undefined}>{fmtDateTime(detail.notAfter, true)}</span> : "—" },
               { label: "设备状态", value: deviceState(detail) },
               { label: "固定 IP", value: ip ? (ip.allocated ? ip.address ?? "已分配" : "动态分配") : "读取中…" },
               { label: "配置就绪", value: detail.configReady ? "是" : "否" },

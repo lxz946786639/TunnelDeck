@@ -152,7 +152,7 @@ export const createClientPackageLink = (input: {
 
 export const listDeviceRequests = () => apiFetch<{ items: ApiDeviceRequest[]; next_cursor?: string }>("/device-requests")
 export const reviewDeviceRequest = (id: string, action: "approve" | "reject") =>
-  apiFetch<{ ok: boolean; state: string }>(`/device-requests/${id}/${action}`, { method: "POST" })
+  apiFetch<{ ok: boolean; state: string; operation_id?: string; issue_error?: string }>(`/device-requests/${id}/${action}`, { method: "POST" })
 
 export type CertificateAction = "renew" | "rotate" | "revoke"
 export const certificateAction = (id: string, action: CertificateAction) =>

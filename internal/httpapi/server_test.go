@@ -262,3 +262,19 @@ func TestHealthEndpointsWorkWithoutDB(t *testing.T) {
 		t.Fatalf("expected live 200, got %d", rec.Code)
 	}
 }
+
+// TestAutoIssueForRequestRequiresValidDeviceName verifies the approval-time
+// auto-issuance guard: a request whose device name is too short must fail
+// before any database access, so the approval itself is never blocked by a
+// malformed request row.
+func TestAutoIssueForRequestRequiresValidDeviceName(t *testing.T) {
+	s := newTestServer(t)
+	request := store.DeviceRequest{ID: uuid.New(), UserID: uuid.New(), Kind: "new_device", DeviceName: "x", Platform: "Windows", State: "approved"}
+	if _, err := s.autoIssueForRequest(context.Background(), request, nil); err == nil {
+		t.Fatal("expected short device name to be rejected")
+	}
+	request.DeviceName = strings.Repeat("ab", 33) // 66 characters
+	if _, err := s.autoIssueForRequest(context.Background(), request, nil); err == nil {
+		t.Fatal("expected over-long device name to be rejected")
+	}
+}

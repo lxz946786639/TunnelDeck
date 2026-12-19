@@ -5,7 +5,7 @@ import { Bytes } from "../../ds/status";
 import { unavailable } from "../portalApi";
 import Contact from "../Contact";
 import { useEffect, useState } from "react";
-import { Download, Laptop, Monitor, Pencil, Plus, RefreshCcw, Smartphone } from "lucide-react";
+import { Check, Copy, Download, Laptop, Monitor, Pencil, Plus, RefreshCcw, Smartphone } from "lucide-react";
 import { Button, Card, CardHeader, DescList, Mono, PageHeader } from "../../ds/primitives";
 import { Tag, certStatusMeta } from "../../ds/status";
 import { EmptyState, ErrorState, LoadingBlock, Banner } from "../../ds/feedback";
@@ -13,7 +13,7 @@ import { EmptyState, ErrorState, LoadingBlock, Banner } from "../../ds/feedback"
 import { daysUntil, fmtDate, fmtDateTime, fmtRelative } from "../../lib/format";
 
 import { MAX_DEVICES } from "../portalApi";
-import { usePortal, type PortalDevice } from "../store";
+import { usePortal, type PortalDevice, type PortalOneTimeCredential } from "../store";
 import { DownloadDialog, NewDeviceDialog, ReissueDialog, RenameDialog } from "../DeviceDialogs";
 import { myDeviceVpnCredential } from "../../api/portal";
 import type { ApiVpnCredential } from "../../api/types";
@@ -47,9 +47,21 @@ export default function Devices({ id }: { id: string }) {
   const { navigate, path } = useRouter();
   const progress = path === "/portal/devices?requests";
   const { session } = useSession();
-  const { devices: apiDevices, requests: apiRequests, sessions, stale, error, refresh } = usePortal();
+  const { devices: apiDevices, requests: apiRequests, oneTimeCredentials, sessions, stale, error, refresh } = usePortal();
   const devices: PortalDevice[] = apiDevices;
   const requests = apiRequests;
+  const [dismissedCredentials, setDismissedCredentials] = useState<string[]>([]);
+  const [copiedField, setCopiedField] = useState<string>();
+  const visibleCredentials = oneTimeCredentials.filter((c) => !dismissedCredentials.includes(c.requestId));
+  const copyCredential = async (field: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      window.setTimeout(() => setCopiedField((cur) => (cur === field ? undefined : cur)), 1500);
+    } catch {
+      /* 剪贴板不可用时忽略 */
+    }
+  };
   const [rename, setRename] = useState<PortalDevice | null>(null);
   const [download, setDownload] = useState<PortalDevice | null>(null);
   const [reissue, setReissue] = useState<PortalDevice | null>(null);
@@ -291,9 +303,41 @@ export default function Devices({ id }: { id: string }) {
             </div>
           )}
 
+          {visibleCredentials.length > 0 && (
+            <Card className="mt-5 border-warn-line">
+              <CardHeader title="一次性 VPN 凭据" desc="请立即保存：关闭或刷新后无法再次查看。" />
+              <ul className="divide-y divide-line">
+                {visibleCredentials.map((c) => (
+                  <li key={c.requestId} className="space-y-2 px-4 py-3">
+                    <p className="text-sm text-ink">
+                      {requests.find((r) => r.id === c.requestId)?.deviceName ?? "设备"} 的 VPN 认证凭据
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-ink-3">用户名</span>
+                      <Mono className="text-ink-2">{c.vpnUsername}</Mono>
+                      <Button size="sm" icon={copiedField === c.requestId + "-user" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />} onClick={() => void copyCredential(c.requestId + "-user", c.vpnUsername)}>
+                        复制
+                      </Button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs text-ink-3">密码</span>
+                      <Mono className="text-ink-2">{c.vpnPassword}</Mono>
+                      <Button size="sm" icon={copiedField === c.requestId + "-pass" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />} onClick={() => void copyCredential(c.requestId + "-pass", c.vpnPassword)}>
+                        复制
+                      </Button>
+                    </div>
+                    <p className="text-xs text-warn">仅此一次显示，请立即保存。首次连接时请输入该用户名密码。</p>
+                    <Button size="sm" variant="ghost" onClick={() => setDismissedCredentials((xs) => [...xs, c.requestId])}>
+                      我已保存，关闭提示
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
           {progress && (
             <Card className="mt-5">
-              <CardHeader title="我的申请" desc="新增设备与证书重签均需管理员审核。批准后仅排队，未签发前无法下载新配置。" />
+              <CardHeader title="我的申请" desc="新增设备与证书重签均需管理员审核。批准后自动签发；签发成功后在此一次性获取 VPN 凭据。" />
               {requests.length === 0 ? (
                 <EmptyState compact title="暂无申请" />
               ) : (
