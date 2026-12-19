@@ -78,6 +78,10 @@ func (e *LifecycleExecutor) renew(ctx context.Context, op domain.Operation, in l
 	if err := e.verifyPKIState(ctx, in.CommonName); err != nil {
 		return nil, err
 	}
+	// easyrsa renew 实为同 CN 重签，刷新数据库到期时间与状态。
+	if err := e.Store.MarkCertificateRenewed(ctx, in.CommonName, time.Now().UTC().AddDate(1, 0, 0)); err != nil {
+		return nil, err
+	}
 	if err := e.Store.InsertAudit(ctx, in.ActorID, "certificate.renewed", "device", in.DeviceID, op.RequestID, "orchestrator", "succeeded", map[string]any{
 		"common_name": in.CommonName,
 		"serial":      parsed.Serial,

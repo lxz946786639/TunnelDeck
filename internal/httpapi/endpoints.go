@@ -1213,6 +1213,20 @@ func (s *Server) networkApply(w http.ResponseWriter, r *http.Request) {
 
 }
 
+// actionNameCN 返回证书操作的中文名称，用于组装错误消息。
+func actionNameCN(action string) string {
+	switch action {
+	case "renew":
+		return "续期"
+	case "rotate":
+		return "轮换"
+	case "revoke":
+		return "吊销"
+	default:
+		return action
+	}
+}
+
 // certificateAction creates the dedicated asynchronous lifecycle operation for
 // renew, rotate or revoke. PKI work is performed only by the operation worker.
 func (s *Server) certificateAction(w http.ResponseWriter, r *http.Request) {
@@ -1235,6 +1249,23 @@ func (s *Server) certificateAction(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
 		return
+	}
+	// 按操作类型校验证书状态，避免对非法状态的证书继续签发任务。
+	switch parts[1] {
+	case "renew", "rotate":
+		switch cert.State {
+		case domain.CertificateValid, domain.CertificateExpiring, domain.CertificateExpired:
+		default:
+			writeError(w, r, http.StatusConflict, "CERTIFICATE_STATE_INVALID", fmt.Sprintf("当前证书状态为 %s，无法%s", cert.State, actionNameCN(parts[1])), nil)
+			return
+		}
+	case "revoke":
+		switch cert.State {
+		case domain.CertificateValid, domain.CertificateExpiring, domain.CertificateExpired, domain.CertificateRevoking:
+		default:
+			writeError(w, r, http.StatusConflict, "CERTIFICATE_STATE_INVALID", fmt.Sprintf("当前证书状态为 %s，无法%s", cert.State, actionNameCN(parts[1])), nil)
+			return
+		}
 	}
 	var operationType string
 	var input map[string]any
