@@ -83,6 +83,11 @@ func (s *Server) deviceSub(w http.ResponseWriter, r *http.Request) {
 
 		s.profileDownload(w, r)
 
+	case "vpn-credential":
+
+		s.deviceVpnCredentialAction(w, r)
+		return
+
 	default:
 
 		writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
