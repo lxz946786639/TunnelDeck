@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"database/sql"
 	"encoding/base64"
@@ -35,9 +34,10 @@ type Session struct {
 	User      domain.User
 	Token     string
 	CSRFToken string
-	// csrfTokenRaw carries the plaintext CSRF token when a request needs to
-	// re-issue it to the client (e.g. GET /me after a reload). It is left empty
-	// on the login path, where the caller already holds the plaintext.
+	// csrfTokenRaw carries the CSRF token (derived from the session token) when
+	// a request needs to re-issue it to the client (e.g. GET /me after a
+	// reload). It is left empty on the login path, where the caller already
+	// holds the token.
 	csrfTokenRaw string
 }
 
@@ -140,10 +140,11 @@ func (s *Service) Login(ctx context.Context, username, password, sourceIP, userA
 	if err != nil {
 		return Session{}, err
 	}
-	csrf, err := config.NewToken(24)
-	if err != nil {
-		return Session{}, err
-	}
+	// The CSRF token is derived from the session token so it can be re-issued
+	// after a page reload (the server recovers the session token from the
+	// cookie on every request). The stored csrf_hash is kept for the existing
+	// verification path but the live check uses the derived token.
+	csrf := config.DeriveCSRFToken(s.Config.CSRFSecret, token)
 	id := uuid.New()
 	if err := s.Store.CreateSession(ctx, id, u.ID, token, csrf, now, now.Add(s.Config.SessionIdle), now.Add(s.Config.SessionAbsolute), sourceIP, userAgent); err != nil {
 		return Session{}, err
@@ -151,22 +152,21 @@ func (s *Service) Login(ctx context.Context, username, password, sourceIP, userA
 	return Session{ID: id, User: u, Token: token, CSRFToken: csrf}, nil
 }
 
-// NewSessionWithCSRF builds a Session carrying the raw CSRF token so the
-// http layer can hand it back to the browser. Only the hash is persisted, so
-// the plaintext cannot be recovered from storage later.
-func (s *Service) NewSessionWithCSRF(id uuid.UUID, user domain.User, token, csrfToken string) Session {
-	return Session{ID: id, User: user, Token: token, CSRFToken: csrfToken, csrfTokenRaw: csrfToken}
+// RawCSRFToken returns the CSRF token (derived from the session token) carried
+// on this Session, for re-issue to the browser after a page reload. It falls
+// back to CSRFToken so the login path (which sets CSRFToken) also works.
+func (sess Session) RawCSRFToken() string {
+	if sess.csrfTokenRaw != "" {
+		return sess.csrfTokenRaw
+	}
+	return sess.CSRFToken
 }
-
-// RawCSRFToken returns the plaintext CSRF token if this Session was built via
-// NewSessionWithCSRF.
-func (sess Session) RawCSRFToken() string { return sess.csrfTokenRaw }
 
 func (s *Service) FromRequest(ctx context.Context, token string) (Session, string, error) {
 	if token == "" {
 		return Session{}, "", errors.New("unauthenticated")
 	}
-	sessionID, userID, csrfHash, err := s.Store.FindSession(ctx, token, s.Config.SessionIdle)
+	sessionID, userID, _, err := s.Store.FindSession(ctx, token, s.Config.SessionIdle)
 	if err != nil {
 		return Session{}, "", errors.New("unauthenticated")
 	}
@@ -179,24 +179,22 @@ func (s *Service) FromRequest(ctx context.Context, token string) (Session, strin
 		_ = s.Store.RevokeSession(ctx, sessionID)
 		return Session{}, "", errors.New("unauthenticated")
 	}
-	return Session{ID: sessionID, User: u, csrfTokenRaw: csrfHash}, csrfHash, nil
+	// The CSRF token is derived from the session token, so it can be re-issued
+	// after a page reload without being stored. The derived value is also what
+	// withCSRF verifies against.
+	csrf := config.DeriveCSRFToken(s.Config.CSRFSecret, token)
+	return Session{ID: sessionID, User: u, Token: token, csrfTokenRaw: csrf}, csrf, nil
 }
 
-func CSRFMatches(storedHashHex, value string) bool {
+// CSRFMatches reports whether the client-supplied value equals the CSRF token
+// derived for this session. The token is derived (not stored), so the check
+// recomputes it from the session token and compares in constant time.
+func CSRFMatches(secret, sessionToken, value string) bool {
 	if value == "" {
 		return false
 	}
-	// The stored hash is hex encoded by the session lookup. Rehashing here keeps the comparison independent of cookie contents.
-	digest := sha256Bytes(value)
-	return subtle.ConstantTimeCompare([]byte(storedHashHex), []byte(fmt.Sprintf("%x", digest))) == 1
-}
-
-func sha256Bytes(value string) [32]byte {
-	var out [32]byte
-	h := sha256.New()
-	_, _ = h.Write([]byte(value))
-	copy(out[:], h.Sum(nil))
-	return out
+	expected := config.DeriveCSRFToken(secret, sessionToken)
+	return subtle.ConstantTimeCompare([]byte(expected), []byte(value)) == 1
 }
 
 func SourceIP(remote string) string {

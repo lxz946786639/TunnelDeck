@@ -1,7 +1,9 @@
 package config
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"os"
@@ -39,6 +41,10 @@ type Config struct {
 	// DockerSocket is the read-only mounted Docker Engine API socket used by
 	// the host network probe collector. Empty disables host discovery.
 	DockerSocket string
+	// CSRFSecret is the server-side key used to derive the per-session CSRF
+	// token as HMAC-SHA256(CSRFSecret, sessionToken). Deriving (rather than
+	// storing) keeps the token re-issuable on page reload without persisting it.
+	CSRFSecret string
 	// OpenVPN second-factor (auth-user-pass-verify) settings. The shared
 	// secret authenticates the restricted internal auth endpoint used by the
 	// OpenVPN verification script.
@@ -103,6 +109,7 @@ func load() Config {
 		BootstrapPassword:       os.Getenv("TUNNELDECK_BOOTSTRAP_PASSWORD"),
 		Environment:             env("TUNNELDECK_ENV", "production"),
 		DockerSocket:            env("TUNNELDECK_DOCKER_SOCKET", "/var/run/docker.sock"),
+		CSRFSecret:              csrfSecret(),
 		VpnAuthSharedSecret:     os.Getenv("TUNNELDECK_VPN_AUTH_SHARED_SECRET"),
 		VpnAuthFailLimit:        envInt("TUNNELDECK_VPN_AUTH_FAIL_LIMIT", 5),
 		VpnAuthLock:             envDuration("TUNNELDECK_VPN_AUTH_LOCK", 15*time.Minute),
@@ -122,6 +129,27 @@ func NewToken(bytes int) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(b), nil
+}
+
+// csrfSecret resolves the CSRF derivation key. An explicit
+// TUNNELDECK_CSRF_SECRET wins; otherwise a stable key is derived from the
+// database URL so the token survives restarts without extra configuration.
+func csrfSecret() string {
+	if v := os.Getenv("TUNNELDECK_CSRF_SECRET"); v != "" {
+		return v
+	}
+	return "tunneldeck-csrf::" + os.Getenv("TUNNELDECK_DATABASE_URL")
+}
+
+// DeriveCSRFToken computes the per-session CSRF token as
+// hex(HMAC-SHA256(secret, sessionToken)). Because it is derived from the
+// session token (which the server recovers from the session cookie on every
+// request), the token can be re-issued after a page reload without ever being
+// stored or transmitted as a separate secret.
+func DeriveCSRFToken(secret, sessionToken string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write([]byte(sessionToken))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func env(key, fallback string) string {
