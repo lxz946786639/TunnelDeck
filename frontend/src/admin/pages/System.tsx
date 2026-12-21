@@ -1,7 +1,7 @@
 import { useRouter } from "../../lib/router";
 import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
 import { useCallback, useEffect, useState } from "react";
-import { Save, ShieldCheck } from "lucide-react";
+import { LockKeyhole, Save, ShieldCheck } from "lucide-react";
 import {
   Button,
   Card,
@@ -274,11 +274,7 @@ function Policies() {
             </div>
           </Card>
           <Card>
-            <CardHeader title={<span className="flex items-center gap-2"><ShieldCheck size={18} className="text-warn" />保留与备份</span>} desc="0 表示禁用该类自动清理">
-              <Button size="sm" variant="primary" icon={<Save size={14} />} loading={saving} disabled={!changed} onClick={() => void save()}>
-                保存
-              </Button>
-            </CardHeader>
+            <CardHeader title={<span className="flex items-center gap-2"><ShieldCheck size={18} className="text-warn" />保留与备份</span>} desc="0 表示禁用该类自动清理" extra={<Button size="sm" variant="primary" icon={<Save size={14} />} loading={saving} disabled={!changed} onClick={() => void save()}>保存</Button>} />
             <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
               <Field label="审计记录保留期限（天）" hint="0 禁用；1–3650">
                 <Input inputMode="numeric" value={form.audit_retention_days} onChange={(e) => set({ audit_retention_days: e.target.value })} />

@@ -26,7 +26,7 @@ export const SYSTEM_SETTINGS_DEFAULTS: ApiSystemSettings = {
 
 type Cache = {
   settings: ApiSystemSettings | null;
-  pending: Promise<ApiSystemSettings> | null;
+  pending: Promise<ApiSystemSettings | null> | null;
 };
 
 const cache: Cache = { settings: null, pending: null };
