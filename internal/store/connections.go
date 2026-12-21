@@ -64,6 +64,27 @@ func (s *Store) UpsertVPNSession(ctx context.Context, session VPNSession) error 
 	return nil
 }
 
+// FindVPNSessionByID returns one session row by primary key.
+func (s *Store) FindVPNSessionByID(ctx context.Context, id uuid.UUID) (*VPNSession, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id, device_id, certificate_id, server_epoch, connection_id, common_name,
+			COALESCE(source_ip::text, ''), COALESCE(vpn_ip::text, ''), started_at, ended_at,
+			last_sampled_at, bytes_in, bytes_out, COALESCE(end_reason, ''), source, confidence
+		FROM vpn_sessions WHERE id = $1`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	sessions, err := s.scanSessions(rows)
+	if err != nil {
+		return nil, err
+	}
+	if len(sessions) == 0 {
+		return nil, sql.ErrNoRows
+	}
+	return &sessions[0], nil
+}
+
 // EndVPNSession marks a session as ended.
 func (s *Store) EndVPNSession(ctx context.Context, epoch, connectionID, reason string) error {
 	_, err := s.DB.ExecContext(ctx, `
@@ -156,14 +177,18 @@ func (s *Store) FindLatestSessionByCN(ctx context.Context, cn string) (*VPNSessi
 }
 
 // EndSessionByCN marks the most recent open session for a common name as
-// ended. Used by client-disconnect hook events.
-func (s *Store) EndSessionByCN(ctx context.Context, cn, reason string) error {
+// ended. Used by client-disconnect hook events. The event timestamp guards
+// against late hook delivery: a disconnect that happened before a newer
+// session started must not close that newer session, so only sessions that
+// were already open when the event fired are eligible.
+func (s *Store) EndSessionByCN(ctx context.Context, cn, reason string, eventAt time.Time) error {
 	_, err := s.DB.ExecContext(ctx, `
 		UPDATE vpn_sessions SET ended_at = now(), end_reason = $2
 		WHERE id = (
 			SELECT id FROM vpn_sessions WHERE common_name = $1 AND ended_at IS NULL
+				AND (started_at IS NULL OR started_at <= $3::timestamptz)
 			ORDER BY COALESCE(started_at, last_sampled_at) DESC LIMIT 1)`,
-		cn, reason)
+		cn, reason, eventAt)
 	return err
 }
 

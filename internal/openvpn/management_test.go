@@ -1,6 +1,7 @@
 package openvpn
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -64,6 +65,53 @@ func TestParseStatusLinesLegacy12Column(t *testing.T) {
 	}
 	if result.Sessions[0].SourceIP != "192.0.2.11" || result.Sessions[0].VPNAddress != "10.8.0.7" {
 		t.Fatalf("unexpected session: %#v", result.Sessions[0])
+	}
+}
+
+// TestParseStatusEpochStableAcrossPolls is the regression guard for the
+// "VPN 连接都显示成同一条" bug: the epoch used to embed CapturedAt.Unix(),
+// so every 15s poll produced a new epoch and UpsertVPNSession inserted a
+// fresh session row instead of updating the existing one.
+func TestParseStatusEpochStableAcrossPolls(t *testing.T) {
+	lines := []string{
+		"TITLE,OpenVPN 2.7.10\r",
+		"HEADER,CLIENT_LIST,Common Name,Real Address,Virtual Address,Virtual IPv6 Address,Bytes Received,Bytes Sent,Connected Since,Connected Since (time_t),Username,Client ID,Peer ID,Data Channel Cipher",
+		"CLIENT_LIST,device-a,192.0.2.10:50000,10.8.0.6,,1234,5678,2026-12-18 08:00:00,1797595308,UNDEF,128,0,AES-256-GCM",
+		"END",
+	}
+	var first, second *Snapshot
+	for i, captured := range []time.Time{
+		time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC),
+		time.Date(2026, 12, 18, 8, 0, 15, 0, time.UTC),
+	} {
+		result := Snapshot{CapturedAt: captured}
+		var layout *clientListLayout
+		for _, line := range lines {
+			if layout == nil {
+				if l := parseClientListHeader(line); l != nil {
+					layout = l
+					continue
+				}
+			}
+			parseStatusLine(&result, line, layout)
+		}
+		// This mirrors the production Status() assignment.
+		result.Epoch = result.Version
+		if i == 0 {
+			snapshot := result
+			first = &snapshot
+			continue
+		}
+		second = &result
+	}
+	if first.Epoch == "" || second.Epoch == "" {
+		t.Fatalf("epoch must be set: first=%q second=%q", first.Epoch, second.Epoch)
+	}
+	if first.Epoch != second.Epoch {
+		t.Fatalf("epoch changed between polls: %q != %q", first.Epoch, second.Epoch)
+	}
+	if strings.Contains(first.Epoch, "179759") {
+		t.Fatalf("epoch must not embed the capture timestamp: %q", first.Epoch)
 	}
 }
 

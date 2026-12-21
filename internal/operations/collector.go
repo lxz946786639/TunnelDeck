@@ -200,7 +200,11 @@ func (c *Collector) recordHookEvent(ctx context.Context, event openvpn.HookEvent
 			"bytes_sent":     event.BytesSent,
 		})
 	case "disconnected":
-		if err := c.Store.EndSessionByCN(ctx, event.CommonName, "client_disconnect_hook"); err != nil {
+		// The hook spool can deliver events out of order (a late disconnect
+		// from a previous connection arrives after a new one started), so
+		// only sessions that were already open when the event fired are
+		// eligible for closure.
+		if err := c.Store.EndSessionByCN(ctx, event.CommonName, "client_disconnect_hook", eventAt); err != nil {
 			return err
 		}
 		session, err := c.Store.FindLatestSessionByCN(ctx, event.CommonName)
