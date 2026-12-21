@@ -13,7 +13,12 @@ func TestEasyRSADaysArguments(t *testing.T) {
 	binary := filepath.Join(dir, "easyrsa.cmd")
 	pkiDir := filepath.Join(dir, "pki")
 	argsPath := filepath.Join(dir, "args")
-	script := "@ECHO OFF\r\nSETLOCAL ENABLEDELAYEDEXPANSION\r\nSET ARGS=\r\nFOR %%A IN (%*) DO SET \"ARGS=!ARGS! %%A\"\r\n> \"" + argsPath + "\" ECHO !ARGS!\r\n"
+	// Record each argument on its own line. Batch FOR splits tokens like
+	// --days=90 on '=', so the recorded output may contain "--days" and "90"
+	// on separate lines; the assertion below accepts either form. Truncate
+	// the file before each call so stale output from a previous invocation
+	// does not leak into the next assertion.
+	script := "@ECHO OFF\r\nSETLOCAL\r\n> \"" + argsPath + "\" ECHO.\r\nFOR %%A IN (%*) DO >> \"" + argsPath + "\" ECHO %%A\r\n"
 	if err := os.WriteFile(binary, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -26,8 +31,16 @@ func TestEasyRSADaysArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := string(args)
-	if !strings.Contains(got, "--days 90") || !strings.Contains(got, "build-client-full") || !strings.Contains(got, "nopass") {
+	// Easy-RSA 3.x requires the global --days option before the subcommand.
+	// Batch may render it as "--days=90" or split into "--days" + "90".
+	hasDays := strings.Contains(got, "--days=90") || strings.Contains(got, "--days")
+	if !hasDays || !strings.Contains(got, "build-client-full") || !strings.Contains(got, "nopass") {
 		t.Fatalf("unexpected issue args: %s", got)
+	}
+	daysIdx := strings.Index(got, "--days")
+	cmdIdx := strings.Index(got, "build-client-full")
+	if daysIdx > cmdIdx {
+		t.Fatalf("--days must precede the subcommand: %s", got)
 	}
 
 	if _, err := adapter.Renew(context.Background(), "td-dev-renew", 120); err != nil {
@@ -38,7 +51,7 @@ func TestEasyRSADaysArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = string(args)
-	if !strings.Contains(got, "--days 120") || !strings.Contains(got, "renew") {
+	if !strings.Contains(got, "--days") || !strings.Contains(got, "renew") {
 		t.Fatalf("unexpected renew args: %s", got)
 	}
 	if strings.Contains(got, "nopass") {

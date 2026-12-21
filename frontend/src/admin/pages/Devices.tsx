@@ -99,6 +99,24 @@ const reviewStateOf = (d: Asset, requests: ApiDeviceRequest[]): "pending" | "rej
   return undefined;
 };
 
+/** 设备申请状态中文标签（含服务端派生的 display_state）。 */
+const requestStateLabel = (state: string) =>
+  state === "pending" ? "待审核"
+  : state === "issuing" ? "签发中"
+  : state === "approved" ? "已通过"
+  : state === "completed" ? "已完成"
+  : state === "issue_failed" ? "签发失败"
+  : state === "rejected" ? "已拒绝"
+  : state;
+
+/** 设备申请状态文字颜色。 */
+const requestStateClass = (state: string) =>
+  state === "pending" ? "text-warn"
+  : state === "issuing" ? "text-brand"
+  : state === "approved" || state === "completed" ? "text-ok"
+  : state === "issue_failed" ? "text-bad"
+  : "text-ink-3";
+
 /** 待审批/已拒绝申请的证书状态标签；无关联申请时返回 undefined。 */
 const reviewTag = (state?: "pending" | "rejected") =>
   state === "pending" ? (
@@ -804,8 +822,8 @@ export default function Devices() {
                 title: "状态",
                 render: (r) => {
                   const ds = r.display_state || r.state;
-                  const label = ds === "pending" ? "待审核" : ds === "issuing" ? "签发中" : ds === "approved" ? "已通过" : ds === "rejected" ? "已拒绝" : ds;
-                  const cls = ds === "pending" ? "text-warn" : ds === "issuing" ? "text-brand" : ds === "approved" ? "text-ok" : "text-ink-3";
+                  const label = requestStateLabel(ds);
+                  const cls = requestStateClass(ds);
                   return <span className={cls}>{label}</span>;
                 },
               },

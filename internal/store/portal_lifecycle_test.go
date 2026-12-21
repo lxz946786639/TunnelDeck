@@ -467,3 +467,113 @@ func TestDeviceRequestSubmissionApprovalRejectionAndDeleteWithDB(t *testing.T) {
 		t.Fatal("admin notification must point to the newly created device")
 	}
 }
+// TestDeviceListDerivesFailedIssuanceStatusWithDB verifies the admin device
+// list derivation end to end against a live PostgreSQL: a device whose latest
+// certificate_issue task failed (and which has no certificate row) derives
+// portal status "failed", while a never-submitted device stays "unissued".
+// It requires a live PostgreSQL; set TUNNELDECK_TEST_DATABASE_URL to run it.
+func TestDeviceListDerivesFailedIssuanceStatusWithDB(t *testing.T) {
+	dsn := os.Getenv("TUNNELDECK_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TUNNELDECK_TEST_DATABASE_URL not set; skipping DB-backed failed-issuance test")
+	}
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+	s := &Store{DB: db}
+	ctx := context.Background()
+	if err := s.Migrate(ctx, "../../migrations"); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	userID := uuid.New()
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO users(id, username, display_name, password_hash, role, account_type, state)
+		VALUES ($1, $2, $3, $4, 'user', 'long', 'active')`,
+		userID, "failissue-"+userID.String()[:8], "签发失败测试", "x"); err != nil {
+		t.Fatalf("seed user: %v", err)
+	}
+	failedID := uuid.New()
+	neverID := uuid.New()
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO devices(id, user_id, name, platform, state, config_ready)
+		VALUES ($1, $2, '签发失败设备', 'Windows', 'pending', false),
+		       ($3, $4, '未提交设备', 'Windows', 'pending', false)`,
+		failedID, userID, neverID, userID); err != nil {
+		t.Fatalf("seed devices: %v", err)
+	}
+	opID := uuid.New()
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO operations(id, idempotency_key, type, target_type, target_id, state, request_id, input, result)
+		VALUES ($1, $2, 'certificate_issue', 'device', $3, 'failed', 'req-fail-issue', $4, '{}'::jsonb)`,
+		opID, "fail-issue-"+opID.String(), failedID,
+		`{"device":{"id":"`+failedID.String()+`","new":false},"common_name":"td-dev-test01","purpose":"issue"}`); err != nil {
+		t.Fatalf("seed failed operation: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(ctx, `DELETE FROM operations WHERE target_id = ANY($1)`, []uuid.UUID{failedID, neverID})
+		_, _ = db.ExecContext(ctx, `DELETE FROM devices WHERE id = ANY($1)`, []uuid.UUID{failedID, neverID})
+		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, userID)
+	})
+
+	devices, err := s.ListDevices(ctx, &userID, 100)
+	if err != nil {
+		t.Fatalf("list devices: %v", err)
+	}
+	var failedDevice, neverDevice domain.Device
+	for _, d := range devices {
+		if d.ID == failedID {
+			failedDevice = d
+		}
+		if d.ID == neverID {
+			neverDevice = d
+		}
+	}
+	if failedDevice.ID.String() == "" || neverDevice.ID.String() == "" {
+		t.Fatal("seeded devices must appear in the list")
+	}
+	statuses, err := s.ListDeviceCertStatuses(ctx, []domain.Device{failedDevice, neverDevice})
+	if err != nil {
+		t.Fatalf("list cert statuses: %v", err)
+	}
+	if got := statuses[failedID].CertStatus; got != CertStatusFailed {
+		t.Fatalf("failed-issue device: expected failed, got %q", got)
+	}
+	if got := statuses[neverID].CertStatus; got != CertStatusPending {
+		t.Fatalf("never-submitted pending device: expected pending, got %q", got)
+	}
+
+	// A live retry task wins over the stale terminal failure.
+	retryID := uuid.New()
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO operations(id, idempotency_key, type, target_type, target_id, state, request_id, input, result)
+		VALUES ($1, $2, 'certificate_issue', 'device', $3, 'running', 'req-retry-issue', $4, '{}'::jsonb)`,
+		retryID, "retry-issue-"+retryID.String(), failedID,
+		`{"device":{"id":"`+failedID.String()+`","new":false},"common_name":"td-dev-test02","purpose":"issue"}`); err != nil {
+		t.Fatalf("seed retry operation: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = db.ExecContext(ctx, `DELETE FROM operations WHERE id = $1`, retryID)
+	})
+	devices, err = s.ListDevices(ctx, &userID, 100)
+	if err != nil {
+		t.Fatalf("list devices with retry: %v", err)
+	}
+	for _, d := range devices {
+		if d.ID == failedID {
+			failedDevice = d
+		}
+	}
+	statuses, err = s.ListDeviceCertStatuses(ctx, []domain.Device{failedDevice})
+	if err != nil {
+		t.Fatalf("list cert statuses with retry: %v", err)
+	}
+	if got := statuses[failedID].CertStatus; got != CertStatusIssuing {
+		t.Fatalf("device with live retry: expected issuing, got %q", got)
+	}
+	if !statuses[failedID].Issuing {
+		t.Fatal("device with live retry must report issuing")
+	}
+}

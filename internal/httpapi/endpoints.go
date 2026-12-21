@@ -563,6 +563,7 @@ func normalizeDevicePlatform(raw string) (string, bool) {
 	}
 	return "", false
 }
+
 // myDeviceRequests returns portal-submitted device requests for the user.
 
 func (s *Server) myDeviceRequests(w http.ResponseWriter, r *http.Request) {
@@ -796,15 +797,37 @@ func deviceRequestIssueKey(requestID string) string {
 
 // requestDisplayStates batch-loads the issuance-task state for every approved
 // request so the list endpoint can derive display_state without N queries.
+// The newest task linked through the operation input wins over the approval-
+// time idempotency key: a manual re-issue from the device list supersedes the
+// failed approval-time task, so the request flips to completed once the retry
+// succeeds.
 func (s *Server) requestDisplayStates(r *http.Request, items []store.DeviceRequest) (map[string]string, error) {
 	keys := make([]string, 0, len(items))
+	ids := make([]uuid.UUID, 0, len(items))
 	for _, item := range items {
 		if item.State != "approved" {
 			continue
 		}
 		keys = append(keys, deviceRequestIssueKey(item.ID.String()))
+		ids = append(ids, item.ID)
 	}
-	return s.Store.FindOperationsByIdempotencyKeys(r.Context(), keys)
+	states, err := s.Store.FindOperationsByIdempotencyKeys(r.Context(), keys)
+	if err != nil {
+		return nil, err
+	}
+	linked, err := s.Store.FindLatestDeviceRequestIssueOperationStates(r.Context(), ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		if item.State != "approved" {
+			continue
+		}
+		if state, ok := linked[item.ID.String()]; ok && state != "" {
+			states[deviceRequestIssueKey(item.ID.String())] = state
+		}
+	}
+	return states, nil
 }
 
 // myDeviceRequestAction serves one device request for the portal:
@@ -923,6 +946,7 @@ func (s *Server) myDeviceRequestDetail(w http.ResponseWriter, r *http.Request, s
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{"request": safe, "audits": audits, "operations": ops})
 }
+
 // downloadableDevice verifies that the current certificate and its password
 // credential are both ready for a client profile download.
 func (s *Server) downloadableDevice(ctx context.Context, device domain.Device) error {
@@ -1748,7 +1772,12 @@ func (s *Server) certificateAction(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if requestID != nil {
-			if err := s.Store.SetRequestVpnCredential(r.Context(), *requestID, store.GenerateVpnUsername(cert.DeviceID), rotatePasswordCipher); err != nil {
+			vpnUsername, err := s.Store.VpnUsernameForDevice(r.Context(), cert.DeviceID)
+			if err != nil {
+				writeError(w, r, http.StatusInternalServerError, "CREDENTIAL_DELIVERY_FAILED", "一次性凭据暂存失败", nil)
+				return
+			}
+			if err := s.Store.SetRequestVpnCredential(r.Context(), *requestID, vpnUsername, rotatePasswordCipher); err != nil {
 				writeError(w, r, http.StatusInternalServerError, "CREDENTIAL_DELIVERY_FAILED", "一次性凭据暂存失败", nil)
 				return
 			}

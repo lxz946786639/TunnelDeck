@@ -461,6 +461,20 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, 500, "DEVICE_LIST_FAILED", "设备列表读取失败", nil)
 			return
 		}
+		// The admin list uses the same authoritative derivation as the portal:
+		// a device whose latest issuance task failed and has no certificate row
+		// shows "failed" instead of the misleading "unissued".
+		statuses, err := s.Store.ListDeviceCertStatuses(r.Context(), items)
+		if err != nil {
+			writeError(w, r, 500, "DEVICE_STATUS_FAILED", "设备状态读取失败", nil)
+			return
+		}
+		for index := range items {
+			if status, ok := statuses[items[index].ID]; ok {
+				derived := status
+				items[index].PortalStatus = &derived
+			}
+		}
 		writeJSON(w, 200, map[string]any{"items": items, "next_cursor": nil})
 		return
 	}

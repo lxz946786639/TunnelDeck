@@ -579,6 +579,29 @@ type ActiveDeviceOperation struct {
 	State string    `json:"state"`
 }
 
+// LatestDeviceIssueOperationState returns the state of the newest
+// certificate_issue operation targeting the device (or carrying device_id in
+// its frozen input), or an empty string when the device was never submitted
+// for issuance. Failed issuance tasks are terminal: the device keeps no
+// certificate row in that case, so callers need this to tell "issuance
+// failed" apart from "never issued".
+func (s *Store) LatestDeviceIssueOperationState(ctx context.Context, deviceID uuid.UUID) (string, error) {
+	var state string
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT state
+		FROM operations
+		WHERE type = 'certificate_issue'
+		  AND (target_id = $1 OR input->>'device_id' = $1::text)
+		ORDER BY created_at DESC, id DESC LIMIT 1`, deviceID).Scan(&state)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return "", err
+	}
+	return state, nil
+}
+
 // ListActiveDeviceOperations returns unfinished certificate and device-delete
 // operations whose target is the device (or whose input carries device_id).
 func (s *Store) ListActiveDeviceOperations(ctx context.Context, deviceID uuid.UUID, limit int) ([]ActiveDeviceOperation, error) {
