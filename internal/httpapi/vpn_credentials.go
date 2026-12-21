@@ -9,7 +9,6 @@ import (
 	"ovpn-admin/internal/auth"
 	"ovpn-admin/internal/domain"
 	"ovpn-admin/internal/operations"
-	"ovpn-admin/internal/store"
 )
 
 // deviceVpnCredentialAction routes administrative device VPN credential
@@ -122,9 +121,14 @@ func (s *Server) vpnCredentialRevealInitial(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "device.vpn_credential_initial_revealed", "device", &deviceID, requestIDFromContext(r.Context()), "api", "succeeded", nil)
+	username, err := s.Store.VpnUsernameForDevice(r.Context(), deviceID)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "VPN_USERNAME_DERIVE_FAILED", "用户名生成失败", nil)
+		return
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"username":        store.GenerateVpnUsername(deviceID),
+		"username":        username,
 		"password":        password,
 		"password_status": "initial",
 	})
@@ -168,7 +172,12 @@ func (s *Server) adminSetVpnPassword(w http.ResponseWriter, r *http.Request, dev
 		return
 	}
 	_ = s.Store.InsertAudit(r.Context(), &actorID, "device.vpn_credential_password_changed", "device", &device.ID, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"mode": mode})
-	response := map[string]any{"ok": true, "username": store.GenerateVpnUsername(device.ID), "password_status": "changed"}
+	vpnUsername, err := s.Store.VpnUsernameForDevice(r.Context(), device.ID)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "VPN_USERNAME_DERIVE_FAILED", "用户名生成失败", nil)
+		return
+	}
+	response := map[string]any{"ok": true, "username": vpnUsername, "password_status": "changed"}
 	if mode == "auto" {
 		w.Header().Set("Cache-Control", "no-store")
 		response["password"] = password

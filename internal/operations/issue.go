@@ -711,7 +711,7 @@ func (st *issueState) storeVpnCredential(ctx context.Context) (any, error) {
 	if st.vpnPasswordHash == "" || st.vpnPasswordEncrypted == "" {
 		return nil, errors.New("prepared VPN credential is missing")
 	}
-	cred, err := st.issuer.Store.SetVpnCredentialInitial(ctx, st.device.ID, store.GenerateVpnUsername(st.device.ID), st.vpnPasswordHash, st.vpnPasswordEncrypted, st.vpnPasswordSource)
+	cred, err := st.issuer.Store.SetVpnCredentialInitial(ctx, st.device.ID, "", st.vpnPasswordHash, st.vpnPasswordEncrypted, st.vpnPasswordSource)
 	if err != nil {
 		return nil, fmt.Errorf("vpn credential update failed: %w", err)
 	}

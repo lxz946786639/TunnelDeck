@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -32,43 +31,23 @@ func TestVpnCredentialLookupFailsWithoutDatabase(t *testing.T) {
 	}
 }
 
-// TestGenerateVpnUsernameDeterministic verifies the username is a pure
-// function of the device id and stays within the OpenVPN username length
-// budget so it never collides with CN handling.
-func TestGenerateVpnUsernameDeterministic(t *testing.T) {
-	id := uuid.MustParse("2f1a9b3c-0000-4000-8000-000000000001")
-	first := GenerateVpnUsername(id)
-	second := GenerateVpnUsername(id)
-	if first != second {
-		t.Fatalf("expected deterministic username, got %q and %q", first, second)
+// TestBuildVpnUsername covers the readable username rule: user devices become
+// "<login>-<deviceName>", standalone devices stay "<deviceName>", and blank
+// parts are trimmed.
+func TestBuildVpnUsername(t *testing.T) {
+	cases := []struct {
+		name      string
+		userLogin string
+		want      string
+	}{
+		{name: "OMEN", userLogin: "linxiuzi", want: "linxiuzi-OMEN"},
+		{name: "PC01", userLogin: "", want: "PC01"},
+		{name: " OMEN ", userLogin: " linxiuzi ", want: "linxiuzi-OMEN"},
+		{name: "PC01", userLogin: "  ", want: "PC01"},
 	}
-	if !strings.HasPrefix(first, "vpn-") {
-		t.Fatalf("expected vpn- prefix, got %q", first)
-	}
-	if len(first) > 64 {
-		t.Fatalf("username too long: %d", len(first))
-	}
-	other := GenerateVpnUsername(uuid.New())
-	if other == first {
-		t.Fatal("expected distinct usernames for distinct devices")
-	}
-}
-
-// TestNewVpnUsernameUniqueness checks the random username generator produces
-// distinct values.
-func TestNewVpnUsernameUniqueness(t *testing.T) {
-	seen := map[string]bool{}
-	for i := 0; i < 100; i++ {
-		name, err := NewVpnUsername()
-		if err != nil {
-			t.Fatalf("generate failed: %v", err)
+	for _, tc := range cases {
+		if got := buildVpnUsername(tc.name, tc.userLogin); got != tc.want {
+			t.Fatalf("buildVpnUsername(%q, %q) = %q, want %q", tc.name, tc.userLogin, got, tc.want)
 		}
-		if !strings.HasPrefix(name, "vpn-") {
-			t.Fatalf("expected vpn- prefix, got %q", name)
-		}
-		if seen[name] {
-			t.Fatalf("duplicate username: %q", name)
-		}
-		seen[name] = true
 	}
 }

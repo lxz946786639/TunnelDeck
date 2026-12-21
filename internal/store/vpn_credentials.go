@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -36,20 +37,57 @@ var (
 	ErrVpnCredentialDisabled = errors.New("vpn credential disabled")
 )
 
-// GenerateVpnUsername derives a deterministic unique VPN username for a
-// device. The device UUID is not a secret, so exposing the username is safe;
-// it is only an identifier for the second factor.
-func GenerateVpnUsername(deviceID uuid.UUID) string {
-	return "vpn-" + deviceID.String()
+// buildVpnUsername composes the readable VPN username for a device:
+//   - user device:  "<userLogin>-<deviceName>"  (e.g. linxiuzi-OMEN)
+//   - standalone:    "<deviceName>"             (e.g. PC01)
+//
+// Device names are free text and are used as-is; only surrounding whitespace
+// is trimmed so the username stays stable and recognizable.
+func buildVpnUsername(name string, userLogin string) string {
+	name = strings.TrimSpace(name)
+	userLogin = strings.TrimSpace(userLogin)
+	if userLogin == "" {
+		return name
+	}
+	return userLogin + "-" + name
 }
 
-// NewVpnUsername generates a unique random VPN username.
-func NewVpnUsername() (string, error) {
-	buf := make([]byte, 9)
-	if _, err := rand.Read(buf); err != nil {
+// VpnUsernameForDevice derives the readable VPN username for a device and
+// makes it collision-safe against the UNIQUE username constraint. When the
+// preferred base name is already taken by a different device, a short device
+// UUID suffix is appended so each device keeps a stable, unique username.
+func (s *Store) VpnUsernameForDevice(ctx context.Context, deviceID uuid.UUID) (string, error) {
+	device, err := s.FindDevice(ctx, deviceID)
+	if err != nil {
 		return "", err
 	}
-	return "vpn-" + base64.RawURLEncoding.EncodeToString(buf), nil
+	base := buildVpnUsername(device.Name, "")
+	if device.UserID != nil {
+		user, err := s.FindUser(ctx, *device.UserID)
+		if err != nil {
+			return "", err
+		}
+		base = buildVpnUsername(device.Name, user.Username)
+	}
+
+	var holder uuid.UUID
+	row := s.DB.QueryRowContext(ctx,
+		"SELECT device_id FROM device_vpn_credentials WHERE username = $1", base)
+	switch err := row.Scan(&holder); {
+	case errors.Is(err, sql.ErrNoRows):
+		return base, nil
+	case err != nil:
+		return "", err
+	case holder == deviceID:
+		return base, nil
+	}
+
+	// Base name is owned by another device: disambiguate with a UUID suffix.
+	suffix := strings.ReplaceAll(deviceID.String(), "-", "")
+	if len(suffix) > 8 {
+		suffix = suffix[:8]
+	}
+	return base + "-" + suffix, nil
 }
 
 const vpnCredentialColumns = `id, device_id, username, password_hash, mode, enabled, must_reset,
@@ -92,7 +130,11 @@ func (s *Store) SetVpnCredentialHash(ctx context.Context, deviceID uuid.UUID, pa
 // must_reset=true until an administrator resets the credential. The reset
 // path (ResetVpnCredential) is the only way to obtain a usable password.
 func (s *Store) EnsureVpnCredential(ctx context.Context, deviceID uuid.UUID) (domain.DeviceVpnCredential, error) {
-	return s.UpsertVpnCredential(ctx, deviceID, GenerateVpnUsername(deviceID), "", "password")
+	username, err := s.VpnUsernameForDevice(ctx, deviceID)
+	if err != nil {
+		return domain.DeviceVpnCredential{}, err
+	}
+	return s.UpsertVpnCredential(ctx, deviceID, username, "", "password")
 }
 
 // ResetVpnCredential stores a new password hash for the device credential,
