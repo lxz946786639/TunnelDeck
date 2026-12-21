@@ -116,8 +116,16 @@ func (a Adapter) Revoke(ctx context.Context, cn string) (Result, error) {
 }
 
 func (a Adapter) GenerateCRL(ctx context.Context) error {
-	_, err := a.run(ctx, "gen-crl")
-	return err
+	if _, err := a.run(ctx, "gen-crl"); err != nil {
+		return err
+	}
+	// Easy-RSA 3.x generates crl.pem with 0600 permissions (owner = the
+	// agent process uid). OpenVPN runs as "nobody" and cannot read it,
+	// causing "CRL not loaded" TLS verification failures. Widen to 0644
+	// so the OpenVPN process (and the agent's read-back) can access it.
+	crlPath := filepath.Join(a.PKIDir, "crl.pem")
+	_ = os.Chmod(crlPath, 0o644)
+	return nil
 }
 
 func readCertValidity(pkiDir, cn string) (time.Time, time.Time, error) {
@@ -282,3 +290,4 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	_, _ = b.Buffer.Write(p)
 	return n, nil
 }
+
