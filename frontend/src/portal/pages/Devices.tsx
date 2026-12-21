@@ -377,8 +377,8 @@ export default function Devices({ id }: { id: string }) {
                   return request?.deviceId === d.id;
                 });
                 return (
-                  <Card key={d.id}>
-                    <div className="flex items-start gap-3 p-4">
+                  <Card key={d.id} className="flex h-full flex-col">
+                    <div className="flex flex-1 items-start gap-3 p-4">
                       <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand">
                         <PlatformIcon p={d.platform} />
                       </span>

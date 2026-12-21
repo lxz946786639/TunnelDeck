@@ -4,11 +4,13 @@ import {
   Button,
   Card,
   CardHeader,
+  Checkbox,
   DescList,
   Field,
   Mono,
   PageHeader,
   Input,
+  PasswordInput,
   SearchInput,
   Select,
   Tabs,
@@ -147,7 +149,8 @@ export default function Devices() {
   const [credential, setCredential] = useState<ApiVpnCredential | null>(null);
   const [oneTimePassword, setOneTimePassword] = useState<{ username: string; password: string; title: string } | null>(null);
   const [credBusy, setCredBusy] = useState(false);
-  const [passwordMode, setPasswordMode] = useState<"auto" | "manual">("auto");
+  const [passwordModal, setPasswordModal] = useState(false);
+  const [manualMode, setManualMode] = useState(false);
   const [manualPassword, setManualPassword] = useState("");
   const [reviewTarget, setReviewTarget] = useState<{ request: ApiDeviceRequest; action: "approve" | "reject" }>();
   const [reviewActiveRevision, setReviewActiveRevision] = useState<ApiPolicyRevision | null>(null);
@@ -222,7 +225,8 @@ export default function Devices() {
     // 先清空上一台设备的凭据状态，避免详情加载期间残留显示。
     setCredential(null);
     setOneTimePassword(null);
-    setPasswordMode("auto");
+    setPasswordModal(false);
+    setManualMode(false);
     setManualPassword("");
     try {
       const [policy, allocation, cred] = await Promise.all([
@@ -258,6 +262,8 @@ export default function Devices() {
     try {
       const result = await setDeviceVpnPassword(d.id, mode === "manual" ? { mode, password: manual } : { mode });
       if (result.password) setOneTimePassword({ username: result.username, password: result.password, title: "新密码（仅本次显示）" });
+      setPasswordModal(false);
+      setManualMode(false);
       setManualPassword("");
       const cred = await getDeviceVpnCredential(d.id).catch(() => null);
       setCredential(cred?.credential ?? null);
@@ -942,29 +948,10 @@ export default function Devices() {
               <Button
                 size="sm"
                 loading={credBusy}
-                disabled={passwordMode === "manual" && manualPassword.length < 6}
-                onClick={() => void setVpnPassword(detail, passwordMode, manualPassword)}
+                onClick={() => { setPasswordModal(true); setManualMode(false); setManualPassword(""); }}
               >
                 重置密码
               </Button>
-              <Select
-                value={passwordMode}
-                onChange={(e) => { setPasswordMode(e.target.value as "auto" | "manual"); setManualPassword(""); }}
-                className="w-36"
-              >
-                <option value="auto">自动生成</option>
-                <option value="manual">手动设置</option>
-              </Select>
-              {passwordMode === "manual" && (
-                <Input
-                  type="password"
-                  className="w-52"
-                  value={manualPassword}
-                  onChange={(e) => setManualPassword(e.target.value)}
-                  placeholder="至少 6 位新密码"
-                  autoComplete="new-password"
-                />
-              )}
               {credential.locked && (
                 <Button size="sm" loading={credBusy} onClick={() => void doUnlockVpnCredential(detail)}>
                   解锁
@@ -1012,6 +999,48 @@ export default function Devices() {
             )}
           </div>
         </Drawer>
+      )}
+      {detail && (
+        <Modal
+          open={passwordModal}
+          onClose={() => { setPasswordModal(false); setManualMode(false); setManualPassword(""); }}
+          title={"重置密码 · " + detail.name}
+          width={460}
+          footer={
+            <>
+              <Button onClick={() => { setPasswordModal(false); setManualMode(false); setManualPassword(""); }}>取消</Button>
+              <Button
+                variant="primary"
+                loading={credBusy}
+                disabled={manualMode && manualPassword.trim().length < 6}
+                onClick={() => void setVpnPassword(detail, manualMode ? "manual" : "auto", manualPassword)}
+              >
+                重置密码
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-4">
+            <Banner tone="warn">重置后旧密码立即失效。自动生成的密码仅展示一次，请妥善保存。</Banner>
+            <Checkbox
+              checked={manualMode}
+              onChange={(v) => { setManualMode(v); setManualPassword(""); }}
+              label="手动设置密码"
+            />
+            {manualMode ? (
+              <Field label="新密码" required hint="至少 6 位">
+                <PasswordInput
+                  value={manualPassword}
+                  onChange={(e) => setManualPassword(e.target.value)}
+                  placeholder="输入新密码"
+                  autoComplete="new-password"
+                />
+              </Field>
+            ) : (
+              <p className="text-sm text-ink-2">由系统生成随机强密码，仅展示一次。</p>
+            )}
+          </div>
+        </Modal>
       )}
       {policyOpen && (
         <PolicyAdjust
