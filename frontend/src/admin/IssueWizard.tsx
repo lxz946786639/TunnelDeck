@@ -1,15 +1,16 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Field, Input, Select, Textarea } from "../ds/primitives";
 import { Banner } from "../ds/feedback";
 import { Modal } from "../ds/overlay";
 import { Tag } from "../ds/status";
 import { cx } from "../ds/cx";
-import { useOps } from "../state/ops";
+import { useOps, useRefreshOnOpsComplete } from "../state/ops";
 import { useConfig } from "./ConfigStore";
 import { count, useInventory, valid, type Asset } from "./Inventory";
 import { PolicyEditor, PolicyFacts, Prechecks, ownerLabel } from "./PolicyForm";
 import {
   createDevice,
+  getDeviceRoutingPolicy,
   issuancePreview,
   issueCertificate,
   watchOperation,
@@ -22,7 +23,9 @@ import {
   precheck,
   resolve,
   type PolicyDraft,
+  type Resolved,
 } from "../state/policy";
+import type { ApiPolicyRevision } from "../api/types";
 
 const platforms = ["Windows", "macOS", "Linux", "iOS", "Android"];
 const steps = ["目标与归属", "流量转发与 DNS", "预览与预检", "提交与任务状态"];
@@ -32,6 +35,7 @@ export type IssuePreset = {
   kind: "standalone" | "existing" | "user";
   deviceId?: string;
   purpose?: "签发" | "续期" | "密钥轮换";
+  request_id?: string;
 };
 
 /** 统一签发流程：独立设备、已有设备与新建用户设备共用；全部走真实 API。 */
@@ -47,6 +51,7 @@ export default function IssueWizard({
   const { refresh: refreshOps } = useOps();
   const purpose = preset.purpose ?? "签发";
   const locked = !!preset.deviceId;
+  useRefreshOnOpsComplete(() => refresh());
   const [step, go] = useState(0);
   const [kind, setKind] = useState(preset.kind);
   const [deviceId, pick] = useState(preset.deviceId ?? "");
@@ -55,11 +60,16 @@ export default function IssueWizard({
   const [platform, setPlatform] = useState("Windows");
   const [memo, setMemo] = useState("");
   const [fixedIp, setFixedIp] = useState("");
+  const [validityDays, setValidityDays] = useState(365);
+  const [vpnMode, setVpnMode] = useState<"auto" | "manual">("auto");
+  const [vpnPassword, setVpnPassword] = useState("");
   const [draft, setDraft] = useState<PolicyDraft>(() => draftFrom());
   const [busy, setBusy] = useState(false);
+  const submitLock = useRef(false);
   const [error, setError] = useState("");
   const [blockers, setBlockers] = useState<string[]>([]);
   const [previewPolicy, setPreviewPolicy] = useState<Record<string, unknown> | null>(null);
+  const [activePolicy, setActivePolicy] = useState<ApiPolicyRevision | null>(null);
   const [operation, setOperation] = useState<ApiOperation | null>(null);
   const existing = devices.find((d) => d.id === deviceId);
   const def = defaultsFrom(defaults);
@@ -75,6 +85,34 @@ export default function IssueWizard({
     kind === "standalone" || (kind === "existing" && !!existing && !existing.userId);
   const used = owner ? count(devices, owner.id) : 0;
   const deviceName = existing?.name ?? name.trim();
+
+  useEffect(() => {
+    let active = true;
+    setActivePolicy(null);
+    if (kind === "existing" && deviceId) {
+      getDeviceRoutingPolicy(deviceId)
+        .then((result) => { if (active) setActivePolicy(result.active_policy ?? null); })
+        .catch(() => { if (active) setActivePolicy(null); });
+    }
+    return () => { active = false; };
+  }, [kind, deviceId]);
+
+  const lockedPolicy = activePolicy ? {
+    mode: activePolicy.mode as Resolved["mode"],
+    inherited: activePolicy.inherited,
+    routes: activePolicy.route_cidrs ?? [],
+    dns: activePolicy.dns_servers ?? [],
+    dnsInherited: activePolicy.inherited,
+    dhcp: activePolicy.bypass_dhcp,
+    source: (activePolicy.inherited ? "服务端默认" : "管理员设置") as Resolved["source"],
+  } as Resolved : null;
+  const unhealthyPolicy = activePolicy?.result === "failed" || activePolicy?.result === "manual_recovery_required";
+  const credentialProblem =
+    !Number.isInteger(validityDays) || validityDays < 1 || validityDays > 3650
+      ? "证书有效期需为 1–3650 天"
+      : vpnMode === "manual" && vpnPassword.length < 6
+        ? "手动 VPN 密码至少 6 位"
+        : "";
 
   const problem = useMemo(() => {
     if (kind === "existing")
@@ -101,16 +139,16 @@ export default function IssueWizard({
       )
     )
       return kind === "user" ? "与该用户现有设备重名" : "与现有独立设备重名";
-    return "";
-  }, [kind, existing, owner, used, rotation, name, uid, devices]);
+    return credentialProblem;
+  }, [kind, existing, owner, used, rotation, name, uid, devices, credentialProblem]);
 
-  const resolved = resolve(draft, def);
+  const resolved = lockedPolicy ?? resolve(draft, def);
   const checks = precheck(draft, resolved, {
     defaults: def,
     allowedRoutes: defaults?.allowed_routes ?? [],
     allowedDns: defaults?.allowed_dns ?? [],
   });
-  const localBlockers = checks.filter((c) => c.tone === "bad");
+  const localBlockers = [...checks.filter((c) => c.tone === "bad"), ...(unhealthyPolicy ? ["当前路由策略版本需人工恢复，不能用于签发"] : [])];
   const policyBody = {
     mode: resolved?.mode ?? "full_tunnel",
     route_cidrs: resolved?.mode === "full_tunnel" ? [] : normalize(resolved?.routes ?? []),
@@ -129,8 +167,12 @@ export default function IssueWizard({
         device_id: kind === "existing" && existing ? existing.id : null,
         name: deviceName,
         platform,
-        policy: policyBody,
+        policy: activePolicy ? undefined : policyBody,
+        policy_revision_id: activePolicy?.id,
         fixed_ip: fixedIp,
+        validity_days: validityDays,
+        vpn_credential_mode: vpnMode,
+        vpn_password: vpnMode === "manual" ? vpnPassword : undefined,
       });
       setBlockers(result.blockers);
       setPreviewPolicy(result.policy);
@@ -143,7 +185,8 @@ export default function IssueWizard({
   };
 
   const submit = async () => {
-    if (busy || blockers.length || localBlockers.length) return;
+    if (submitLock.current || busy || blockers.length || localBlockers.length || operation) return;
+    submitLock.current = true;
     setBusy(true);
     setError("");
     try {
@@ -164,9 +207,13 @@ export default function IssueWizard({
         device_id: targetDeviceId,
         name: deviceName,
         platform,
-        policy: policyBody,
+        policy: activePolicy ? undefined : policyBody,
+        policy_revision_id: activePolicy?.id,
         fixed_ip: fixedIp,
         purpose: rotation ? "rotate" : "issue",
+        validity_days: validityDays,
+        vpn_credential_mode: vpnMode,
+        vpn_password: vpnMode === "manual" ? vpnPassword : undefined,
       });
       setOperation(result.operation);
       watchOperation(result.operation_id, (op) => {
@@ -179,6 +226,7 @@ export default function IssueWizard({
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "签发任务创建失败");
     } finally {
+      submitLock.current = false;
       setBusy(false);
     }
   };
@@ -215,7 +263,7 @@ export default function IssueWizard({
             </>
           )}
           {step === 3 && !terminal && (
-            <Button variant="primary" loading={busy} disabled={blockers.length > 0} onClick={() => void submit()}>
+            <Button variant="primary" loading={busy} disabled={blockers.length > 0 || !!operation} onClick={() => void submit()}>
               提交签发任务
             </Button>
           )}
@@ -302,6 +350,35 @@ export default function IssueWizard({
             <Field label="固定 IP（可选）" hint="留空则从地址池动态分配">
               <Input value={fixedIp} onChange={(e) => setFixedIp(e.target.value)} placeholder="10.8.0.6" />
             </Field>
+            <div className="space-y-3 rounded-md border border-line bg-subtle px-3 py-3">
+              <p className="text-xs font-medium text-ink-3">证书与凭据</p>
+              <Field label="证书有效期（天）" required hint="范围 1–3650 天，默认 365 天">
+                <Input
+                  type="number"
+                  min={1}
+                  max={3650}
+                  value={validityDays}
+                  onChange={(e) => setValidityDays(Number(e.target.value))}
+                />
+              </Field>
+              <Field label="VPN 第二因素密码" hint="这是用户名密码登录的第二因素，不是证书私钥密码">
+                <Select value={vpnMode} onChange={(e) => setVpnMode(e.target.value as "auto" | "manual")}>
+                  <option value="auto">自动生成</option>
+                  <option value="manual">管理员手动输入</option>
+                </Select>
+              </Field>
+              {vpnMode === "manual" && (
+                <Field label="手动密码" required error={vpnPassword && vpnPassword.length < 6 ? "密码至少 6 位" : null} hint="明文不会写入任务输入、审计或 .ovpn；持久凭据仅保存哈希">
+                  <Input
+                    type="password"
+                    value={vpnPassword}
+                    onChange={(e) => setVpnPassword(e.target.value)}
+                    autoComplete="new-password"
+                    placeholder="请输入至少 6 位密码"
+                  />
+                </Field>
+              )}
+            </div>
             <div className="rounded-md border border-line bg-subtle px-3 py-2 text-sm text-ink-2">
               用途：{purpose} · 归属：{isStandalone ? "独立设备" : ownerLabel(owner?.id, users)} · 已用设备额度：{used}/3
             </div>
@@ -309,8 +386,22 @@ export default function IssueWizard({
         )}
         {step === 1 && (
           <div className="space-y-4">
-            <PolicyEditor draft={draft} onChange={setDraft} defaults={def} />
-            <Prechecks checks={checks} />
+            {activePolicy ? (
+              <>
+                <Banner tone="neutral">
+                  已有设备复用当前路由策略版本 v{activePolicy.version}，不再单独配置流量转发与 DNS。
+                  {activePolicy.result === "pending" ? " 已冻结，待证书签发后生效。" : ""}
+                  需要调整时请先通过“路由策略”抽屉修改。
+                </Banner>
+                <PolicyFacts resolved={resolved!} />
+                {unhealthyPolicy && <Banner tone="bad">当前策略版本需人工恢复，不能用于签发。</Banner>}
+              </>
+            ) : (
+              <>
+                <PolicyEditor draft={draft} onChange={setDraft} defaults={def} />
+                <Prechecks checks={checks} />
+              </>
+            )}
           </div>
         )}
         {step === 2 && (
@@ -319,6 +410,12 @@ export default function IssueWizard({
               以下信息来自服务端预检（{purpose}{rotation ? " · 密钥轮换" : ""}）。预检不会创建任何记录。
             </Banner>
             <PolicyFacts resolved={resolved} />
+            <div className="rounded-md border border-line bg-subtle px-3 py-2 text-sm text-ink-2">
+              <p className="mb-1 text-xs text-ink-3">证书与凭据摘要</p>
+              <p>有效期：{validityDays} 天 · 固定 IP：{fixedIp.trim() || "动态分配"}</p>
+              <p>VPN 密码：{vpnMode === "auto" ? "自动生成" : "管理员手动输入"}</p>
+              <p className="mt-1 text-xs text-ink-3">预览不展示密码明文。</p>
+            </div>
             {previewPolicy && (
               <div className="rounded-md border border-line bg-subtle px-3 py-2">
                 <p className="mb-1 text-xs text-ink-3">规范化策略（服务端）</p>
@@ -370,7 +467,9 @@ export default function IssueWizard({
                         (operation.result as { vpn_username?: string }).vpn_username !== undefined,
                     ) && (
                       <span className="mt-1 block text-xs">
-                        VPN 密码已自动生成：用户设备申请审批通过后，用户可在申请界面一次性获取；其他情况请由管理员在设备详情中重置后转告用户。
+                      {preset?.request_id
+                        ? "VPN 密码已设置：用户可在门户申请界面一次性查看。"
+                        : "VPN 密码已设置：管理员可在设备列表或详情查看初始密码。"}
                       </span>
                     )}
                   </Banner>

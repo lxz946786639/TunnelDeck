@@ -13,8 +13,8 @@ import { EmptyState, ErrorState, LoadingBlock, Banner } from "../../ds/feedback"
 import { daysUntil, fmtDate, fmtDateTime, fmtRelative } from "../../lib/format";
 
 import { MAX_DEVICES } from "../portalApi";
-import { usePortal, type PortalDevice, type PortalOneTimeCredential } from "../store";
-import { DownloadDialog, NewDeviceDialog, ReissueDialog, RenameDialog } from "../DeviceDialogs";
+import { usePortal, type PortalDevice, type PortalRequest } from "../store";
+import { DownloadDialog, NewDeviceDialog, ReissueDialog, RenameDialog, ResetVpnPasswordDialog, RevealPasswordDialog } from "../DeviceDialogs";
 import { myDeviceVpnCredential } from "../../api/portal";
 import type { ApiVpnCredential } from "../../api/types";
 
@@ -43,11 +43,35 @@ export function expiryText(d: PortalDevice) {
   return `${fmtDate(d.notAfter)} 到期（剩余 ${n} 天）`;
 }
 
+export function credentialStatusText(credential: ApiVpnCredential | null) {
+  if (!credential?.exists) return "未配置";
+  if (credential.locked) return "已锁定";
+  switch (credential.password_status) {
+    case "uninitialized":
+      return "未初始化";
+    case "changed":
+      return "已修改";
+    case "initial":
+      return "初始密码未修改";
+    default:
+      return "未初始化";
+  }
+}
+
 export default function Devices({ id }: { id: string }) {
   const { navigate, path } = useRouter();
   const progress = path === "/portal/devices?requests";
   const { session } = useSession();
-  const { devices: apiDevices, requests: apiRequests, oneTimeCredentials, sessions, stale, error, refresh } = usePortal();
+  const {
+    devices: apiDevices,
+    requests: apiRequests,
+    oneTimeCredentials,
+    sessions,
+    stale,
+    error,
+    refresh,
+    revealRequestPassword,
+  } = usePortal();
   const devices: PortalDevice[] = apiDevices;
   const requests = apiRequests;
   const [dismissedCredentials, setDismissedCredentials] = useState<string[]>([]);
@@ -67,6 +91,8 @@ export default function Devices({ id }: { id: string }) {
   const [reissue, setReissue] = useState<PortalDevice | null>(null);
   const [newOpen, setNewOpen] = useState(false);
   const [credential, setCredential] = useState<ApiVpnCredential | null>(null);
+  const [passwordDevice, setPasswordDevice] = useState<PortalDevice | null>(null);
+  const [revealRequest, setRevealRequest] = useState<PortalRequest | null>(null);
   const active = devices.filter((d) => d.certStatus !== "revoked");
   const pendingNew = requests.filter((r) => r.kind === "new_device" && r.status === "pending").length;
   const full = active.length + pendingNew >= MAX_DEVICES;
@@ -123,20 +149,34 @@ export default function Devices({ id }: { id: string }) {
             <div className="mt-4 rounded-md border border-line bg-subtle px-3 py-2.5">
               <div className="flex items-center justify-between">
                 <p className="text-sm font-medium">VPN 认证（用户名密码）</p>
-                <Tag tone={credential.enabled ? (credential.locked ? "bad" : credential.must_reset ? "warn" : "ok") : "unk"}>
-                  {credential.locked ? "已锁定" : credential.enabled ? (credential.must_reset ? "待重置" : "已启用") : "已禁用"}
+                <Tag tone={credential.locked || credential.password_status === "uninitialized" ? "bad" : credential.password_status === "changed" ? "warn" : "ok"}>
+                  {credentialStatusText(credential)}
                 </Tag>
               </div>
               <p className="mt-1.5 text-xs text-ink-2">
                 VPN 用户名：<Mono className="text-ink-2">{credential.username}</Mono>
                 {credential.last_success_at && <> · 最近认证成功 {fmtDateTime(credential.last_success_at)}</>}
               </p>
-              {credential.must_reset && (
-                <p className="mt-1 text-xs text-warn">初始密码尚未设置，请联系管理员生成一次性密码后再连接。</p>
+              {credential.password_changed_at && (
+                <p className="mt-1 text-xs text-ink-3">密码状态更新于 {fmtDateTime(credential.password_changed_at)}</p>
               )}
               <p className="mt-1 text-xs text-ink-3">下载的配置不包含密码；连接时由客户端提示输入用户名密码。</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button
+                  size="sm"
+                  icon={<Pencil size={14} />}
+                  disabled={credential.locked || credential.password_status === "uninitialized"}
+                  onClick={() => setPasswordDevice(d)}
+                >
+                  修改 VPN 密码
+                </Button>
+              </div>
+              {credential.password_status === "uninitialized" && (
+                <p className="mt-2 text-xs text-warn">凭据未初始化，请联系管理员设置密码后再连接。</p>
+              )}
             </div>
-          )}          {reason && (
+          )}
+          {reason && (
             <Banner tone="warn" className="mt-4">
               {reason} · <Contact />
             </Banner>
@@ -198,6 +238,8 @@ export default function Devices({ id }: { id: string }) {
         <RenameDialog device={rename} onClose={() => setRename(null)} />
         <NewDeviceDialog open={newOpen} onClose={() => setNewOpen(false)} />
         <ReissueDialog device={reissue} onClose={() => setReissue(null)} />
+        <ResetVpnPasswordDialog device={passwordDevice} onClose={() => setPasswordDevice(null)} />
+        <RevealPasswordDialog request={revealRequest} onClose={() => setRevealRequest(null)} />
       </>
     );
   }
@@ -337,7 +379,7 @@ export default function Devices({ id }: { id: string }) {
           )}
           {progress && (
             <Card className="mt-5">
-              <CardHeader title="我的申请" desc="新增设备与证书重签均需管理员审核。批准后自动签发；签发成功后在此一次性获取 VPN 凭据。" />
+              <CardHeader title="我的申请" desc="新增设备与证书重签均需管理员审核。批准后自动签发；签发成功后可读取一次性 VPN 凭据。" />
               {requests.length === 0 ? (
                 <EmptyState compact title="暂无申请" />
               ) : (
@@ -351,12 +393,20 @@ export default function Devices({ id }: { id: string }) {
                         <p className="text-xs text-ink-3">
                           {r.reason} · 提交于 {fmtDateTime(r.createdAt)}
                         </p>
+                        <p className="mt-1 text-xs text-ink-2">
+                          有效期 {r.validityDays} 天 · 固定 IP {r.fixedIp || "动态"} · 密码{r.vpnCredentialMode === "manual" ? "手动设置" : "自动生成"}
+                        </p>
                       </div>
                       <Tag tone={r.status === "pending" ? "brand" : r.status === "approved" ? "ok" : "warn"}>
                         {{ pending: "待审核", approved: "已批准", rejected: "已拒绝", revoked: "已撤销" }[r.status] || r.status}
                       </Tag>
                       <div className="w-full text-xs text-ink-2">
                         {r.platform} · {r.status === "pending" ? "等待管理员审核，未签发证书或分配 IP。" : r.status === "approved" ? "已批准，等待签发或已签发。" : "申请未通过。"}
+                        {r.status === "approved" && r.credentialDeliveryReady && !r.passwordRevealedAt && !visibleCredentials.some((c) => c.requestId === r.id) && (
+                          <Button size="sm" className="ml-2" disabled={!revealRequestPassword} onClick={() => setRevealRequest(r)}>
+                            查看一次性密码
+                          </Button>
+                        )}
                         {r.status !== "pending" && <Contact />}
                       </div>
                     </li>
@@ -372,6 +422,8 @@ export default function Devices({ id }: { id: string }) {
       <DownloadDialog device={download} onClose={() => setDownload(null)} />
       <ReissueDialog device={reissue} onClose={() => setReissue(null)} />
       <NewDeviceDialog open={newOpen} onClose={() => setNewOpen(false)} />
+      <ResetVpnPasswordDialog device={passwordDevice} onClose={() => setPasswordDevice(null)} />
+      <RevealPasswordDialog request={revealRequest} onClose={() => setRevealRequest(null)} />
     </>
   );
 }

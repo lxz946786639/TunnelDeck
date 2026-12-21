@@ -53,6 +53,7 @@ func NewVpnUsername() (string, error) {
 }
 
 const vpnCredentialColumns = `id, device_id, username, password_hash, mode, enabled, must_reset,
+	initial_password_encrypted, initial_password_source, password_status, password_changed_at,
 	failed_attempts, locked_until, last_success_at, created_at, updated_at`
 
 // UpsertVpnCredential creates or refreshes the credential row for a device.
@@ -64,16 +65,25 @@ func (s *Store) UpsertVpnCredential(ctx context.Context, deviceID uuid.UUID, use
 		mode = "password"
 	}
 	row := s.DB.QueryRowContext(ctx, `
-		INSERT INTO device_vpn_credentials(id, device_id, username, password_hash, mode, enabled, must_reset)
-		VALUES ($1, $2, $3, $4, $5, true, true)
+		INSERT INTO device_vpn_credentials(id, device_id, username, password_hash, mode, enabled, must_reset, initial_password_source, password_status)
+		VALUES ($1, $2, $3, $4, $5, true, true, $7, $8)
 		ON CONFLICT (device_id) DO UPDATE SET
 			username = EXCLUDED.username,
 			password_hash = CASE WHEN $6 THEN EXCLUDED.password_hash ELSE device_vpn_credentials.password_hash END,
 			mode = EXCLUDED.mode,
 			updated_at = now()
 		RETURNING `+vpnCredentialColumns,
-		uuid.New(), deviceID, username, passwordHash, mode, passwordHash != "")
+		uuid.New(), deviceID, username, passwordHash, mode, passwordHash != "", "auto", "uninitialized")
 	return scanVpnCredential(row)
+}
+
+// SetVpnCredentialHash writes an administrator-supplied password hash without
+// ever accepting or returning the plaintext password.
+func (s *Store) SetVpnCredentialHash(ctx context.Context, deviceID uuid.UUID, passwordHash string) (domain.DeviceVpnCredential, error) {
+	if _, err := s.EnsureVpnCredential(ctx, deviceID); err != nil {
+		return domain.DeviceVpnCredential{}, err
+	}
+	return s.ResetVpnCredential(ctx, deviceID, passwordHash)
 }
 
 // EnsureVpnCredential creates the credential row for a device when it is
@@ -193,6 +203,7 @@ func (s *Store) DisableVpnCredentialsForUser(ctx context.Context, userID uuid.UU
 func (s *Store) ListVpnCredentialStates(ctx context.Context, userID uuid.UUID) ([]domain.VpnCredentialState, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT c.id, c.device_id, c.username, c.mode, c.enabled, c.must_reset,
+			c.initial_password_encrypted, c.initial_password_source, c.password_status, c.password_changed_at,
 			c.failed_attempts, c.locked_until, c.last_success_at, c.created_at, c.updated_at
 		FROM device_vpn_credentials c
 		JOIN devices d ON d.id = c.device_id
@@ -206,7 +217,8 @@ func (s *Store) ListVpnCredentialStates(ctx context.Context, userID uuid.UUID) (
 	for rows.Next() {
 		var cred domain.DeviceVpnCredential
 		if err := rows.Scan(&cred.ID, &cred.DeviceID, &cred.Username, &cred.Mode, &cred.Enabled,
-			&cred.MustReset, &cred.FailedAttempts, &cred.LockedUntil, &cred.LastSuccessAt,
+			&cred.MustReset, &cred.InitialPasswordEncrypted, &cred.InitialPasswordSource, &cred.PasswordStatus, &cred.PasswordChangedAt,
+			&cred.FailedAttempts, &cred.LockedUntil, &cred.LastSuccessAt,
 			&cred.CreatedAt, &cred.UpdatedAt); err != nil {
 			return nil, err
 		}
@@ -219,7 +231,8 @@ func scanVpnCredential(row *sql.Row) (domain.DeviceVpnCredential, error) {
 	var cred domain.DeviceVpnCredential
 	var passwordHash string
 	err := row.Scan(&cred.ID, &cred.DeviceID, &cred.Username, &passwordHash, &cred.Mode, &cred.Enabled,
-		&cred.MustReset, &cred.FailedAttempts, &cred.LockedUntil, &cred.LastSuccessAt, &cred.CreatedAt, &cred.UpdatedAt)
+		&cred.MustReset, &cred.InitialPasswordEncrypted, &cred.InitialPasswordSource, &cred.PasswordStatus, &cred.PasswordChangedAt,
+		&cred.FailedAttempts, &cred.LockedUntil, &cred.LastSuccessAt, &cred.CreatedAt, &cred.UpdatedAt)
 	cred.PasswordHash = passwordHash
 	return cred, err
 }

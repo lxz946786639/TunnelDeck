@@ -35,10 +35,10 @@ func (c *Collector) Run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			if err := c.collect(ctx); err != nil {
-			log.Printf("connection collector: %v", err)
+				log.Printf("connection collector: %v", err)
 			}
 			if err := c.processHookEvents(ctx); err != nil {
-			log.Printf("connection collector hooks: %v", err)
+				log.Printf("connection collector hooks: %v", err)
 			}
 		}
 	}
@@ -89,8 +89,8 @@ func (c *Collector) deviceIDForCN(ctx context.Context, cn string) (*uuid.UUID, e
 }
 
 type snapshotPayload struct {
-	Epoch      string `json:"epoch"`
-	Sessions   []struct {
+	Epoch    string `json:"epoch"`
+	Sessions []struct {
 		CID         int    `json:"cid"`
 		CommonName  string `json:"common_name"`
 		RealAddress string `json:"real_address"`

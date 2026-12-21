@@ -29,11 +29,11 @@ func (e AgentExecutor) Execute(ctx context.Context, op domain.Operation, input j
 	case "agent_status":
 		return e.Agent.ReadStatus(ctx, op.RequestID)
 	case "certificate_issue":
-		return e.Agent.IssueCertificate(ctx, op.RequestID, stringValue(payload, "common_name"))
+		return e.Agent.IssueCertificate(ctx, op.RequestID, stringValue(payload, "common_name"), intValue(payload, "validity_days"))
 	case "certificate_renew":
-		return e.Agent.RenewCertificate(ctx, op.RequestID, stringValue(payload, "common_name"))
+		return e.Agent.RenewCertificate(ctx, op.RequestID, stringValue(payload, "common_name"), intValue(payload, "validity_days"))
 	case "certificate_rotate":
-		return e.Agent.RotateCertificate(ctx, op.RequestID, stringValue(payload, "old_common_name"), stringValue(payload, "common_name"))
+		return e.Agent.RotateCertificate(ctx, op.RequestID, stringValue(payload, "old_common_name"), stringValue(payload, "common_name"), intValue(payload, "validity_days"))
 	case "certificate_revoke":
 		return e.Agent.RevokeCertificate(ctx, op.RequestID, stringValue(payload, "common_name"))
 	case "crl_publish":
@@ -50,6 +50,17 @@ func (e AgentExecutor) Execute(ctx context.Context, op domain.Operation, input j
 		return e.Agent.DisconnectSession(ctx, op.RequestID, int(cid))
 	default:
 		return nil, errors.New("unsupported operation type")
+	}
+}
+
+func intValue(payload map[string]any, key string) int {
+	switch value := payload[key].(type) {
+	case float64:
+		return int(value)
+	case int:
+		return value
+	default:
+		return 0
 	}
 }
 

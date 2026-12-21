@@ -93,15 +93,15 @@ func TestDeviceActionVpnCredentialNoSubAction(t *testing.T) {
 	}
 }
 
-// TestDeviceActionVpnCredentialResetRoutes verifies POST reset reaches the
+// TestDeviceActionVpnCredentialPasswordRoutes verifies POST password reaches the
 // action handler instead of the generic NOT_FOUND fall-through. With the dead
 // test DB the lookup fails, but the error must be a DB/device error, not 404.
-func TestDeviceActionVpnCredentialResetRoutes(t *testing.T) {
+func TestDeviceActionVpnCredentialPasswordRoutes(t *testing.T) {
 	s := newTestServer(t)
 	id := uuid.New()
-	rec := callHandler(t, s, s.deviceAction, http.MethodPost, "/api/v1/devices/"+id.String()+"/vpn-credential/reset", "")
+	rec := callHandler(t, s, s.deviceAction, http.MethodPost, "/api/v1/devices/"+id.String()+"/vpn-credential/password", "")
 	if rec.Code == http.StatusBadRequest {
-		t.Fatalf("vpn-credential/reset mis-routed: %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("vpn-credential/password mis-routed: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -112,16 +112,16 @@ func TestDeviceActionVpnCredentialResetRoutes(t *testing.T) {
 func TestDeviceSubVpnCredentialRoutes(t *testing.T) {
 	s := newTestServer(t)
 	id := uuid.New()
-	for _, path := range []string{
-		"/api/v1/devices/" + id.String() + "/vpn-credential",
-		"/api/v1/devices/" + id.String() + "/vpn-credential/reset",
-		"/api/v1/devices/" + id.String() + "/vpn-credential/enable",
-		"/api/v1/devices/" + id.String() + "/vpn-credential/unlock",
+	for _, tc := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/v1/devices/" + id.String() + "/vpn-credential"},
+		{http.MethodGet, "/api/v1/devices/" + id.String() + "/vpn-credential/initial-password"},
+		{http.MethodPost, "/api/v1/devices/" + id.String() + "/vpn-credential/password"},
+		{http.MethodPost, "/api/v1/devices/" + id.String() + "/vpn-credential/unlock"},
 	} {
-		method := http.MethodGet
-		if strings.Contains(path, "/reset") || strings.Contains(path, "/enable") || strings.Contains(path, "/unlock") {
-			method = http.MethodPost
-		}
+		method, path := tc.method, tc.path
 		rec := callHandler(t, s, s.deviceSub, method, path, "")
 		t.Logf("%s %s -> %d %s", method, path, rec.Code, rec.Body.String())
 		if rec.Code == http.StatusBadRequest {
@@ -148,7 +148,8 @@ func TestHandlerVpnCredentialRouting(t *testing.T) {
 		path   string
 	}{
 		{http.MethodGet, "/api/v1/devices/" + id.String() + "/vpn-credential"},
-		{http.MethodPost, "/api/v1/devices/" + id.String() + "/vpn-credential/reset"},
+		{http.MethodPost, "/api/v1/devices/" + id.String() + "/vpn-credential/password"},
+		{http.MethodGet, "/api/v1/devices/" + id.String() + "/vpn-credential/initial-password"},
 	} {
 		req, err := http.NewRequest(tc.method, srv.URL+tc.path, nil)
 		if err != nil {

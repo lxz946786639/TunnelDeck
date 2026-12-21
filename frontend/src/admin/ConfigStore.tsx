@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { listAlerts, ackAlert, resolveAlert, getNetworkDefaults } from "../api/admin";
+import { useRefreshOnOpsComplete } from "../state/ops";
 import type { ApiAlert, ApiNetworkDefaults } from "../api/types";
 
 export type AlertState = "open" | "acknowledged" | "processing" | "resolved" | "reopened";
@@ -47,6 +48,8 @@ function useStore(): StoreValue {
       setDefaultsLoading(false);
     }
   };
+
+  useRefreshOnOpsComplete(() => { void refreshAlerts(); void refreshDefaults(); });
 
   useEffect(() => {
     void refreshAlerts();

@@ -43,8 +43,10 @@ type ccdPayload struct {
 }
 
 type certificatePayload struct {
-	CommonName    string `json:"common_name"`
-	OldCommonName string `json:"old_common_name,omitempty"`
+	CommonName    string    `json:"common_name"`
+	OldCommonName string    `json:"old_common_name,omitempty"`
+	Days          int       `json:"days,omitempty"`
+	NotAfter      time.Time `json:"not_after,omitempty"`
 }
 
 type disconnectPayload struct {
@@ -75,13 +77,21 @@ func (s Server) Handle(ctx context.Context, request agentprotocol.Request) (any,
 		if err != nil {
 			return nil, err
 		}
-		return (pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}).Issue(ctx, payload.CommonName)
+		adapter := pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}
+		if !payload.NotAfter.IsZero() {
+			return adapter.IssueUntil(ctx, payload.CommonName, payload.Days, payload.NotAfter)
+		}
+		return adapter.Issue(ctx, payload.CommonName, payload.Days)
 	case "RenewCertificate":
 		payload, err := agentprotocol.RequirePayload[certificatePayload](request)
 		if err != nil {
 			return nil, err
 		}
-		return (pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}).Renew(ctx, payload.CommonName)
+		adapter := pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}
+		if !payload.NotAfter.IsZero() {
+			return adapter.RenewUntil(ctx, payload.CommonName, payload.Days, payload.NotAfter)
+		}
+		return adapter.Renew(ctx, payload.CommonName, payload.Days)
 	case "RotateCertificate":
 		payload, err := agentprotocol.RequirePayload[certificatePayload](request)
 		if err != nil {
@@ -90,7 +100,11 @@ func (s Server) Handle(ctx context.Context, request agentprotocol.Request) (any,
 		if payload.OldCommonName == "" {
 			return nil, errors.New("old common name is required")
 		}
-		return (pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}).Rotate(ctx, payload.OldCommonName, payload.CommonName)
+		adapter := pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}
+		if !payload.NotAfter.IsZero() {
+			return adapter.RotateUntil(ctx, payload.OldCommonName, payload.CommonName, payload.Days, payload.NotAfter)
+		}
+		return adapter.Rotate(ctx, payload.OldCommonName, payload.CommonName, payload.Days)
 	case "RevokeCertificate":
 		payload, err := agentprotocol.RequirePayload[certificatePayload](request)
 		if err != nil {

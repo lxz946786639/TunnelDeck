@@ -34,6 +34,85 @@ export type Resolved = Pick<
 >;
 export type Check = { name: string; tone: "ok" | "warn" | "bad"; text: string; to?: string };
 
+// 用户申请网段与最终策略的覆盖核对。优先级与后端一致：
+// invalid > uncovered > partial > covered。
+export type RouteCoverageStatus = "covered" | "partial" | "uncovered" | "invalid";
+export type RouteCoverageItem = { cidr: string; status: RouteCoverageStatus };
+export type RouteCoverage = { status: RouteCoverageStatus; items: RouteCoverageItem[] };
+
+export function compareRequestedRoutes(requestedCidrs: string[], policy: Resolved | null): RouteCoverage {
+  const items: RouteCoverageItem[] = [];
+  const requested = (requestedCidrs ?? []).map((v) => v.trim()).filter(Boolean);
+  if (!policy || !requested.length) {
+    return { status: "invalid", items: requested.map((cidr) => ({ cidr, status: "invalid" })) };
+  }
+  const policyRoutes = (policy.mode === "split_tunnel" ? policy.routes : [])
+    .map(parseCidr)
+    .filter((r): r is NonNullable<typeof r> => !!r && r.len > 0)
+    .map((r) => ({ start: r.start, end: r.end }))
+    .sort((a, b) => a.start - b.start);
+  const merged: typeof policyRoutes = [];
+  for (const route of policyRoutes) {
+    const last = merged[merged.length - 1];
+    if (!last || route.start > last.end) merged.push({ ...route });
+    else if (route.end > last.end) last.end = route.end;
+  }
+  for (const cidr of requested) {
+    const target = parseCidr(cidr);
+    let status: RouteCoverageStatus = "invalid";
+    if (target && target.len > 0) {
+      if (policy.mode === "full_tunnel") {
+        status = "covered";
+      } else {
+        let covered = 0;
+        for (const route of merged) {
+          if (route.start <= target.start && target.end <= route.end) {
+            status = "covered";
+            break;
+          }
+          const start = Math.max(route.start, target.start);
+          const end = Math.min(route.end, target.end);
+          if (start < end) covered += end - start;
+        }
+        if (status !== "covered") {
+          const size = target.end - target.start;
+          status = covered === 0 ? "uncovered" : covered === size ? "covered" : "partial";
+        }
+      }
+    }
+    items.push({ cidr, status });
+  }
+  const status = items.some((i) => i.status === "invalid")
+    ? "invalid"
+    : items.some((i) => i.status === "uncovered")
+      ? "uncovered"
+      : items.some((i) => i.status === "partial")
+        ? "partial"
+        : "covered";
+  return { status, items };
+}
+
+export const routeCoverageRequiresReview = (status: RouteCoverageStatus) =>
+  status === "partial" || status === "uncovered" || status === "invalid";
+
+export function routeCoverageMessages(coverage: RouteCoverage, policy: Resolved | null): string[] {
+  const messages: string[] = [];
+  if (coverage.status === "invalid") {
+    messages.push("申请访问网段存在格式或范围错误，请修正后再提交");
+    return messages;
+  }
+  if (policy?.mode === "full_tunnel") {
+    messages.push("当前策略转发全部 IPv4 流量，申请网段已覆盖，无需重复添加");
+  } else {
+    const covered = coverage.items.filter((i) => i.status === "covered").map((i) => i.cidr);
+    if (covered.length) messages.push(`当前策略已包含 ${covered.join("、")}，无需重复添加`);
+  }
+  if (routeCoverageRequiresReview(coverage.status)) {
+    messages.push("当前策略未完全覆盖申请网段，提交后由管理员审批处理");
+  }
+  return messages;
+}
+
 export const modeTextOf = (mode: PolicyMode) =>
   mode === "full_tunnel" ? "转发全部 IPv4 流量" : "仅转发指定网段";
 
@@ -118,8 +197,8 @@ export function defaultsFrom(defaults: ApiNetworkDefaults | null): Defaults {
   const routeCidrs = Array.isArray(defaults.route_cidrs) ? defaults.route_cidrs : [];
   const dnsServers = Array.isArray(defaults.dns_servers) ? defaults.dns_servers : [];
   return {
-    mode: routeCidrs.length ? "split_tunnel" : "full_tunnel",
-    routes: [...routeCidrs],
+    mode: defaults.mode === "split_tunnel" ? "split_tunnel" : "full_tunnel",
+    routes: defaults.mode === "split_tunnel" ? [...routeCidrs] : [],
     dns: [...dnsServers],
   };
 }

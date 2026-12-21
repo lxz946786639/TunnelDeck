@@ -1,5 +1,6 @@
 import Papa from "papaparse";
 import { useState } from "react";
+import { useInventory } from "../Inventory";
 import { Button, Select } from "../../ds/primitives";
 import { Modal } from "../../ds/overlay";
 import { Banner } from "../../ds/feedback";
@@ -25,6 +26,7 @@ export default function ImportUsers({ close, reset }: { close: () => void; reset
   const [summary, setSummary] = useState("");
   const [busy, start] = useState(false);
   const [result, setResult] = useState<{ imported: number; skipped: number; errors: { row: number; error: string }[] } | null>(null);
+  const { refresh } = useInventory();
 
   const load = (text: string) => {
     set([]);
@@ -91,6 +93,7 @@ export default function ImportUsers({ close, reset }: { close: () => void; reset
       setSummary(
         `导入完成：成功 ${res.imported} 行，跳过 ${res.skipped} 行。已导入账号为长期临时账号（7 天），首次登录必须修改密码。`,
       );
+      await refresh();
       next("result");
       reset();
     } catch (e) {

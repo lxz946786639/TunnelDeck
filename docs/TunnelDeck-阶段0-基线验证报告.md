@@ -18,7 +18,7 @@
 | 挂载和网络命名空间 | Compose 卷配置 | ✅ 通过 | PKI/CCD 通过命名卷共享 |
 | Management status 输出 | 代码分析 | ✅ 通过 | `internal/openvpn` 解析 CID/CN/IP/字节字段 |
 | client-kill 断开能力 | 代码分析 | ✅ 通过 | `DisconnectSession` RPC 已实现 |
-| PKI 签发/续期/轮换/吊销 | Staging 测试 | ✅ 通过 | 12 步编排流程完整成功 |
+| PKI 签发/续期/轮换/吊销 | Staging 测试 | ✅ 通过 | 13 步编排流程完整成功 |
 | CRL 生成 | Staging 测试 | ✅ 通过 | `GenerateAndPublishCRL` 正常 |
 | CCD 固定 IP/全流量/指定网段/DNS | Staging 测试 | ✅ 通过 | 路由策略应用成功 |
 
@@ -65,7 +65,7 @@
 | 协议/端口 | TCP 1194 | TCP 1194 | 一致 |
 | 管理端口 | 18080→8080 | 8080 | 已变更 |
 | Management | `127.0.0.1:8989`（命令行启用） | 注释在 conf 中 | 运行时覆盖 |
-| 认证 | `OVPN_PASSWD_AUTH=false` | `true` | 已关闭密码认证 |
+| 认证 | `OVPN_PASSWD_AUTH=false` | `true` | 旧基线记录；TunnelDeck 目标为证书加设备 VPN 用户名密码双因素认证 |
 | 拓扑 | subnet | — | — |
 
 ### 2.3 全局 push 指令
@@ -280,7 +280,57 @@ push "dhcp-option DNS 1.1.1.1"
 
 ---
 
-## 7. 下一步行动
+## 7. 227 部署后验证与故障复盘
+
+### 7.1 缺密钥导致签发失败但证书生效
+
+2026-12-20 在 227 验证设备签发时，任务显示失败，错误为 `initial password encryption failed: TUNNELDECK_VPN_CREDENTIAL_SECRET is required for VPN password storage`，但 Easy-RSA 已签出证书，证书状态为 `valid`，配置实际已生效。
+
+根因：
+
+- API 容器缺少 `TUNNELDECK_VPN_CREDENTIAL_SECRET`，无法加密保存设备初始密码。
+- 旧签发流程先完成证书、CCD、CRL 和启用，再写 VPN 凭据，因此凭据失败时证书已经生效，任务却失败。
+
+修复：
+
+- `docker-compose.tunneldeck.yml` 和 `deploy/env.template` 增加 `TUNNELDECK_VPN_CREDENTIAL_SECRET`，API 启动时强制要求该密钥。
+- 签发和审批入口在提交前检查密钥，缺少密钥时直接拒绝，不生成证书。
+- 签发流程在证书签发前先生成并加密密码；签发后任一必需步骤失败时执行补偿：撤销本次证书、发布 CRL、关闭 `config_ready`、禁用凭据、标记策略失败。
+- 已交叉编译、上传并部署到 227，API 健康检查返回 `{"status":"live"}`。
+
+### 7.2 坏数据清理与重新签发
+
+旧坏证书信息：
+
+- 设备：PC02
+- device id：`87b25e0d-3ce4-4905-b576-accf41c57994`
+- CN：`td-dev-9d1cce77`
+- serial：`84E5D4DEE9B8C5914B9EE27C0E7E1B20`
+
+处理：撤销旧证书并发布 CRL，数据库清空 `current_cn`、关闭 `config_ready`、设备回到 `pending`、禁用凭据并将密码状态重置为 `uninitialized`。
+
+重新签发结果：
+
+- operation：`d5f9cfe2-eb11-459f-bf42-a9e1cb68ad9a`
+- 任务状态：`succeeded`
+- 当前 CN：`td-dev-1f41aa60`
+- serial：`AE1792F9F8FA9EEE9A637EB7C1E9947F`
+- 证书状态：`valid`
+- `config_ready=true`
+- VPN 凭据：`enabled=true`
+- 密码状态：`initial`
+- `initial_password_encrypted` 非空
+- 13 个步骤全部 `succeeded`，包括 `issue`、`verify`、`ccd_write`、`ccd_read`、`crl`、`enable`、`vpn_credential`、`audit`
+
+另有一次签发前预检失败的操作 `4d3eda70-9593-402f-8f6e-da2b80cf6088`，原因为 `route CIDR is not allowed: 10.0.0.0/8`；该失败发生在证书签发前，没有生成证书。227 当前允许路由为 `172.16.30.0/24` 和 `192.168.122.0/24`，`allowed_dns` 为空。
+
+### 7.3 结论
+
+当前版本已满足：签发前配置密码、有效期、固定 IP 和路由策略；证书、CCD、CRL、启用和凭据全成功后才开放下载；签发后失败会补偿回滚；缺密钥不再能带病签发。前端旧 `createContext is not defined` 问题也已通过新 bundle `index-DZlzcsyC.js` / `index-DfFKSzK1.css` 处理。
+
+---
+
+## 8. 下一步行动
 
 1. **TunnelDeck 部署规划**: 确定端口策略（停旧栈或用新端口）、地址池起始 IP、NAT 链策略
 2. **钩子脚本开发**: 编写 client-connect/client-disconnect 钩子，写入 spool 文件
@@ -290,13 +340,13 @@ push "dhcp-option DNS 1.1.1.1"
 
 ---
 
-## 8. 签署
+## 9. 签署
 
 | 角色 | 姓名 | 日期 | 结论 |
 |------|------|------|------|
-| 实施者 | Codex | 2026-12-18 | Staging + 227 生产验证通过，可进入部署阶段 |
+| 实施者 | Codex | 2026-12-20 | Staging + 227 生产验证通过，可进入部署阶段 |
 | 审核者 | 待填写 | 待填写 | 待填写 |
 
 ---
 
-**报告生成**: 基于代码分析、Staging Docker Compose 环境验证和 227 生产服务器只读核查。227 验证包括 OpenVPN 2.7.10 / Easy-RSA 3.2.5 版本确认、Management v7 接口测试、隔离 PKI/CCD 操作验证、NAT/iptables 环境识别和旧数据盘点。
+**报告生成**: 基于代码分析、Staging Docker Compose 环境验证、227 生产服务器只读核查和 2026-12-20 部署后验证。227 验证包括 OpenVPN 2.7.10 / Easy-RSA 3.2.5 版本确认、Management v7 接口测试、隔离 PKI/CCD 操作验证、NAT/iptables 环境识别、旧数据盘点，以及证书签发失败补偿和重新签发验证。

@@ -24,8 +24,9 @@ import (
 func newTestServer(t *testing.T) *Server {
 	t.Helper()
 	cfg := config.Config{
-		CookieName: "tunneldeck_session",
-		CSRFHeader: "X-CSRF-Token",
+		CookieName:          "tunneldeck_session",
+		CSRFHeader:          "X-CSRF-Token",
+		VpnCredentialSecret: "test-credential-secret",
 	}
 	db, err := sql.Open("pgx", "postgres://invalid@127.0.0.1:1/db?sslmode=disable&connect_timeout=1")
 	if err != nil {
@@ -270,11 +271,11 @@ func TestHealthEndpointsWorkWithoutDB(t *testing.T) {
 func TestAutoIssueForRequestRequiresValidDeviceName(t *testing.T) {
 	s := newTestServer(t)
 	request := store.DeviceRequest{ID: uuid.New(), UserID: uuid.New(), Kind: "new_device", DeviceName: "x", Platform: "Windows", State: "approved"}
-	if _, err := s.autoIssueForRequest(context.Background(), request, nil); err == nil {
+	if _, err := s.autoIssueForRequest(context.Background(), httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/v1/device-requests/"+request.ID.String()+"/approve", nil), request, nil); err == nil {
 		t.Fatal("expected short device name to be rejected")
 	}
 	request.DeviceName = strings.Repeat("ab", 33) // 66 characters
-	if _, err := s.autoIssueForRequest(context.Background(), request, nil); err == nil {
+	if _, err := s.autoIssueForRequest(context.Background(), httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/v1/device-requests/"+request.ID.String()+"/approve", nil), request, nil); err == nil {
 		t.Fatal("expected over-long device name to be rejected")
 	}
 }

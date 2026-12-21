@@ -6,27 +6,44 @@
 
 前端：
 
+```bash
 pnpm install --frozen-lockfile
 pnpm build
+```
 
 后端：
 
+```bash
 go test ./...
 go vet ./...
+```
 
 ## 启动 staging
 
+```bash
 docker compose -f docker-compose.staging.yml build
 docker compose -f docker-compose.staging.yml up -d
 Invoke-WebRequest http://localhost:18080/health/live
+```
 
 staging 首个管理员默认用户名为 admin，密码来自 TUNNELDECK_BOOTSTRAP_PASSWORD。Compose 中的 change-me-in-staging 只用于本地演示，部署到共享环境前必须通过环境变量替换。
 
 OpenVPN fixture 使用 openvpn profile，并保持停用状态，直到阶段 0 完成 management、Easy-RSA、CCD、路由、DNS、NAT 和断开会话兼容性验证。
 
+## 部署前置条件
+
+除数据库、bootstrap 管理员密码和 OpenVPN 校验共享密钥外，API 还必须配置 `TUNNELDECK_VPN_CREDENTIAL_SECRET`：
+
+- 用途：AES-GCM 加密保存设备初始密码、用户申请时填写的手动密码以及一次性展示密文。
+- 要求：强随机值，建议 32 字节十六进制字符串。
+- 缺失行为：API 启动失败；签发和审批入口在运行时也会拒绝缺少密钥的请求，避免生成证书后再写凭据失败。
+- 管理门户登录密码与设备 VPN 用户名密码是两套独立凭据，不能混用。
+
+`deploy/env.template` 和 `docker-compose.tunneldeck.yml` 已包含该变量。迁移包括 `004_device_vpn_credentials.sql`、`007_certificate_validity_password_delivery.sql`、`008_certificate_password_request_config.sql` 和 `009_request_credential_delivery_ciphertext.sql`。API 启动时自动执行尚未应用的 migration；数据库迁移失败时启动失败。
+
 ## API 模式前端
 
-前端开发默认保留现有演示数据。要在 staging 中使用真实会话接口，设置 VITE_API_MODE=true 和 VITE_API_BASE_URL=/api/v1 后重新构建。生产构建应开启 API 模式。
+前端开发默认保留现有演示数据。要在 staging 中使用真实会话接口，设置 `VITE_API_MODE=true` 和 `VITE_API_BASE_URL=/api/v1` 后重新构建。生产构建应开启 API 模式。
 
 ## 当前接口范围
 
@@ -34,9 +51,24 @@ OpenVPN fixture 使用 openvpn profile，并保持停用状态，直到阶段 0 
 
 **认证与账号**：登录、登出、当前用户、改密、用户列表/创建/编辑/停用/恢复、重置密码、CSV 导入预览/应用、最后管理员保护、登录限速。
 
-**设备与证书**：设备列表/详情/创建/停用/恢复、独立设备支持、12 步证书签发编排、续期/轮换/吊销/CRL 发布、配置未就绪状态、管理员下载审计。
+**设备与证书**：设备列表/详情/创建/停用/恢复、独立设备支持、13 步证书签发编排、续期/轮换/吊销/CRL 发布、配置未就绪状态、管理员和用户按证书归属下载有效配置。13 步为凭据准备、预览、签发、回读、CCD 写入、CCD 回读、CRL、启用、VPN 凭据、策略、审计等步骤；凭据密钥和初始密码必须在证书签发前准备，签发后任一必需步骤失败时执行补偿回滚，避免“证书已生效但任务失败”。
 
-**路由策略**：策略预览/应用、版本历史、固定 IP 分配、NAT 状态、全局默认值、推送冲突检查、策略版本复用。
+**设备 VPN 凭据**：管理员读取凭据状态、查看未修改的初始密码、手动设置或自动生成新密码、解锁未初始化凭据；用户读取本人设备凭据状态、修改本人设备 VPN 密码。主要接口：
+
+- `GET /api/v1/devices/{id}/vpn-credential`
+- `GET /api/v1/devices/{id}/vpn-credential/initial-password`
+- `POST /api/v1/devices/{id}/vpn-credential/password`
+- `POST /api/v1/devices/{id}/vpn-credential/unlock`
+- `GET /api/v1/me/devices/{id}/vpn-credential`
+- `POST /api/v1/me/devices/{id}/vpn-credential/password`
+
+密码状态为 `uninitialized`、`initial`、`changed`。初始密码仅在 `initial` 状态可查看，查看操作写审计；修改或重置后旧密文清空并标记 `changed`。不存在“启用/禁用密码认证”的业务开关；证书吊销、设备停用、账号到期时自动禁用凭据。
+
+**证书下载**：管理员可下载任一有效设备配置，用户只能下载本人有效设备配置。下载前检查设备归属、证书状态、`config_ready`、VPN 凭据就绪和策略/CCD 状态；响应设置 `Cache-Control: no-store`，审计只记录下载元数据。
+
+**路由策略**：路由策略预览/应用、版本历史、固定 IP 分配、NAT 状态、全局默认值、推送冲突检查、策略版本复用。列表和详情统一显示“路由策略”，查看抽屉展示当前生效版本、模式、可访问网段、DNS、DHCP 兼容、来源和生效时间，并可进入修改态；修改后提示在线设备需要重新连接。已有当前策略版本的设备在签发、续期、轮换和审批后签发中复用该版本，请求同时携带策略正文时以版本内容为准；`failed` / `manual_recovery_required` 版本禁止复用，`pending` 可复用。
+
+**用户申请与审批**：申请时填写密码方式、有效期、可选固定 VPN IP、访问网段、路由模式和 DNS 等配置。用户原始固定 IP 与访问网段独立保存，审批修改不会覆盖。默认策略已包含申请网段时提示“已覆盖，无需重复添加”，相邻或重叠策略网段按区间并集计算，合并后覆盖完整申请网段也视为已覆盖，全流量模式覆盖所有 IPv4 申请网段；固定 VPN IP 是隧道地址，不写入访问网段且不参与覆盖判断。用户可提交未覆盖网段，管理员审批必须调整策略覆盖或填写例外说明，否则返回 `POLICY_ROUTE_COVERAGE_REQUIRED`；例外说明写入审计。管理员审批可修改设备名、平台、有效期、固定 IP、路由模式、访问网段和 DNS，密码方式与密码内容只读；审批通过后使用审批后的配置创建签发任务，任务创建失败返回 `DEVICE_REQUEST_AUTO_ISSUE_FAILED` 409。
 
 **网络管理**：地址池使用率、全局默认路由/DNS、白名单校验、NAT 链状态、批量应用任务。
 

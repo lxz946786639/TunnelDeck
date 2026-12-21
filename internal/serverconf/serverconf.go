@@ -128,4 +128,3 @@ func normalizeVerb(v string) string {
 		return "level3"
 	}
 }
-

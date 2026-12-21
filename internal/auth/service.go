@@ -136,6 +136,14 @@ func (s *Service) Login(ctx context.Context, username, password, sourceIP, userA
 	if err := s.Store.ClearLoginFailure(ctx, u.ID); err != nil {
 		return Session{}, err
 	}
+	return s.createSession(ctx, u, sourceIP, userAgent)
+}
+
+// createSession mints a fresh session row and returns the populated Session.
+// It is shared by Login and session rotation (password change) so both paths
+// derive the CSRF token and expiry windows identically.
+func (s *Service) createSession(ctx context.Context, u domain.User, sourceIP, userAgent string) (Session, error) {
+	now := time.Now().UTC()
 	token, err := config.NewToken(32)
 	if err != nil {
 		return Session{}, err
@@ -150,6 +158,21 @@ func (s *Service) Login(ctx context.Context, username, password, sourceIP, userA
 		return Session{}, err
 	}
 	return Session{ID: id, User: u, Token: token, CSRFToken: csrf}, nil
+}
+
+// RotateSession mints a brand-new session for an existing user without
+// touching password or lockout state. The caller is responsible for revoking
+// the old sessions first; this only creates the replacement so the client can
+// keep working after a credential change.
+func (s *Service) RotateSession(ctx context.Context, userID uuid.UUID, sourceIP, userAgent string) (Session, error) {
+	u, err := s.Store.FindUser(ctx, userID)
+	if err != nil {
+		return Session{}, err
+	}
+	if u.State != domain.AccountActive && u.State != domain.AccountFirstLogin {
+		return Session{}, errors.New("account is not active")
+	}
+	return s.createSession(ctx, u, sourceIP, userAgent)
 }
 
 // RawCSRFToken returns the CSRF token (derived from the session token) carried

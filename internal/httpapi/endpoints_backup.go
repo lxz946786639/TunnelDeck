@@ -3,10 +3,12 @@ package httpapi
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,13 +67,116 @@ func (s *Server) deviceRequestAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "DEVICE_REQUEST_ACTION_INVALID", "设备申请操作无效", nil)
 		return
 	}
-	// 读取申请行：自动签发需要用户、设备名与平台信息。
 	request, err := s.Store.FindDeviceRequest(r.Context(), id)
 	if err != nil {
 		writeError(w, r, http.StatusNotFound, "DEVICE_REQUEST_NOT_FOUND", "申请不存在", nil)
 		return
 	}
-	if err := s.Store.UpdateDeviceRequestState(r.Context(), id, state, session.User.ID); err != nil {
+	if state == "approved" {
+		var body map[string]json.RawMessage
+		if !decodeJSON(w, r, &body) {
+			return
+		}
+		for _, field := range []string{"vpn_password", "vpn_credential_mode", "vpn_password_hash", "vpn_password_encrypted", "password"} {
+			if _, exists := body[field]; exists {
+				writeError(w, r, http.StatusBadRequest, "VPN_PASSWORD_IMMUTABLE", "密码配置不可在审批时修改", nil)
+				return
+			}
+		}
+		edited := request
+		type reviewConfig struct {
+			DeviceName            *string               `json:"device_name"`
+			Platform              *string               `json:"platform"`
+			Reason                *string               `json:"reason"`
+			ValidityDays          *int                  `json:"validity_days"`
+			FixedIP               *string               `json:"fixed_ip"`
+			Policy                *domain.RoutingPolicy `json:"policy"`
+			CoverageExceptionNote *string               `json:"coverage_exception_note"`
+		}
+		var cfg reviewConfig
+		raw, _ := json.Marshal(body)
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			writeError(w, r, http.StatusBadRequest, "INVALID_JSON", "审批配置无效", nil)
+			return
+		}
+		if cfg.DeviceName != nil {
+			edited.DeviceName = strings.TrimSpace(*cfg.DeviceName)
+		}
+		if cfg.Platform != nil {
+			edited.Platform = strings.TrimSpace(*cfg.Platform)
+		}
+		if cfg.Reason != nil {
+			edited.Reason = *cfg.Reason
+		}
+		if cfg.ValidityDays != nil {
+			days, err := operations.NormalizeValidityDays(*cfg.ValidityDays)
+			if err != nil {
+				writeError(w, r, http.StatusBadRequest, "INVALID_VALIDITY_DAYS", "证书有效期必须在 1–3650 天之间", nil)
+				return
+			}
+			edited.ValidityDays = days
+		}
+		if edited.ValidityDays <= 0 {
+			edited.ValidityDays = operations.DefaultValidityDays
+		}
+		if cfg.FixedIP != nil {
+			fixedIP := strings.TrimSpace(*cfg.FixedIP)
+			if fixedIP != "" {
+				if err := s.Store.ValidateFixedIP(r.Context(), request.DeviceID, fixedIP); err != nil {
+					writeError(w, r, http.StatusBadRequest, "POLICY_REQUEST_INVALID", "固定 IP 不在地址池内或已被占用", nil)
+					return
+				}
+			}
+			edited.FixedIP = fixedIP
+		}
+		if request.DeviceID != nil {
+			if revision, err := s.Store.LatestPolicyRevision(r.Context(), *request.DeviceID); err == nil {
+				// The device already has an immutable policy revision. Approval
+				// cannot replace it through a free-form policy payload; the
+				// routing-policy drawer is the only way to create a new version.
+				edited.Policy = domain.RoutingPolicy{
+					Mode:       revision.Mode,
+					RouteCIDRs: revision.RouteCIDRs,
+					DNSServers: revision.DNSServers,
+					BypassDHCP: revision.BypassDHCP,
+					Inherited:  revision.Inherited,
+					Source:     string(revision.Source),
+				}
+			} else if cfg.Policy != nil {
+				policy := *cfg.Policy
+				policy.Source = string(domain.PolicySourceDeviceRequest)
+				policy.Inherited = false
+				defaults, _ := s.Store.LatestNetworkDefaults(r.Context())
+				policy, err = policy.Normalize(parsePrefixes(defaults.AllowedRoutes), parsePrefixes(defaults.AllowedDNS), netip.Prefix{})
+				if err != nil {
+					writeError(w, r, http.StatusBadRequest, "INVALID_POLICY", err.Error(), nil)
+					return
+				}
+				edited.Policy = policy
+			}
+		} else if cfg.Policy != nil {
+			policy := *cfg.Policy
+			policy.Source = string(domain.PolicySourceDeviceRequest)
+			policy.Inherited = false
+			defaults, _ := s.Store.LatestNetworkDefaults(r.Context())
+			policy, err = policy.Normalize(parsePrefixes(defaults.AllowedRoutes), parsePrefixes(defaults.AllowedDNS), netip.Prefix{})
+			if err != nil {
+				writeError(w, r, http.StatusBadRequest, "INVALID_POLICY", err.Error(), nil)
+				return
+			}
+			edited.Policy = policy
+		}
+		if cfg.CoverageExceptionNote != nil {
+			edited.CoverageExceptionNote = strings.TrimSpace(*cfg.CoverageExceptionNote)
+		}
+		coverage := domain.CompareRequestedRoutes(request.RequestedRouteCIDRs, edited.Policy)
+		if domain.RouteCoverageRequiresReview(coverage.Status) && strings.TrimSpace(edited.CoverageExceptionNote) == "" {
+			writeError(w, r, http.StatusConflict, "POLICY_ROUTE_COVERAGE_REQUIRED", "请调整路由策略覆盖申请网段，或填写例外说明", map[string]any{"coverage": coverage})
+			return
+		}
+		request = edited
+	}
+	if err := s.Store.ReviewDeviceRequest(r.Context(), request, state, session.User.ID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, r, http.StatusConflict, "DEVICE_REQUEST_REVIEW_CONFLICT", "申请不存在或已处理", nil)
 			return
@@ -79,19 +184,38 @@ func (s *Server) deviceRequestAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusInternalServerError, "DEVICE_REQUEST_REVIEW_FAILED", "设备申请处理失败", nil)
 		return
 	}
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "device_request."+state, "device_request", &id, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"state": state})
+	auditFields := map[string]any{"state": state}
+	if strings.TrimSpace(request.CoverageExceptionNote) != "" {
+		auditFields["coverage_exception_note"] = strings.TrimSpace(request.CoverageExceptionNote)
+	}
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "device_request."+state, "device_request", &id, requestIDFromContext(r.Context()), "api", "succeeded", auditFields)
+	if strings.TrimSpace(request.CoverageExceptionNote) != "" {
+		_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "device_request.coverage_exception", "device_request", &id, requestIDFromContext(r.Context()), "api", "accepted", map[string]any{
+			"coverage_exception_note": request.CoverageExceptionNote,
+			"coverage":                domain.CompareRequestedRoutes(request.RequestedRouteCIDRs, request.Policy),
+		})
+	}
 	if state != "approved" {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": state})
 		return
 	}
-	// 审批通过即自动签发：创建设备（或复用申请关联设备）并创建签发任务。
-	// 幂等键绑定申请 ID，重复审批不会重复签发。
-	operationID, err := s.autoIssueForRequest(r.Context(), request, &session.User.ID)
+	// ReviewDeviceRequest may persist normalized fields (for example the
+	// coverage exception note). Use the edited in-memory request as the source
+	// for auto-issuance; reloading before the store write is visible can leave
+	// an approved request with no issuance task.
+	if request.State == "" {
+		request.State = state
+	}
+	// An approved request must always produce a queued issuance. Return a
+	// conflict instead of 200 with issue_error so the UI never reports silent
+	// success when the operation could not be created.
+	operationID, err := s.autoIssueForRequest(r.Context(), w, r, request, &session.User.ID)
 	if err != nil {
-		// 签发任务创建失败不回滚审批状态：申请保持 approved，管理员可在
-		// 设备页手动重新签发。
 		_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "device_request.auto_issue_failed", "device_request", &id, requestIDFromContext(r.Context()), "api", "failed", map[string]any{"error": err.Error()})
-		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": state, "issue_error": err.Error()})
+		if writeActiveOperationConflictFromError(w, r, err) {
+			return
+		}
+		writeError(w, r, http.StatusConflict, "DEVICE_REQUEST_AUTO_ISSUE_FAILED", "申请已通过，但签发任务创建失败："+err.Error(), map[string]any{"state": state})
 		return
 	}
 	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "device_request.auto_issue_requested", "device_request", &id, requestIDFromContext(r.Context()), "api", "accepted", map[string]any{"operation_id": operationID})
@@ -99,11 +223,16 @@ func (s *Server) deviceRequestAction(w http.ResponseWriter, r *http.Request) {
 }
 
 // autoIssueForRequest resolves or creates the device for an approved device
-// request and queues the certificate_issue operation. The one-time VPN
-// password generated by the orchestrator is delivered to the applicant
-// through the request row (see RevealRequestPassword).
-func (s *Server) autoIssueForRequest(ctx context.Context, request store.DeviceRequest, actorID *uuid.UUID) (uuid.UUID, error) {
+// request and queues the certificate_issue operation. The password
+// configuration is frozen at submission time and is never changed during
+// approval. Manual passwords are carried only as a hash or ciphertext in the
+// operation input; automatic passwords are generated after all certificate
+// steps succeed.
+func (s *Server) autoIssueForRequest(ctx context.Context, w http.ResponseWriter, r *http.Request, request store.DeviceRequest, actorID *uuid.UUID) (uuid.UUID, error) {
 	deviceID := request.DeviceID
+	if err := s.checkDeleteInProgress(r, deviceID); err != nil {
+		return uuid.Nil, err
+	}
 	if deviceID == nil {
 		name := strings.TrimSpace(request.DeviceName)
 		if len(name) < 2 || len(name) > 64 {
@@ -129,21 +258,66 @@ func (s *Server) autoIssueForRequest(ctx context.Context, request store.DeviceRe
 			return uuid.Nil, fmt.Errorf("request device link failed: %w", err)
 		}
 	}
-	commonName := "td-dev-" + uuid.NewString()[:8]
-	defaults, _ := s.Store.LatestNetworkDefaults(ctx)
-	policy := domain.RoutingPolicy{
-		Mode:       domain.PolicySplitTunnel,
-		RouteCIDRs: defaults.AllowedRoutes,
-		Source:     string(domain.PolicySourceServerDefault),
-		Inherited:  true,
+	if !s.Auth.VpnCredentialConfigured() {
+		return uuid.Nil, errors.New("VPN credential encryption secret is not configured")
 	}
+	mode, err := operations.NormalizeIssueCredentialMode(request.VpnCredentialMode)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("vpn credential mode is invalid: %w", err)
+	}
+	days, err := operations.NormalizeValidityDays(request.ValidityDays)
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("validity days is invalid: %w", err)
+	}
+	policy := request.Policy
+	if policy.Mode == "" {
+		policy.Mode = domain.PolicySplitTunnel
+	}
+	if policy.Source == "" {
+		policy.Source = string(domain.PolicySourceDeviceRequest)
+	}
+	policy.Inherited = false
+	var policyRevisionID *uuid.UUID
+	if revision, err := s.Store.LatestPolicyRevision(ctx, *deviceID); err == nil {
+		policyRevisionID = &revision.ID
+		policy = domain.RoutingPolicy{Mode: revision.Mode, RouteCIDRs: revision.RouteCIDRs, DNSServers: revision.DNSServers, BypassDHCP: revision.BypassDHCP, Inherited: revision.Inherited, Source: string(revision.Source)}
+	}
+	coverage := domain.CompareRequestedRoutes(request.RequestedRouteCIDRs, policy)
+	if domain.RouteCoverageRequiresReview(coverage.Status) && strings.TrimSpace(request.CoverageExceptionNote) == "" {
+		return uuid.Nil, errors.New("POLICY_ROUTE_COVERAGE_REQUIRED: 请调整路由策略覆盖申请网段，或填写例外说明")
+	}
+	commonName := "td-dev-" + uuid.NewString()[:8]
 	issueInput := operations.IssueInput{
-		CommonName: commonName,
-		Purpose:    string(domain.PurposeIssue),
-		Policy:     policy,
-		ActorID:    actorID,
-		Device:     operations.IssueTarget{ID: deviceID},
-		RequestID:  &request.ID,
+		CommonName:            commonName,
+		Purpose:               string(domain.PurposeIssue),
+		Policy:                policy,
+		ActorID:               actorID,
+		Device:                operations.IssueTarget{ID: deviceID},
+		RequestID:             &request.ID,
+		ValidityDays:          days,
+		VpnCredentialMode:     mode,
+		FixedIP:               request.FixedIP,
+		PolicyRevisionID:      policyRevisionID,
+		RequestedRouteCIDRs:   request.RequestedRouteCIDRs,
+		CoverageExceptionNote: request.CoverageExceptionNote,
+	}
+	if mode == "manual" {
+		if request.VpnPasswordEncrypted == "" {
+			return uuid.Nil, errors.New("manual VPN password ciphertext is missing")
+		}
+		password, err := s.Auth.DecryptVpnSecret(request.VpnPasswordEncrypted)
+		if err != nil || password == "" {
+			return uuid.Nil, errors.New("manual VPN password cannot be decrypted")
+		}
+		if err := operations.ValidateManualVpnPassword(password); err != nil {
+			return uuid.Nil, err
+		}
+		hash, err := s.Auth.HashPassword(password)
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("VPN password hash failed: %w", err)
+		}
+		issueInput.VpnPasswordHash = hash
+		issueInput.VpnPasswordEncrypted = request.VpnPasswordEncrypted
 	}
 	idempotencyKey := "device-request-issue:" + request.ID.String()
 	if existing, err := s.Store.FindOperationByIdempotencyKey(ctx, idempotencyKey); err == nil {

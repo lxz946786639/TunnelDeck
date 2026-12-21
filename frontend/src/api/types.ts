@@ -34,6 +34,15 @@ export type ApiDevice = {
   last_seen_at?: string
   created_at: string
   policy_revision_id?: string
+  /** Active routing policy projection (list rows only). */
+  policy?: {
+    mode: string
+    route_cidrs: string[]
+    dns_servers: string[]
+    bypass_dhcp: boolean
+    inherited: boolean
+    source: string
+  }
   certificate?: ApiDeviceCertificateBrief
   vpn_credential?: ApiVpnCredential
 }
@@ -140,6 +149,7 @@ export type ApiBackupRecord = {
 }
 
 export type ApiNetworkDefaults = {
+  mode: "full_tunnel" | "split_tunnel"
   route_cidrs: string[]
   dns_servers: string[]
   allowed_routes: string[]
@@ -195,6 +205,14 @@ export type ApiDeviceRequest = {
   device_name: string
   platform: string
   reason: string
+  validity_days: number
+  fixed_ip: string
+  requested_fixed_ip?: string
+  requested_route_cidrs?: string[]
+  coverage_exception_note?: string
+  policy?: Record<string, unknown>
+  vpn_credential_mode: string
+  credential_delivery_ready: boolean
   state: string
   reviewed_by?: string
   reviewed_at?: string
@@ -207,7 +225,7 @@ export type ApiDeviceRequest = {
 export type ApiOneTimeCredential = {
   request_id: string
   vpn_username: string
-  vpn_password: string
+  password: string
 }
 
 export type ApiClientPackage = {
@@ -267,7 +285,9 @@ export type ApiVpnCredential = {
   username?: string
   mode?: string
   enabled: boolean
-  must_reset: boolean
+  initial_password_source?: string
+  password_status: "initial" | "changed" | "uninitialized"
+  password_changed_at?: string
   failed_attempts: number
   locked: boolean
   locked_until?: string

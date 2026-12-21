@@ -18,7 +18,10 @@ chmod 1777 "$HOOK_SPOOL" 2>/dev/null || true
 chown -R 65534:65534 "$HOOK_SPOOL" 2>/dev/null || true
 find "$HOOK_SPOOL" -type f -exec chmod 666 {} + 2>/dev/null || true
 mkdir -p "$CONTROL_DIR" 2>/dev/null || true
-chmod 700 "$CONTROL_DIR" 2>/dev/null || true
+# 0711: root/agent can manage the control directory, while the dropped-privilege
+# OpenVPN hook user can traverse it to read its own 0600 secret file.
+# Listing remains denied to other users.
+chmod 711 "$CONTROL_DIR" 2>/dev/null || true
 
 # tls-crypt 静态密钥：首次启动自动生成。agent（非 root）挂载同一 PKI 卷
 # 读取该文件嵌入客户端 .ovpn，因此必须保证 other 可读（0644）。
@@ -29,6 +32,16 @@ if [ ! -f "$TLSCRUIT_KEY" ]; then
     openvpn --genkey --secret "$TLSCRUIT_KEY"
 fi
 chmod 0644 "$TLSCRUIT_KEY" 2>/dev/null || true
+
+# OpenVPN may execute scripts with a restricted environment after dropping
+# privileges. Publish the already-injected shared secret through the private
+# control volume so the auth hook can read it without putting it in server.conf.
+VPN_AUTH_SECRET_FILE="$CONTROL_DIR/vpn-auth-shared-secret"
+if [ -n "${TUNNELDECK_VPN_AUTH_SHARED_SECRET:-}" ]; then
+    printf '%s' "$TUNNELDECK_VPN_AUTH_SHARED_SECRET" > "$VPN_AUTH_SECRET_FILE"
+    chown 65534:65534 "$VPN_AUTH_SECRET_FILE" 2>/dev/null || true
+    chmod 0600 "$VPN_AUTH_SECRET_FILE"
+fi
 
 if command -v iptables >/dev/null 2>&1; then
     if ! iptables -t nat -S POSTROUTING 2>/dev/null | grep -q -- "--comment tunneldeck"; then

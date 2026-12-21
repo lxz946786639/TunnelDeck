@@ -87,6 +87,7 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("GET /api/v1/me/sessions", s.mySessions)
 	protected.HandleFunc("GET /api/v1/me/traffic", s.myTraffic)
 	protected.Handle("/api/v1/me/device-requests", requireRole(domain.RoleUser, http.HandlerFunc(s.myDeviceRequests)))
+	protected.Handle("/api/v1/me/device-requests/", requireRole(domain.RoleUser, http.HandlerFunc(s.myDeviceRequestAction)))
 	protected.Handle("/api/v1/me/devices/", requireRole(domain.RoleUser, http.HandlerFunc(s.myDevicePortalSub)))
 	protected.Handle("/api/v1/sessions/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.sessionDisconnect)))
 	protected.Handle("/api/v1/server/config/revisions", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigRevisions)))
@@ -227,8 +228,18 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusInternalServerError, "PASSWORD_UPDATE_FAILED", "密码更新失败", nil)
 		return
 	}
+	// Rotate the session: revoke every existing session for this user, then
+	// mint a fresh one for the current request so the client keeps working
+	// instead of being logged out mid-flight. The new token/CSRF are returned
+	// so the browser can update its cookie and CSRF token atomically.
 	_ = s.Store.RevokeUserSessions(r.Context(), session.User.ID)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	rotated, err := s.Auth.RotateSession(r.Context(), session.User.ID, auth.SourceIP(r.RemoteAddr), r.UserAgent())
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "SESSION_ROTATE_FAILED", "会话刷新失败，请重新登录", nil)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: s.Config.CookieName, Value: rotated.Token, Path: "/", HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: int(s.Config.SessionAbsolute.Seconds())})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "csrf_token": rotated.CSRFToken})
 }
 
 func (s *Server) myDevices(w http.ResponseWriter, r *http.Request) {
@@ -492,6 +503,10 @@ func (s *Server) deviceAction(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"device": d})
 		return
 	}
+	if len(parts) == 1 && r.Method == http.MethodDelete {
+		s.deleteDevice(w, r, id)
+		return
+	}
 	if len(parts) == 2 && parts[1] == "policy-revisions" {
 		revisions, err := s.Store.ListPolicyRevisions(r.Context(), id, 50)
 		if err != nil {
@@ -516,6 +531,41 @@ func (s *Server) deviceAction(w http.ResponseWriter, r *http.Request) {
 	writeError(w, r, 404, "NOT_FOUND", "接口不存在", nil)
 }
 
+// deleteDevice queues an asynchronous cleanup task only when the device no
+// longer has an active certificate or certificate operation. The worker hides
+// the device without revoking anything: administrators must clear the
+// certificate first.
+func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
+	if _, err := s.Store.FindDevice(r.Context(), id); err != nil {
+		writeError(w, r, http.StatusNotFound, "DEVICE_NOT_FOUND", "设备不存在", nil)
+		return
+	}
+	if !s.verifyDeviceDeletable(w, r, id) {
+		return
+	}
+	session, ok := sessionFromContext(r.Context())
+	if !ok {
+		writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
+		return
+	}
+	now := time.Now().UTC()
+	op := domain.Operation{ID: uuid.New(), Type: "device_delete", TargetType: "device", TargetID: &id, State: "queued", RequestID: requestIDFromContext(r.Context()), CreatedAt: now, UpdatedAt: now}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		key = "device-delete:" + id.String() + ":" + op.RequestID
+	}
+	if existing, err := s.Store.FindOperationByIdempotencyKey(r.Context(), key); err == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"operation_id": existing.ID, "operation": existing, "replayed": true})
+		return
+	}
+	input := map[string]any{"device_id": id, "actor_id": session.User.ID}
+	if err := s.Store.CreateOperationWithInput(r.Context(), op, key, &session.User.ID, input); err != nil {
+		writeError(w, r, http.StatusConflict, "OPERATION_CREATE_FAILED", "设备删除任务创建失败", nil)
+		return
+	}
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "device.delete_requested", "device", &id, op.RequestID, "api", "accepted", map[string]any{"device_id": id})
+	writeJSON(w, http.StatusAccepted, map[string]any{"operation_id": op.ID, "operation": op})
+}
 func (s *Server) getOperation(w http.ResponseWriter, r *http.Request) {
 	id, err := uuidFromPath(r.URL.Path, "/api/v1/operations/")
 	if err != nil {
@@ -608,17 +658,24 @@ func (s *Server) issuancePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		UserID   *uuid.UUID           `json:"user_id"`
-		DeviceID *uuid.UUID           `json:"device_id"`
-		Name     string               `json:"name"`
-		Platform string               `json:"platform"`
-		Policy   domain.RoutingPolicy `json:"policy"`
-		FixedIP  string               `json:"fixed_ip"`
+		UserID            *uuid.UUID           `json:"user_id"`
+		DeviceID          *uuid.UUID           `json:"device_id"`
+		Name              string               `json:"name"`
+		Platform          string               `json:"platform"`
+		Policy            domain.RoutingPolicy `json:"policy"`
+		FixedIP           string               `json:"fixed_ip"`
+		ValidityDays      int                  `json:"validity_days"`
+		VpnCredentialMode string               `json:"vpn_credential_mode"`
+		VpnPassword       string               `json:"vpn_password"`
+		PolicyRevisionID  *uuid.UUID           `json:"policy_revision_id"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
 	}
 	blockers := make([]string, 0)
+	if !s.Auth.VpnCredentialConfigured() {
+		blockers = append(blockers, "VPN 密码加密密钥未配置")
+	}
 	if input.UserID != nil {
 		count, err := s.Store.CountOwnedDevices(r.Context(), *input.UserID)
 		if err != nil {
@@ -634,7 +691,32 @@ func (s *Server) issuancePreview(w http.ResponseWriter, r *http.Request) {
 			blockers = append(blockers, "固定 IP 格式无效")
 		}
 	}
+	if _, err := operations.NormalizeValidityDays(input.ValidityDays); err != nil {
+		blockers = append(blockers, "证书有效期必须在 1–3650 天之间")
+	}
+	mode, modeErr := operations.NormalizeIssueCredentialMode(input.VpnCredentialMode)
+	if modeErr != nil {
+		blockers = append(blockers, modeErr.Error())
+	} else if mode == "manual" {
+		if err := operations.ValidateManualVpnPassword(input.VpnPassword); err != nil {
+			blockers = append(blockers, "手动密码至少 6 位")
+		}
+	}
 	policy := input.Policy
+	if input.PolicyRevisionID != nil {
+		revision, err := s.Store.FindPolicyRevisionByID(r.Context(), *input.PolicyRevisionID)
+		if err != nil {
+			blockers = append(blockers, "路由策略版本不存在")
+		} else if input.DeviceID == nil || revision.DeviceID != *input.DeviceID {
+			blockers = append(blockers, "路由策略版本不属于该设备")
+		} else if revision.Result == "failed" || revision.Result == "manual_recovery_required" {
+			blockers = append(blockers, "路由策略版本需人工恢复，不能用于签发")
+		} else {
+			// A frozen revision is authoritative; ignore any policy payload
+			// supplied alongside it so preview matches the orchestrator.
+			policy = domain.RoutingPolicy{Mode: revision.Mode, RouteCIDRs: revision.RouteCIDRs, DNSServers: revision.DNSServers, BypassDHCP: revision.BypassDHCP, Inherited: revision.Inherited, Source: string(revision.Source)}
+		}
+	}
 	if policy.Mode == "" {
 		policy.Mode = domain.PolicyFullTunnel
 	}
@@ -661,17 +743,58 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
-		UserID    *uuid.UUID           `json:"user_id"`
-		DeviceID  *uuid.UUID           `json:"device_id"`
-		Name      string               `json:"name"`
-		Platform  string               `json:"platform"`
-		Policy    domain.RoutingPolicy `json:"policy"`
-		FixedIP   string               `json:"fixed_ip"`
-		Purpose   string               `json:"purpose"`
-		RequestID *uuid.UUID           `json:"request_id"`
+		UserID                *uuid.UUID           `json:"user_id"`
+		DeviceID              *uuid.UUID           `json:"device_id"`
+		Name                  string               `json:"name"`
+		Platform              string               `json:"platform"`
+		Policy                domain.RoutingPolicy `json:"policy"`
+		FixedIP               string               `json:"fixed_ip"`
+		Purpose               string               `json:"purpose"`
+		RequestID             *uuid.UUID           `json:"request_id"`
+		ValidityDays          int                  `json:"validity_days"`
+		VpnCredentialMode     string               `json:"vpn_credential_mode"`
+		VpnPassword           string               `json:"vpn_password"`
+		PolicyRevisionID      *uuid.UUID           `json:"policy_revision_id"`
+		RequestedRouteCIDRs   []string             `json:"requested_route_cidrs"`
+		CoverageExceptionNote string               `json:"coverage_exception_note"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
+	}
+	if !s.Auth.VpnCredentialConfigured() {
+		writeError(w, r, http.StatusServiceUnavailable, "VPN_CREDENTIAL_SECRET_MISSING", "VPN 密码加密密钥未配置，无法签发证书", nil)
+		return
+	}
+	if s.rejectDeleteInProgress(w, r, input.DeviceID) {
+		return
+	}
+	days, err := operations.NormalizeValidityDays(input.ValidityDays)
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_VALIDITY_DAYS", "证书有效期必须在 1–3650 天之间", nil)
+		return
+	}
+	mode, err := operations.NormalizeIssueCredentialMode(input.VpnCredentialMode)
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_VPN_CREDENTIAL_MODE", err.Error(), nil)
+		return
+	}
+	passwordHash := ""
+	encryptedPassword := ""
+	if mode == "manual" {
+		if err := operations.ValidateManualVpnPassword(input.VpnPassword); err != nil {
+			writeError(w, r, http.StatusBadRequest, "INVALID_VPN_PASSWORD", "手动密码至少 6 位", nil)
+			return
+		}
+		passwordHash, err = s.Auth.HashPassword(input.VpnPassword)
+		if err != nil {
+			writeError(w, r, http.StatusInternalServerError, "VPN_PASSWORD_HASH_FAILED", "密码处理失败", nil)
+			return
+		}
+		encryptedPassword, err = s.Auth.EncryptVpnSecret(input.VpnPassword)
+		if err != nil {
+			writeError(w, r, http.StatusInternalServerError, "VPN_PASSWORD_ENCRYPT_FAILED", "密码处理失败", nil)
+			return
+		}
 	}
 	session, ok := sessionFromContext(r.Context())
 	if !ok {
@@ -703,13 +826,21 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 		target.ID = input.DeviceID
 	}
 	issueInput := operations.IssueInput{
-		CommonName: commonName,
-		Purpose:    purpose,
-		Policy:     input.Policy,
-		FixedIP:    input.FixedIP,
-		ActorID:    &session.User.ID,
-		Device:     target,
-		RequestID:  requestID,
+		CommonName:            commonName,
+		Purpose:               purpose,
+		Policy:                input.Policy,
+		PolicyRevisionID:      input.PolicyRevisionID,
+		RequestedRouteCIDRs:   input.RequestedRouteCIDRs,
+		CoverageExceptionNote: input.CoverageExceptionNote,
+		FixedIP:               input.FixedIP,
+		ActorID:               &session.User.ID,
+		Device:                target,
+		RequestID:             requestID,
+		ValidityDays:          days,
+		VpnCredentialMode:     mode,
+		VpnPasswordHash:       passwordHash,
+		VpnPasswordEncrypted:  encryptedPassword,
+		VpnPasswordSource:     mode,
 	}
 	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if idempotencyKey == "" || len(idempotencyKey) > 200 {
@@ -725,7 +856,7 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusConflict, "OPERATION_CREATE_FAILED", "签发任务创建失败，可能存在重复提交", nil)
 		return
 	}
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.issue_requested", "device", input.DeviceID, op.RequestID, "api", "accepted", map[string]any{"common_name": commonName, "purpose": purpose})
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.issue_requested", "device", input.DeviceID, op.RequestID, "api", "accepted", map[string]any{"common_name": commonName, "purpose": purpose, "operation_id": op.ID, "validity_days": days, "vpn_credential_mode": mode})
 	writeJSON(w, http.StatusAccepted, map[string]any{"operation_id": op.ID, "operation": op})
 }
 
@@ -745,6 +876,7 @@ func (s *Server) networkDefaults(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var input struct {
+		Mode           string   `json:"mode"`
 		RouteCIDRs     []string `json:"route_cidrs"`
 		DNSServers     []string `json:"dns_servers"`
 		AllowedRoutes  []string `json:"allowed_routes"`
@@ -760,9 +892,21 @@ func (s *Server) networkDefaults(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &input) {
 		return
 	}
+	mode := strings.TrimSpace(input.Mode)
+	if mode == "" {
+		mode = string(domain.PolicyFullTunnel)
+	}
+	if mode != string(domain.PolicyFullTunnel) && mode != string(domain.PolicySplitTunnel) {
+		writeError(w, r, http.StatusBadRequest, "INVALID_ROUTE_MODE", "默认路由模式必须为 full_tunnel 或 split_tunnel", nil)
+		return
+	}
+	routeCIDRs := input.RouteCIDRs
+	if mode == string(domain.PolicyFullTunnel) {
+		routeCIDRs = []string{}
+	}
 	session, _ := sessionFromContext(r.Context())
 	defaults := store.NetworkDefaults{
-		RouteCIDRs: input.RouteCIDRs, DNSServers: input.DNSServers,
+		Mode: mode, RouteCIDRs: routeCIDRs, DNSServers: input.DNSServers,
 		AllowedRoutes: input.AllowedRoutes, AllowedDNS: input.AllowedDNS,
 		NATEnabled: input.NATEnabled, NATChain: input.NATChain, ForwardEnabled: input.ForwardEnabled,
 	}

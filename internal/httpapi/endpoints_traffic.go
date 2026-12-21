@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -158,6 +160,22 @@ func decodeJSONStrict(w http.ResponseWriter, r *http.Request, target any) bool {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(target); err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_JSON", "请求 JSON 无效", nil)
+		return false
+	}
+	return true
+}
+
+func decodeOptionalJSONStrict(w http.ResponseWriter, r *http.Request, target any) bool {
+	if r.Body == nil {
+		return true
+	}
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(target); err != nil {
+		if errors.Is(err, io.EOF) {
+			return true
+		}
 		writeError(w, r, http.StatusBadRequest, "INVALID_JSON", "请求 JSON 无效", nil)
 		return false
 	}

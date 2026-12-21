@@ -11,6 +11,15 @@ set -eu
 
 API_URL="${TUNNELDECK_VPN_AUTH_URL:-http://tunneldeck-api:18084/api/v1/openvpn/auth}"
 SHARED_SECRET="${TUNNELDECK_VPN_AUTH_SHARED_SECRET:-}"
+SHARED_SECRET_FILE="${TUNNELDECK_VPN_AUTH_SHARED_SECRET_FILE:-/run/tunneldeck/vpn-auth-shared-secret}"
+
+# OpenVPN's script executor does not reliably preserve container environment
+# variables after switching to the configured nobody:nogroup user. The entrypoint
+# writes the injected secret into a root-owned 0600 file inside the private
+# control volume, which this script reads as its fallback.
+if [ -z "$SHARED_SECRET" ] && [ -r "$SHARED_SECRET_FILE" ]; then
+    SHARED_SECRET="$(cat "$SHARED_SECRET_FILE")"
+fi
 
 if [ -z "$SHARED_SECRET" ]; then
     echo "auth-user-pass-verify: shared secret not configured" >&2

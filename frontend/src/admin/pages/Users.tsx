@@ -121,6 +121,7 @@ export default function Users() {
     setError("");
     try {
       await resetUserPassword(resetTarget.id, resetPassword);
+      await refresh();
       setResetTarget(undefined);
       setResetPassword("");
     } catch (cause) {
