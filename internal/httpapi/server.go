@@ -65,6 +65,7 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/certificates/issuance-preview", requireRole(domain.RoleAdmin, http.HandlerFunc(s.issuancePreview)))
 	protected.Handle("/api/v1/certificates/issue", requireRole(domain.RoleAdmin, http.HandlerFunc(s.certificateIssue)))
 	protected.Handle("/api/v1/network/defaults", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkDefaults)))
+	protected.Handle("/api/v1/system/settings", requireRole(domain.RoleAdmin, http.HandlerFunc(s.systemSettings)))
 	protected.Handle("/api/v1/network/pool", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkPool)))
 	protected.Handle("/api/v1/network/discover", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkDiscover)))
 	protected.Handle("/api/v1/network/discover/run", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkDiscoverRun)))
@@ -87,6 +88,7 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/server/restart", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverRestart)))
 
 	// Phase 9 endpoints
+	protected.Handle("GET /api/v1/me/system-settings", http.HandlerFunc(s.mySystemSettings))
 	protected.HandleFunc("GET /api/v1/me/sessions", s.mySessions)
 	protected.HandleFunc("GET /api/v1/me/traffic", s.myTraffic)
 	protected.Handle("/api/v1/me/device-requests", requireRole(domain.RoleUser, http.HandlerFunc(s.myDeviceRequests)))
@@ -185,7 +187,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, status, "LOGIN_FAILED", "用户名或密码错误", nil)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: s.Config.CookieName, Value: session.Token, Path: "/", HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: int(s.Config.SessionAbsolute.Seconds())})
+	http.SetCookie(w, &http.Cookie{Name: s.Config.CookieName, Value: session.Token, Path: "/", HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: s.systemSettingsCookieAge()})
 	writeJSON(w, http.StatusOK, map[string]any{"user": session.User, "csrf_token": session.CSRFToken})
 }
 
@@ -244,7 +246,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusInternalServerError, "SESSION_ROTATE_FAILED", "会话刷新失败，请重新登录", nil)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: s.Config.CookieName, Value: rotated.Token, Path: "/", HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: int(s.Config.SessionAbsolute.Seconds())})
+	http.SetCookie(w, &http.Cookie{Name: s.Config.CookieName, Value: rotated.Token, Path: "/", HttpOnly: true, Secure: s.Config.CookieSecure, SameSite: http.SameSiteLaxMode, MaxAge: s.systemSettingsCookieAge()})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "csrf_token": rotated.CSRFToken})
 }
 
@@ -388,8 +390,8 @@ func (s *Server) userAction(w http.ResponseWriter, r *http.Request) {
 		if !decodeJSON(w, r, &input) {
 			return
 		}
-		if len(input.Password) < 6 {
-			writeError(w, r, 400, "PASSWORD_INVALID", "密码长度至少 6 位", nil)
+		if len(input.Password) < s.Store.SystemSettingsValue().PasswordMinLength {
+			writeError(w, r, 400, "PASSWORD_INVALID", fmt.Sprintf("密码长度至少 %d 位", s.Store.SystemSettingsValue().PasswordMinLength), nil)
 			return
 		}
 		hash, hashErr := s.Auth.HashPassword(input.Password)
@@ -716,8 +718,9 @@ func (s *Server) issuancePreview(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, http.StatusInternalServerError, "QUOTA_CHECK_FAILED", "设备额度检查失败", nil)
 			return
 		}
-		if count >= 3 {
-			blockers = append(blockers, fmt.Sprintf("该用户已有 %d/3 台设备，达到上限", count))
+		limit := s.Store.SystemSettingsValue().DeviceLimitPerUser
+		if count >= limit {
+			blockers = append(blockers, fmt.Sprintf("该用户已有 %d/%d 台设备，达到上限", count, limit))
 		}
 	}
 	if input.FixedIP != "" {
@@ -732,8 +735,8 @@ func (s *Server) issuancePreview(w http.ResponseWriter, r *http.Request) {
 	if modeErr != nil {
 		blockers = append(blockers, modeErr.Error())
 	} else if mode == "manual" {
-		if err := operations.ValidateManualVpnPassword(input.VpnPassword); err != nil {
-			blockers = append(blockers, "手动密码至少 6 位")
+		if err := operations.ValidateManualVpnPassword(input.VpnPassword, s.Store.SystemSettingsValue().PasswordMinLength); err != nil {
+			blockers = append(blockers, fmt.Sprintf("手动密码至少 %d 位", s.Store.SystemSettingsValue().PasswordMinLength))
 		}
 	}
 	policy := input.Policy
@@ -765,7 +768,7 @@ func (s *Server) issuancePreview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"blockers": blockers,
 		"policy":   normalized,
-		"quota":    map[string]any{"limit": 3},
+		"quota":    map[string]any{"limit": s.Store.SystemSettingsValue().DeviceLimitPerUser},
 	})
 }
 
@@ -815,8 +818,8 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 	passwordHash := ""
 	encryptedPassword := ""
 	if mode == "manual" {
-		if err := operations.ValidateManualVpnPassword(input.VpnPassword); err != nil {
-			writeError(w, r, http.StatusBadRequest, "INVALID_VPN_PASSWORD", "手动密码至少 6 位", nil)
+		if err := operations.ValidateManualVpnPassword(input.VpnPassword, s.Store.SystemSettingsValue().PasswordMinLength); err != nil {
+			writeError(w, r, http.StatusBadRequest, "INVALID_VPN_PASSWORD", fmt.Sprintf("手动密码至少 %d 位", s.Store.SystemSettingsValue().PasswordMinLength), nil)
 			return
 		}
 		passwordHash, err = s.Auth.HashPassword(input.VpnPassword)

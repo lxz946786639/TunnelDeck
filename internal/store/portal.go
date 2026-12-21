@@ -83,7 +83,8 @@ func (s *Store) CreateDeviceWithRequest(ctx context.Context, device domain.Devic
 		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM devices WHERE user_id = $1 AND deleted_at IS NULL", *device.UserID).Scan(&count); err != nil {
 			return err
 		}
-		if count >= 3 {
+		limit := s.SystemSettingsValue().DeviceLimitPerUser
+		if count >= limit {
 			return errors.New("device quota exceeded")
 		}
 	}

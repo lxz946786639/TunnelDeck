@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"ovpn-admin/internal/store"
 )
 
 const (
 	DefaultValidityDays = 365
 	MinValidityDays     = 1
 	MaxValidityDays     = 3650
-	MinVpnPasswordLen   = 6
 )
 
 func NormalizeValidityDays(days int) (int, error) {
@@ -53,9 +54,15 @@ func ValidateManualVpnPasswordHash(hash string) error {
 	return nil
 }
 
-func ValidateManualVpnPassword(password string) error {
-	if len([]byte(password)) < MinVpnPasswordLen {
-		return fmt.Errorf("vpn_password must be at least %d characters", MinVpnPasswordLen)
+// ValidateManualVpnPassword checks a manually supplied VPN password against
+// the minimum length configured in system settings (never below the
+// store-level floor of 6).
+func ValidateManualVpnPassword(password string, minLength int) error {
+	if minLength < store.MinSystemPasswordLength {
+		minLength = store.MinSystemPasswordLength
+	}
+	if len([]byte(password)) < minLength {
+		return fmt.Errorf("vpn_password must be at least %d characters", minLength)
 	}
 	return nil
 }

@@ -5,6 +5,7 @@ import { EmptyState } from "../../ds/feedback";
 import { Link } from "../../lib/router";
 import { fmtDate } from "../../lib/format";
 import Contact from "../Contact";
+import { useSystemSettings } from "../../state/systemSettings";
 import { clientDownloads } from "../portalApi";
 import type { ApiClientPackage } from "../../api/types";
 
@@ -30,14 +31,10 @@ const guides: Record<P, string[]> = {
   ],
 };
 
-const faqs = [
+const faqsBase = [
   {
     q: "TunnelDeck 登录密码和 VPN 有什么关系？",
     a: "两者相互独立。登录密码只用于登录本门户；VPN 连接使用每台设备独立的客户端证书。修改登录密码不会影响 VPN 连接。",
-  },
-  {
-    q: "我最多可以登记几台设备？",
-    a: "每人最多 3 台有效设备。已吊销的设备不占用名额；审批中的新增申请会预占名额。",
   },
   {
     q: "证书快到期了怎么办？",
@@ -58,9 +55,17 @@ const faqs = [
 ];
 
 export default function Help() {
+  const settings = useSystemSettings();
   const [tab, setTab] = useState<P>("win");
   const [clients, setClients] = useState<ApiClientPackage[] | null>(null);
   const [error, setError] = useState("");
+  const faqs = [
+    ...faqsBase,
+    {
+      q: "我最多可以登记几台设备？",
+      a: `每人最多 ${settings.device_limit_per_user} 台有效设备。已吊销的设备不占用名额；审批中的新增申请会预占名额。`,
+    },
+  ];
 
   useEffect(() => {
     let alive = true;

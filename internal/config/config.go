@@ -19,11 +19,7 @@ type Config struct {
 	CookieName        string
 	CookieSecure      bool
 	CSRFHeader        string
-	SessionIdle       time.Duration
-	SessionAbsolute   time.Duration
 	LoginWindow       time.Duration
-	LoginLimit        int
-	LoginLock         time.Duration
 	OperationPoll     time.Duration
 	OperationLease    time.Duration
 	OperationDeadline time.Duration
@@ -91,11 +87,7 @@ func load() Config {
 		CookieName:              env("TUNNELDECK_COOKIE_NAME", "tunneldeck_session"),
 		CookieSecure:            envBool("TUNNELDECK_COOKIE_SECURE", true),
 		CSRFHeader:              env("TUNNELDECK_CSRF_HEADER", "X-CSRF-Token"),
-		SessionIdle:             envDuration("TUNNELDECK_SESSION_IDLE", 30*time.Minute),
-		SessionAbsolute:         envDuration("TUNNELDECK_SESSION_ABSOLUTE", 12*time.Hour),
 		LoginWindow:             envDuration("TUNNELDECK_LOGIN_WINDOW", 15*time.Minute),
-		LoginLimit:              envInt("TUNNELDECK_LOGIN_LIMIT", 5),
-		LoginLock:               envDuration("TUNNELDECK_LOGIN_LOCK", 15*time.Minute),
 		OperationPoll:           envDuration("TUNNELDECK_OPERATION_POLL", time.Second),
 		OperationLease:          envDuration("TUNNELDECK_OPERATION_LEASE", 30*time.Second),
 		OperationDeadline:       envDuration("TUNNELDECK_OPERATION_DEADLINE", 30*time.Minute),

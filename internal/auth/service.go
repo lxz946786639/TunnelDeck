@@ -47,8 +47,12 @@ type Service struct {
 }
 
 func (s *Service) HashPassword(password string) (string, error) {
-	if len([]byte(password)) < 6 {
-		return "", errors.New("password must be at least 6 characters")
+	minLength := s.Store.SystemSettingsValue().PasswordMinLength
+	if minLength < 6 {
+		minLength = 6
+	}
+	if len([]byte(password)) < minLength {
+		return "", fmt.Errorf("password must be at least %d characters", minLength)
 	}
 	salt := make([]byte, argonSaltSize)
 	if _, err := rand.Read(salt); err != nil {
@@ -126,9 +130,10 @@ func (s *Service) Login(ctx context.Context, username, password, sourceIP, userA
 		var failures int
 		_ = s.Store.DB.QueryRowContext(ctx, "SELECT failed_login_count FROM users WHERE id = $1", u.ID).Scan(&failures)
 		failures++
-		if failures >= s.Config.LoginLimit {
-			t := now.Add(s.Config.LoginLock)
-			lockedUntil = &t
+		settings := s.Store.SystemSettingsValue()
+		if failures >= settings.LoginLimit {
+			lockUntil := now.Add(settings.LoginLock())
+			lockedUntil = &lockUntil
 		}
 		_ = s.Store.UpdateLoginFailure(ctx, u.ID, failures, lockedUntil)
 		return Session{}, errors.New("login failed")
@@ -153,8 +158,9 @@ func (s *Service) createSession(ctx context.Context, u domain.User, sourceIP, us
 	// cookie on every request). The stored csrf_hash is kept for the existing
 	// verification path but the live check uses the derived token.
 	csrf := config.DeriveCSRFToken(s.Config.CSRFSecret, token)
+	settings := s.Store.SystemSettingsValue()
 	id := uuid.New()
-	if err := s.Store.CreateSession(ctx, id, u.ID, token, csrf, now, now.Add(s.Config.SessionIdle), now.Add(s.Config.SessionAbsolute), sourceIP, userAgent); err != nil {
+	if err := s.Store.CreateSession(ctx, id, u.ID, token, csrf, now, now.Add(settings.SessionIdle()), now.Add(settings.SessionAbsolute()), sourceIP, userAgent); err != nil {
 		return Session{}, err
 	}
 	return Session{ID: id, User: u, Token: token, CSRFToken: csrf}, nil
@@ -189,7 +195,7 @@ func (s *Service) FromRequest(ctx context.Context, token string) (Session, strin
 	if token == "" {
 		return Session{}, "", errors.New("unauthenticated")
 	}
-	sessionID, userID, _, err := s.Store.FindSession(ctx, token, s.Config.SessionIdle)
+	sessionID, userID, _, err := s.Store.FindSession(ctx, token, s.Store.SystemSettingsValue().SessionIdle())
 	if err != nil {
 		return Session{}, "", errors.New("unauthenticated")
 	}

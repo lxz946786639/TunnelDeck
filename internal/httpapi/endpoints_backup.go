@@ -323,7 +323,7 @@ func (s *Server) autoIssueForRequest(ctx context.Context, w http.ResponseWriter,
 		if err != nil || password == "" {
 			return uuid.Nil, errors.New("manual VPN password cannot be decrypted")
 		}
-		if err := operations.ValidateManualVpnPassword(password); err != nil {
+		if err := operations.ValidateManualVpnPassword(password, s.Store.SystemSettingsValue().PasswordMinLength); err != nil {
 			return uuid.Nil, err
 		}
 		hash, err := s.Auth.HashPassword(password)

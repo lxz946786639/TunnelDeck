@@ -13,7 +13,7 @@ import { ConfirmDialog } from "../../ds/overlay";
 
 import { daysUntil, fmtDate, fmtDateTime, fmtRelative } from "../../lib/format";
 
-import { MAX_DEVICES } from "../portalApi";
+import { useSystemSettings } from "../../state/systemSettings";
 import { usePortal, type PortalDevice, type PortalRequest } from "../store";
 import { DownloadDialog, NewDeviceDialog, OneTimeCredentialBanner, ReissueDialog, RenameDialog, ResetVpnPasswordDialog, RevealPasswordDialog } from "../DeviceDialogs";
 import { deleteMyDevice, myDeviceVpnCredential } from "../../api/portal";
@@ -76,6 +76,7 @@ export function credentialStatusText(credential: ApiVpnCredential | null) {
 export default function Devices({ id }: { id: string }) {
   const { navigate } = useRouter();
   const { session } = useSession();
+  const settings = useSystemSettings();
   const {
     devices: apiDevices,
     requests: apiRequests,
@@ -99,7 +100,7 @@ export default function Devices({ id }: { id: string }) {
   // Applications now create a real pending device immediately. Counting the
   // request separately would double-count that device against the quota.
   const active = devices.filter((d) => !deviceUnavailable(d));
-  const full = active.length >= MAX_DEVICES;
+  const full = active.length >= settings.device_limit_per_user;
   const deviceDeletable = (d: PortalDevice) => ["pending", "rejected"].includes(d.certStatus);
   const doDelete = async (device: PortalDevice) => {
     if (deleting) return;

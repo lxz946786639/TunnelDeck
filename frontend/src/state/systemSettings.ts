@@ -1,0 +1,70 @@
+import { useEffect, useState } from "react";
+import { getSystemSettings } from "../api/admin";
+import type { ApiSystemSettings } from "../api/admin";
+
+/**
+ * 全局策略（系统设置）。后端是唯一事实源：这里只做模块级缓存，
+ * 加载失败或无权限时返回 null，调用方使用与后端一致的默认值兜底。
+ */
+export const SYSTEM_SETTINGS_DEFAULTS: ApiSystemSettings = {
+  default_account_type: "long",
+  temp_account_default_days: 7,
+  device_limit_per_user: 3,
+  password_min_length: 6,
+  cert_expiry_warn_days: [30, 14, 7, 1],
+  session_idle_minutes: 30,
+  session_absolute_minutes: 720,
+  login_limit: 5,
+  login_lock_minutes: 15,
+  audit_retention_days: 180,
+  connection_retention_days: 90,
+  backup_retention_days: 30,
+  rpo_target: "",
+  rto_target: "",
+  updated_at: "",
+};
+
+type Cache = {
+  settings: ApiSystemSettings | null;
+  pending: Promise<ApiSystemSettings> | null;
+};
+
+const cache: Cache = { settings: null, pending: null };
+
+/** 拉取全局策略；403（非管理员）静默返回 null，其它错误抛出。 */
+async function loadSystemSettings(force = false): Promise<ApiSystemSettings | null> {
+  if (!force && cache.settings) return cache.settings;
+  if (!force && cache.pending) return cache.pending;
+  cache.pending = getSystemSettings()
+    .then((res) => {
+      cache.settings = res.settings;
+      cache.pending = null;
+      return res.settings;
+    })
+    .catch((cause) => {
+      cache.pending = null;
+      const status = (cause as { status?: number })?.status;
+      if (status === 403 || status === 401) return null;
+      throw cause;
+    });
+  return cache.pending;
+}
+
+/** 保存成功后刷新缓存，让本页与其它页面立即看到新值。 */
+export function invalidateSystemSettings() {
+  cache.settings = null;
+}
+
+export function useSystemSettings() {
+  const [settings, setSettings] = useState<ApiSystemSettings | null>(cache.settings);
+  useEffect(() => {
+    let cancelled = false;
+    void loadSystemSettings().then((value) => {
+      if (!cancelled && value) setSettings(value);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return settings ?? SYSTEM_SETTINGS_DEFAULTS;
+}

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { FileUp, UserPlus, KeyRound, Ban, RotateCcw } from "lucide-react";
 import {
   Button,
@@ -23,12 +23,14 @@ import {
   resetUserPassword,
   restoreUser,
 } from "../../api/admin";
+import { useSystemSettings } from "../../state/systemSettings";
 
 const usernamePattern = /^[A-Za-z][A-Za-z0-9._-]{1,31}$/;
 const future = (days = 7) => new Date(Date.now() + days * 86400000).toISOString();
 
 export default function Users() {
   const { users, devices, refresh } = useInventory();
+  const settings = useSystemSettings();
   const [q, setQ] = useState("");
   const [role, setRole] = useState("");
   const [state, setState] = useState("");
@@ -47,6 +49,15 @@ export default function Users() {
   const [cDays, setCDays] = useState("7");
   const [cPassword, setCPassword] = useState("");
   const [cNote, setCNote] = useState("");
+  const [defaultsApplied, setDefaultsApplied] = useState(false);
+
+  // 账号类型与临时期限默认值来自全局策略（系统设置），加载后应用一次。
+  useEffect(() => {
+    if (defaultsApplied) return;
+    setDefaultsApplied(true);
+    setCTemp(settings.default_account_type === "temp");
+    setCDays(String(settings.temp_account_default_days));
+  }, [defaultsApplied, settings.default_account_type, settings.temp_account_default_days]);
 
   const rows = users.filter(
     (u) =>
@@ -62,8 +73,8 @@ export default function Users() {
       setError("用户名需以字母开头，仅含字母、数字、点、下划线或短横线，长度 2–32");
       return;
     }
-    if (cPassword.length < 6) {
-      setError("初始密码至少 6 位");
+    if (cPassword.length < settings.password_min_length) {
+      setError(`初始密码至少 ${settings.password_min_length} 位`);
       return;
     }
     setBusy(true);
@@ -75,7 +86,7 @@ export default function Users() {
         password: cPassword,
         role: cRole,
         temporary: cTemp,
-        valid_until: cTemp ? future(Number(cDays) || 7) : null,
+        valid_until: cTemp ? future(Number(cDays) || settings.temp_account_default_days) : null,
         note: cNote,
       });
       await refresh();
@@ -116,7 +127,7 @@ export default function Users() {
   };
 
   const doReset = async () => {
-    if (!resetTarget || resetPassword.length < 6) return;
+    if (!resetTarget || resetPassword.length < settings.password_min_length) return;
     setBusy(true);
     setError("");
     try {
@@ -283,7 +294,7 @@ export default function Users() {
               <option value="admin">管理员</option>
             </select>
           </Field>
-          <Field label="账号类型" hint="临时账号默认 7 天到期，到期后由后台任务自动停用">
+          <Field label="账号类型" hint={`临时账号默认 ${settings.temp_account_default_days} 天到期，到期后由后台任务自动停用`}>
             <div className="flex items-center gap-4">
               <label className="flex items-center gap-2 text-sm">
                 <input type="radio" className="accent-brand" checked={!cTemp} onChange={() => setCTemp(false)} />
@@ -300,7 +311,7 @@ export default function Users() {
               )}
             </div>
           </Field>
-          <Field label="初始密码" required hint="至少 6 位；用户首次登录时必须修改">
+          <Field label="初始密码" required hint={`至少 ${settings.password_min_length} 位；用户首次登录时必须修改`}>
             <Input type="password" value={cPassword} onChange={(e) => setCPassword(e.target.value)} />
           </Field>
           <Field label="备注">
@@ -315,7 +326,7 @@ export default function Users() {
         footer={
           <>
             <Button onClick={() => setResetTarget(undefined)}>取消</Button>
-            <Button variant="primary" loading={busy} disabled={resetPassword.length < 6} onClick={() => void doReset()}>
+            <Button variant="primary" loading={busy} disabled={resetPassword.length < settings.password_min_length} onClick={() => void doReset()}>
               重置
             </Button>
           </>
@@ -325,7 +336,7 @@ export default function Users() {
           <Banner tone="warn">
             重置后该账号的所有会话将被吊销，用户需使用新密码登录并立即修改。新密码不会在界面中展示。
           </Banner>
-          <Field label="新密码" required hint="至少 6 位">
+          <Field label="新密码" required hint={`至少 ${settings.password_min_length} 位`}>
             <Input type="password" value={resetPassword} onChange={(e) => setResetPassword(e.target.value)} />
           </Field>
         </div>
