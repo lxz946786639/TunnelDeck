@@ -18,7 +18,11 @@ func (s *Store) SetVpnCredentialInitial(ctx context.Context, deviceID uuid.UUID,
 		source = "auto"
 	}
 	if username == "" {
-		username = GenerateVpnUsername(deviceID)
+		derived, err := s.VpnUsernameForDevice(ctx, deviceID)
+		if err != nil {
+			return domain.DeviceVpnCredential{}, err
+		}
+		username = derived
 	}
 	row := s.DB.QueryRowContext(ctx, `
 		INSERT INTO device_vpn_credentials(id, device_id, username, password_hash, mode, enabled, must_reset,
