@@ -77,6 +77,16 @@ func (c *Collector) collect(ctx context.Context) error {
 			return err
 		}
 	}
+	// Reconcile: any active session for this epoch that is no longer present
+	// in the live status has vanished (server restart, missed hook, abrupt
+	// drop). Close it so it stops appearing in the realtime list.
+	present := make([]string, 0, len(snapshot.Sessions))
+	for _, session := range snapshot.Sessions {
+		present = append(present, itoa(session.CID))
+	}
+	if err := c.Store.EndSessionsNotIn(ctx, snapshot.Epoch, present, "absent_from_status"); err != nil {
+		return err
+	}
 	return nil
 }
 

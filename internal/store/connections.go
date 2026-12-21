@@ -94,6 +94,22 @@ func (s *Store) EndVPNSession(ctx context.Context, epoch, connectionID, reason s
 	return err
 }
 
+// EndSessionsNotIn closes active sessions for the given server epoch whose
+// connection_id is absent from the provided set. It reconciles the database
+// with the live OpenVPN status: a session that vanished from the status
+// (server restart resetting CIDs, a missed disconnect hook, or an abrupt
+// client drop) would otherwise stay "active" forever and keep showing up in
+// the realtime list. An empty present set closes every active session for
+// the epoch, which is correct when the server reports zero clients.
+func (s *Store) EndSessionsNotIn(ctx context.Context, epoch string, present []string, reason string) error {
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE vpn_sessions SET ended_at = now(), end_reason = $3
+		WHERE server_epoch = $1 AND ended_at IS NULL
+			AND NOT (connection_id = ANY($2::text[]))`,
+		epoch, present, reason)
+	return err
+}
+
 // ActiveVPNSessions returns sessions that have not ended.
 func (s *Store) ActiveVPNSessions(ctx context.Context, limit int) ([]VPNSession, error) {
 	if limit <= 0 || limit > 100 {
