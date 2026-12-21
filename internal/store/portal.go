@@ -255,8 +255,8 @@ func (s *Store) ListUserSessions(ctx context.Context, userID uuid.UUID, limit in
 	}
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT s.id, s.device_id, s.certificate_id, s.server_epoch, s.connection_id, s.common_name,
-		       s.source_ip, s.vpn_ip, s.started_at, s.ended_at, s.last_sampled_at,
-		       s.bytes_in, s.bytes_out, s.end_reason, s.source, s.confidence
+		       COALESCE(s.source_ip::text, ''), COALESCE(s.vpn_ip::text, ''), s.started_at, s.ended_at, s.last_sampled_at,
+		       s.bytes_in, s.bytes_out, COALESCE(s.end_reason, ''), s.source, s.confidence
 		FROM vpn_sessions s
 		JOIN devices d ON d.id = s.device_id
 		WHERE d.user_id = $1 AND d.deleted_at IS NULL
