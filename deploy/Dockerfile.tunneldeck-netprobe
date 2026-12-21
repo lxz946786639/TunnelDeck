@@ -9,7 +9,7 @@
 # deploy/natprobe.sh.
 FROM docker.m.daocloud.io/library/alpine:3.20
 
-RUN apk add --no-cache iproute2 bind-tools ca-certificates iptables iptables-legacy
+RUN apk add --no-cache iproute2 bind-tools ca-certificates iptables iptables-legacy docker-cli
 
 COPY deploy/netprobe.sh /usr/local/bin/netprobe.sh
 COPY deploy/natprobe.sh /usr/local/bin/natprobe.sh

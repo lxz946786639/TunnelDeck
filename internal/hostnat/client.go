@@ -286,8 +286,13 @@ func (c *Client) createContainer(ctx context.Context, mode string) error {
 	}
 	// Mount the shared socket volume read-write: the collector reads its
 	// request and writes its report there. The volume is container-scoped and
-	// the API side mounts it at the same path.
-	body["HostConfig"].(map[string]any)["Binds"] = []string{ResponseVolume + ":" + responseMountPath}
+	// the API side mounts it at the same path. The read-only docker socket lets
+	// the applier resolve the openvpn container's bridge IP via `docker inspect`
+	// so it can install the host route to the VPN subnet (see natprobe.sh).
+	body["HostConfig"].(map[string]any)["Binds"] = []string{
+		ResponseVolume + ":" + responseMountPath,
+		"/var/run/docker.sock:/var/run/docker.sock:ro",
+	}
 	resp, err := c.do(ctx, http.MethodPost, "/containers/create?name="+CollectorName, body)
 	if err != nil {
 		return err
