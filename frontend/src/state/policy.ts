@@ -43,8 +43,11 @@ export type RouteCoverage = { status: RouteCoverageStatus; items: RouteCoverageI
 export function compareRequestedRoutes(requestedCidrs: string[], policy: Resolved | null): RouteCoverage {
   const items: RouteCoverageItem[] = [];
   const requested = (requestedCidrs ?? []).map((v) => v.trim()).filter(Boolean);
-  if (!policy || !requested.length) {
-    return { status: "invalid", items: requested.map((cidr) => ({ cidr, status: "invalid" })) };
+  if (!policy) {
+    return { status: "invalid", items: [] };
+  }
+  if (!requested.length) {
+    return { status: "covered", items: [] };
   }
   const policyRoutes = (policy.mode === "split_tunnel" ? policy.routes : [])
     .map(parseCidr)
