@@ -30,9 +30,13 @@ const certificateIssueOperation = "certificate_issue"
 //   - A device without a certificate is "issuing" only while a certificate
 //     issuance task is live; a pending device (submitted, waiting for
 //     approval) is "pending", otherwise it is "unissued".
+//   - A device whose latest issuance task ended in a terminal failure keeps
+//     no certificate row, so it is "failed" (issuance failed) rather than
+//     "unissued" (never issued). issueState carries the latest
+//     certificate_issue operation state; empty means never submitted.
 //   - A disabled device without a certificate is "disabled"; a failed device
 //     without a certificate is "failed"; a rejected device is "rejected".
-func DeriveDeviceCertStatus(device domain.Device, ops []ActiveDeviceOperation) domain.DevicePortalStatus {
+func DeriveDeviceCertStatus(device domain.Device, ops []ActiveDeviceOperation, issueState string) domain.DevicePortalStatus {
 	status := domain.DevicePortalStatus{CertStatus: CertStatusUnissued}
 	if device.Certificate != nil {
 		switch device.Certificate.State {
@@ -65,10 +69,21 @@ func DeriveDeviceCertStatus(device domain.Device, ops []ActiveDeviceOperation) d
 		// otherwise it waits for administrator review.
 		status.CertStatus = CertStatusPending
 	}
+	liveIssue := false
 	for _, op := range ops {
 		if op.Type == certificateIssueOperation {
+			liveIssue = true
 			status.Issuing = true
 			status.CertStatus = CertStatusIssuing
+		}
+	}
+	// A terminal issuance failure is the newest fact about a certificate-less
+	// device: it failed issuance, it was never issued. A live task or retry in
+	// progress wins over the stale failure.
+	if !liveIssue {
+		switch issueState {
+		case "failed", "partially_failed", "rolled_back", "manual_recovery_required", "cancelled":
+			status.CertStatus = CertStatusFailed
 		}
 	}
 	return status

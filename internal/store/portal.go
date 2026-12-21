@@ -304,8 +304,9 @@ func (s *Store) FindOwnedDevice(ctx context.Context, userID, deviceID uuid.UUID)
 
 // ListDeviceCertStatuses derives the portal certificate status for every device
 // in one query batch. It reuses the latest-certificate projection already
-// attached to each device row and only queries live operations for devices that
-// still need the "issuing" determination.
+// attached to each device row and queries live operations plus the latest
+// issuance task state for devices that still need the "issuing" or
+// "issue failed" determination.
 func (s *Store) ListDeviceCertStatuses(ctx context.Context, devices []domain.Device) (map[uuid.UUID]domain.DevicePortalStatus, error) {
 	result := make(map[uuid.UUID]domain.DevicePortalStatus, len(devices))
 	for _, device := range devices {
@@ -313,7 +314,11 @@ func (s *Store) ListDeviceCertStatuses(ctx context.Context, devices []domain.Dev
 		if err != nil {
 			return nil, err
 		}
-		result[device.ID] = DeriveDeviceCertStatus(device, ops)
+		issueState, err := s.LatestDeviceIssueOperationState(ctx, device.ID)
+		if err != nil {
+			return nil, err
+		}
+		result[device.ID] = DeriveDeviceCertStatus(device, ops, issueState)
 	}
 	return result, nil
 }
@@ -409,6 +414,40 @@ func (s *Store) FindOperationsByIdempotencyKeys(ctx context.Context, keys []stri
 			return nil, err
 		}
 		result[key] = state
+	}
+	return result, rows.Err()
+}
+
+// FindLatestDeviceRequestIssueOperationStates returns the state of the newest
+// certificate_issue operation linked to each request through its frozen input
+// (input->>'request_id'), keyed by the request id as a string. The approval-
+// time auto issuance and a manual re-issue from the device list both link the
+// same way, so the result is the newest issuance task for the request.
+func (s *Store) FindLatestDeviceRequestIssueOperationStates(ctx context.Context, requestIDs []uuid.UUID) (map[string]string, error) {
+	result := make(map[string]string, len(requestIDs))
+	if len(requestIDs) == 0 {
+		return result, nil
+	}
+	ids := make([]string, 0, len(requestIDs))
+	for _, id := range requestIDs {
+		ids = append(ids, id.String())
+	}
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT DISTINCT ON (input->>'request_id') input->>'request_id', state
+		FROM operations
+		WHERE type = 'certificate_issue'
+		  AND input->>'request_id' = ANY($1::text[])
+		ORDER BY input->>'request_id', created_at DESC, id DESC`, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, state string
+		if err := rows.Scan(&id, &state); err != nil {
+			return nil, err
+		}
+		result[id] = state
 	}
 	return result, rows.Err()
 }

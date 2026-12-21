@@ -114,20 +114,41 @@ const CERT_STATUS_MAP: Record<string, CertStatus> = {
   expired: "expired",
   revoking: "revoking",
   revoked: "revoked",
-  failed: "pending",
+  failed: "failed",
 };
+
+const SERVER_CERT_STATUSES: CertStatus[] = [
+  "valid",
+  "expiring",
+  "expired",
+  "revoked",
+  "issuing",
+  "unissued",
+  "failed",
+  "disabled",
+  "pending",
+  "rejected",
+];
 
 function mapDevice(device: ApiDevice): Asset {
   const cert = device.certificate;
-  const certStatus: CertStatus = cert
-    ? (CERT_STATUS_MAP[cert.state] ?? "pending")
-    : device.state === "rejected"
-      ? "rejected"
-      : device.state === "failed"
-        ? "failed"
-        : device.config_ready
-          ? "valid"
-          : "unissued";
+  // The server derivation (portal_status) is authoritative: it knows about
+  // the latest issuance task, so a device whose issuance failed shows
+  // "failed" instead of the misleading "unissued". Fall back to the
+  // client-side mapping for rows without a derivation.
+  const server = device.portal_status;
+  const certStatus: CertStatus =
+    server && SERVER_CERT_STATUSES.includes(server.cert_status as CertStatus)
+      ? (server.cert_status as CertStatus)
+      : cert
+        ? (CERT_STATUS_MAP[cert.state] ?? "pending")
+        : device.state === "rejected"
+          ? "rejected"
+          : device.state === "failed"
+            ? "failed"
+            : device.config_ready
+              ? "valid"
+              : "unissued";
   const cred = device.vpn_credential;
   return {
     id: device.id,

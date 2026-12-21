@@ -16,12 +16,13 @@ import (
 func TestDeriveDeviceCertStatus(t *testing.T) {
 	notAfter := time.Now().UTC().Add(24 * time.Hour)
 	cases := []struct {
-		name    string
-		cert    *domain.DeviceCertificateBrief
-		state   domain.DeviceState
-		ops     []ActiveDeviceOperation
-		want    string
-		issuing bool
+		name       string
+		cert       *domain.DeviceCertificateBrief
+		state      domain.DeviceState
+		ops        []ActiveDeviceOperation
+		issueState string
+		want       string
+		issuing    bool
 	}{
 		{
 			name:  "valid certificate wins over live operations",
@@ -84,6 +85,64 @@ func TestDeriveDeviceCertStatus(t *testing.T) {
 			state: domain.DeviceActive,
 			want:  CertStatusFailed,
 		},
+		{
+			name:       "pending device whose latest issue task failed shows failed",
+			cert:       nil,
+			state:      domain.DevicePending,
+			issueState: "failed",
+			want:       CertStatusFailed,
+		},
+		{
+			name:       "partially failed issue task shows failed",
+			cert:       nil,
+			state:      domain.DevicePending,
+			issueState: "partially_failed",
+			want:       CertStatusFailed,
+		},
+		{
+			name:       "rolled back issue task shows failed",
+			cert:       nil,
+			state:      domain.DevicePending,
+			issueState: "rolled_back",
+			want:       CertStatusFailed,
+		},
+		{
+			name:       "manual recovery issue task shows failed",
+			cert:       nil,
+			state:      domain.DevicePending,
+			issueState: "manual_recovery_required",
+			want:       CertStatusFailed,
+		},
+		{
+			name:       "cancelled issue task shows failed",
+			cert:       nil,
+			state:      domain.DevicePending,
+			issueState: "cancelled",
+			want:       CertStatusFailed,
+		},
+		{
+			name:       "live issue task wins over stale failed task",
+			cert:       nil,
+			state:      domain.DevicePending,
+			ops:        []ActiveDeviceOperation{{Type: "certificate_issue", State: "running"}},
+			issueState: "failed",
+			want:       CertStatusIssuing,
+			issuing:    true,
+		},
+		{
+			name:       "successful issue task without certificate row stays unissued",
+			cert:       nil,
+			state:      domain.DevicePending,
+			issueState: "succeeded",
+			want:       CertStatusPending,
+		},
+		{
+			name:       "certificate row wins over failed issue task",
+			cert:       &domain.DeviceCertificateBrief{State: domain.CertificateValid},
+			state:      domain.DeviceActive,
+			issueState: "failed",
+			want:       CertStatusValid,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -91,7 +150,7 @@ func TestDeriveDeviceCertStatus(t *testing.T) {
 			if tc.cert != nil {
 				device.Certificate = tc.cert
 			}
-			status := DeriveDeviceCertStatus(device, tc.ops)
+			status := DeriveDeviceCertStatus(device, tc.ops, tc.issueState)
 			if status.CertStatus != tc.want {
 				t.Fatalf("cert status = %q, want %q", status.CertStatus, tc.want)
 			}

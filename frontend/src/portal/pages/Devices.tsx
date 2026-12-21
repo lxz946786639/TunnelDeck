@@ -40,7 +40,7 @@ export function expiryText(d: PortalDevice) {
   if (d.certStatus === "pending") return "待审批";
   if (d.certStatus === "issuing") return "签发中";
   if (d.certStatus === "unissued") return "尚未签发";
-  if (d.certStatus === "failed") return "证书状态异常";
+  if (d.certStatus === "failed") return "签发失败";
   if (d.certStatus === "rejected") return "设备申请已被拒绝，该记录不可使用";
   if (!d.notAfter) return "尚未签发";
   const n = daysUntil(d.notAfter);

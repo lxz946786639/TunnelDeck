@@ -62,18 +62,20 @@ func (a Adapter) RotateUntil(ctx context.Context, oldCN, newCN string, days int,
 }
 
 func (a Adapter) issueWithNotAfter(ctx context.Context, cn string, days int, notAfter time.Time) (Result, error) {
-	return a.runCert(ctx, []string{"build-client-full", cn, "--days", strconv.Itoa(days), "nopass"}, cn, notAfter)
+	// Easy-RSA 3.x parses --days as a global option: it must precede the
+	// subcommand, otherwise the subcommand rejects it as an unknown option.
+	return a.runCert(ctx, []string{"--days=" + strconv.Itoa(days), "build-client-full", cn, "nopass"}, cn, notAfter)
 }
 
 func (a Adapter) renewWithNotAfter(ctx context.Context, cn string, days int, notAfter time.Time) (Result, error) {
-	return a.runCert(ctx, []string{"renew", cn, "--days", strconv.Itoa(days)}, cn, notAfter)
+	return a.runCert(ctx, []string{"--days=" + strconv.Itoa(days), "renew", cn}, cn, notAfter)
 }
 
 func (a Adapter) rotateWithNotAfter(ctx context.Context, oldCN, newCN string, days int, notAfter time.Time) (Result, error) {
 	if _, err := a.run(ctx, "revoke", oldCN); err != nil {
 		return Result{}, fmt.Errorf("revoke old certificate failed: %w", err)
 	}
-	return a.runCert(ctx, []string{"build-client-full", newCN, "--days", strconv.Itoa(days), "nopass"}, newCN, notAfter)
+	return a.runCert(ctx, []string{"--days=" + strconv.Itoa(days), "build-client-full", newCN, "nopass"}, newCN, notAfter)
 }
 
 func normalizeDays(days int, notAfter time.Time) int {

@@ -142,7 +142,7 @@ export const certStatusMeta: Record<CertStatus, { label: string; tone: Tone; ico
   revoking: { label: '吊销处理中', tone: 'warn', icon: <LoaderCircle className="size-3.5 animate-spin" /> },
   issuing: { label: '签发中', tone: 'brand', icon: <LoaderCircle className="size-3.5 animate-spin" /> },
   unissued: { label: '未签发', tone: 'neutral' },
-  failed: { label: '异常', tone: 'bad' },
+  failed: { label: '签发失败', tone: 'bad' },
   disabled: { label: '已停用', tone: 'unk', icon: <Ban className="size-3.5" /> },
   pending: { label: '待审批签发', tone: 'brand', icon: <Hourglass className="size-3.5" /> },
   rejected: { label: '已拒绝', tone: 'unk', icon: <Ban className="size-3.5" /> },
