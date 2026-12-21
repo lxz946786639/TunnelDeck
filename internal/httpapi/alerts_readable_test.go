@@ -109,7 +109,7 @@ func TestAlertsEndpointReadableFieldsWithDB(t *testing.T) {
 	})
 
 	// Generate the three alert families the alerter owns.
-	worker := &operations.ExpiryWorker{Store: st, Warning: 30}
+	worker := &operations.ExpiryWorker{Store: st}
 	if err := worker.RunOnce(ctx); err != nil {
 		t.Fatalf("expiry worker: %v", err)
 	}
@@ -132,10 +132,6 @@ func TestAlertsEndpointReadableFieldsWithDB(t *testing.T) {
 	cfg := config.Config{
 		CookieName:      "tunneldeck_session",
 		CSRFHeader:      "X-CSRF-Token",
-		SessionIdle:     30000000000,
-		SessionAbsolute: 3600000000000,
-		LoginLimit:      5,
-		LoginLock:       60000000000,
 		CookieSecure:    false,
 		CSRFSecret:      "test-alerts-secret",
 	}

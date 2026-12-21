@@ -125,6 +125,46 @@ export const ackAlert = (id: string) => apiFetch<{ ok: boolean }>(`/alerts/${id}
 export const resolveAlert = (id: string, note = "") => apiFetch<{ ok: boolean }>(`/alerts/${id}/resolve`, { method: "POST", body: JSON.stringify({ note }) })
 export const listBackups = () => apiFetch<{ items: ApiBackupRecord[]; next_cursor?: string }>("/backups")
 export const getNetworkDefaults = () => apiFetch<{ defaults: ApiNetworkDefaults }>("/network/defaults")
+export type ApiSystemSettings = {
+  default_account_type: "long" | "temp"
+  temp_account_default_days: number
+  device_limit_per_user: number
+  password_min_length: number
+  cert_expiry_warn_days: number[]
+  session_idle_minutes: number
+  session_absolute_minutes: number
+  login_limit: number
+  login_lock_minutes: number
+  audit_retention_days: number
+  connection_retention_days: number
+  backup_retention_days: number
+  rpo_target: string
+  rto_target: string
+  updated_by?: string
+  updated_at: string
+}
+export const getSystemSettings = () => apiFetch<{ settings: ApiSystemSettings }>("/system/settings")
+export const saveSystemSettings = (settings: ApiSystemSettings) =>
+  apiFetch<{ ok: boolean; settings: ApiSystemSettings }>("/system/settings", {
+    method: "PUT",
+    body: JSON.stringify({
+      default_account_type: settings.default_account_type,
+      temp_account_default_days: settings.temp_account_default_days,
+      device_limit_per_user: settings.device_limit_per_user,
+      password_min_length: settings.password_min_length,
+      cert_expiry_warn_days: settings.cert_expiry_warn_days,
+      session_idle_minutes: settings.session_idle_minutes,
+      session_absolute_minutes: settings.session_absolute_minutes,
+      login_limit: settings.login_limit,
+      login_lock_minutes: settings.login_lock_minutes,
+      audit_retention_days: settings.audit_retention_days,
+      connection_retention_days: settings.connection_retention_days,
+      backup_retention_days: settings.backup_retention_days,
+      rpo_target: settings.rpo_target,
+      rto_target: settings.rto_target,
+    }),
+  })
+
 export type ApiClientEndpoint = { remote_host: string; remote_port: number; updated_at?: string }
 export const getClientEndpoint = () => apiFetch<{ endpoint: ApiClientEndpoint }>("/client-endpoint")
 export const saveClientEndpoint = (host: string, port: number) =>

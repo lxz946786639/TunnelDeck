@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -21,7 +22,12 @@ import (
 	"ovpn-admin/internal/domain"
 )
 
-type Store struct{ DB *sql.DB }
+type Store struct {
+	DB *sql.DB
+	// systemSettings caches the singleton policy row for hot paths. It is
+	// refreshed after every save and primed during API startup.
+	systemSettings *atomic.Pointer[SystemSettings]
+}
 
 func Open(ctx context.Context, databaseURL string) (*Store, error) {
 	db, err := sql.Open("pgx", databaseURL)
@@ -381,7 +387,8 @@ func (s *Store) CreateDevice(ctx context.Context, d domain.Device) error {
 		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM devices WHERE user_id = $1 AND deleted_at IS NULL", *d.UserID).Scan(&count); err != nil {
 			return err
 		}
-		if count >= 3 {
+		limit := s.SystemSettingsValue().DeviceLimitPerUser
+		if count >= limit {
 			return fmt.Errorf("device quota exceeded")
 		}
 	}

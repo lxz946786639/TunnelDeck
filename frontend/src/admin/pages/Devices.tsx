@@ -45,6 +45,7 @@ import {
 } from "../../api/admin";
 import type { ApiDeviceRequest, ApiPolicyRevision, ApiVpnCredential } from "../../api/types";
 import { useConfig } from "../ConfigStore";
+import { useSystemSettings } from "../../state/systemSettings";
 import { PolicyEditor, PolicyFacts, Prechecks } from "../PolicyForm";
 import {
   compareRequestedRoutes,
@@ -130,6 +131,7 @@ const reviewTag = (state?: "pending" | "rejected") =>
 export default function Devices() {
   const { users, devices, refresh } = useInventory();
   const { defaults } = useConfig();
+  const settings = useSystemSettings();
   const { openOp, upsertOperation, setCenterOpen } = useOps();
   const [tab, setTab] = useState<"devices" | "requests">("devices");
   const [q, setQ] = useState("");
@@ -253,8 +255,8 @@ export default function Devices() {
   };
 
   const setVpnPassword = async (d: Asset, mode: "auto" | "manual", manual: string) => {
-    if (mode === "manual" && manual.length < 6) {
-      setError("手动密码至少 6 位");
+    if (mode === "manual" && manual.length < settings.password_min_length) {
+      setError(`手动密码至少 ${settings.password_min_length} 位`);
       return;
     }
     setCredBusy(true);
@@ -344,8 +346,8 @@ export default function Devices() {
   const certActionBlocked = (action: "renew" | "rotate" | "revoke") => {
     const days = action === "renew" ? renewValidityDays : rotateValidityDays;
     if (!Number.isInteger(days) || days < 1 || days > 3650) return "证书有效期需为 1–3650 天";
-    if (action === "rotate" && rotateCredentialMode === "manual" && rotatePassword.length < 6)
-      return "手动 VPN 密码至少 6 位";
+    if (action === "rotate" && rotateCredentialMode === "manual" && rotatePassword.length < settings.password_min_length)
+      return `手动 VPN 密码至少 ${settings.password_min_length} 位`;
     return "";
   };
 
@@ -1028,7 +1030,7 @@ export default function Devices() {
               label="手动设置密码"
             />
             {manualMode ? (
-              <Field label="新密码" required hint="至少 6 位">
+              <Field label="新密码" required hint={`至少 ${settings.password_min_length} 位`}>
                 <PasswordInput
                   value={manualPassword}
                   onChange={(e) => setManualPassword(e.target.value)}
@@ -1237,8 +1239,8 @@ export default function Devices() {
                       </Select>
                     </Field>
                     {rotateCredentialMode === "manual" && (
-                      <Field label="新密码" required error={rotatePassword && rotatePassword.length < 6 ? "密码至少 6 位" : null} hint="明文不会写入任务输入或审计，持久凭据仅保存哈希">
-                        <Input type="password" value={rotatePassword} onChange={(e) => setRotatePassword(e.target.value)} autoComplete="new-password" placeholder="请输入至少 6 位密码" />
+                      <Field label="新密码" required error={rotatePassword && rotatePassword.length < settings.password_min_length ? `密码至少 ${settings.password_min_length} 位` : null} hint="明文不会写入任务输入或审计，持久凭据仅保存哈希">
+                        <Input type="password" value={rotatePassword} onChange={(e) => setRotatePassword(e.target.value)} autoComplete="new-password" placeholder={`请输入至少 ${settings.password_min_length} 位密码`} />
                       </Field>
                     )}
                   </div>

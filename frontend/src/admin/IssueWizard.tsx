@@ -6,6 +6,7 @@ import { Tag } from "../ds/status";
 import { cx } from "../ds/cx";
 import { useOps, useRefreshOnOpsComplete } from "../state/ops";
 import { useConfig } from "./ConfigStore";
+import { useSystemSettings } from "../state/systemSettings";
 import { count, useInventory, valid, type Asset } from "./Inventory";
 import { PolicyEditor, PolicyFacts, Prechecks, ownerLabel } from "./PolicyForm";
 import {
@@ -48,6 +49,7 @@ export default function IssueWizard({
 }) {
   const { users, devices, refresh } = useInventory();
   const { defaults } = useConfig();
+  const settings = useSystemSettings();
   const { refresh: refreshOps } = useOps();
   const purpose = preset.purpose ?? "签发";
   const locked = !!preset.deviceId;
@@ -110,8 +112,8 @@ export default function IssueWizard({
   const credentialProblem =
     !Number.isInteger(validityDays) || validityDays < 1 || validityDays > 3650
       ? "证书有效期需为 1–3650 天"
-      : vpnMode === "manual" && vpnPassword.length < 6
-        ? "手动 VPN 密码至少 6 位"
+      : vpnMode === "manual" && vpnPassword.length < settings.password_min_length
+        ? `手动 VPN 密码至少 ${settings.password_min_length} 位`
         : "";
 
   const problem = useMemo(() => {
@@ -122,14 +124,14 @@ export default function IssueWizard({
           ? "所属用户不存在"
           : owner && ["disabled", "expired"].includes(owner.status)
             ? "所属用户已停用或到期，不能签发"
-            : owner && used >= 3 && !rotation
-              ? `所属用户已有 ${used}/3 台有效设备，达到上限，不能重新签发`
+            : owner && used >= settings.device_limit_per_user && !rotation
+              ? `所属用户已有 ${used}/${settings.device_limit_per_user} 台有效设备，达到上限，不能重新签发`
               : "";
     if (name.trim().length < 2 || name.trim().length > 40)
       return "设备名称需为 2–40 个字符";
     if (kind === "user" && !owner) return "请选择所属用户";
-    if (owner && used >= 3 && !rotation)
-      return `该用户已有 ${used}/3 台有效设备，达到上限，请先吊销不再使用的设备`;
+    if (owner && used >= settings.device_limit_per_user && !rotation)
+      return `该用户已有 ${used}/${settings.device_limit_per_user} 台有效设备，达到上限，请先吊销不再使用的设备`;
     if (
       devices.some(
         (d) =>
@@ -140,7 +142,7 @@ export default function IssueWizard({
     )
       return kind === "user" ? "与该用户现有设备重名" : "与现有独立设备重名";
     return credentialProblem;
-  }, [kind, existing, owner, used, rotation, name, uid, devices, credentialProblem]);
+  }, [kind, existing, owner, used, rotation, name, uid, devices, credentialProblem, settings.device_limit_per_user]);
 
   const resolved = lockedPolicy ?? resolve(draft, def);
   const checks = precheck(draft, resolved, {
@@ -368,19 +370,19 @@ export default function IssueWizard({
                 </Select>
               </Field>
               {vpnMode === "manual" && (
-                <Field label="手动密码" required error={vpnPassword && vpnPassword.length < 6 ? "密码至少 6 位" : null} hint="明文不会写入任务输入、审计或 .ovpn；持久凭据仅保存哈希">
+                <Field label="手动密码" required error={vpnPassword && vpnPassword.length < settings.password_min_length ? `密码至少 ${settings.password_min_length} 位` : null} hint="明文不会写入任务输入、审计或 .ovpn；持久凭据仅保存哈希">
                   <Input
                     type="password"
                     value={vpnPassword}
                     onChange={(e) => setVpnPassword(e.target.value)}
                     autoComplete="new-password"
-                    placeholder="请输入至少 6 位密码"
+                    placeholder={`请输入至少 ${settings.password_min_length} 位密码`}
                   />
                 </Field>
               )}
             </div>
             <div className="rounded-md border border-line bg-subtle px-3 py-2 text-sm text-ink-2">
-              用途：{purpose} · 归属：{isStandalone ? "独立设备" : ownerLabel(owner?.id, users)} · 已用设备额度：{used}/3
+              用途：{purpose} · 归属：{isStandalone ? "独立设备" : ownerLabel(owner?.id, users)} · 已用设备额度：{used}/{settings.device_limit_per_user}
             </div>
           </div>
         )}

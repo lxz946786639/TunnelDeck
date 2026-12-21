@@ -34,6 +34,10 @@ func main() {
 	if err := db.Migrate(ctx, cfg.MigrationsPath); err != nil {
 		log.Fatal(err)
 	}
+	// Prime the global policy cache before any worker or request reads it.
+	if err := db.PrimeSystemSettings(ctx); err != nil {
+		log.Fatal(err)
+	}
 	authService := &auth.Service{Store: db, Config: cfg}
 	if err := authService.Bootstrap(ctx); err != nil {
 		log.Fatal(err)
@@ -63,8 +67,10 @@ func main() {
 	go collector.Run(ctx)
 	alerter := &operations.Alerter{Store: db, Interval: 60 * time.Second}
 	go alerter.Run(ctx)
-	expiryWorker := &operations.ExpiryWorker{Store: db, Agent: agentClient, Interval: time.Minute, Warning: 30}
+	expiryWorker := &operations.ExpiryWorker{Store: db, Agent: agentClient, Interval: time.Minute}
 	go expiryWorker.Run(ctx)
+	retentionWorker := &operations.RetentionWorker{Store: db, Interval: time.Hour, BackupPath: cfg.BackupPath}
+	go retentionWorker.Run(ctx)
 	server := &http.Server{Addr: cfg.APIListen, Handler: httpapi.NewServer(cfg, db, agentClient).Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {
 		<-ctx.Done()

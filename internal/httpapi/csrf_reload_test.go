@@ -36,10 +36,6 @@ func TestCSRFReloadFlowWithDB(t *testing.T) {
 	cfg := config.Config{
 		CookieName:      "tunneldeck_session",
 		CSRFHeader:      "X-CSRF-Token",
-		SessionIdle:     30000000000, // 30s
-		SessionAbsolute: 3600000000000,
-		LoginLimit:      5,
-		LoginLock:       60000000000,
 		CookieSecure:    false,
 		CSRFSecret:      "test-csrf-secret",
 	}

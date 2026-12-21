@@ -54,11 +54,21 @@ func TestNormalizeCredentialModes(t *testing.T) {
 }
 
 func TestValidateManualVpnPassword(t *testing.T) {
-	if err := ValidateManualVpnPassword("12345"); err == nil {
+	if err := ValidateManualVpnPassword("12345", 6); err == nil {
 		t.Fatal("password shorter than 6 must fail")
 	}
-	if err := ValidateManualVpnPassword("123456"); err != nil {
+	if err := ValidateManualVpnPassword("123456", 6); err != nil {
 		t.Fatalf("six-character password must pass: %v", err)
+	}
+	// Floor protection: a configured minimum below 6 is clamped to 6.
+	if err := ValidateManualVpnPassword("12345", 3); err == nil {
+		t.Fatal("floor clamp must reject 5-character password")
+	}
+	if err := ValidateManualVpnPassword("1234567", 8); err == nil {
+		t.Fatal("password shorter than configured minimum must fail")
+	}
+	if err := ValidateManualVpnPassword("12345678", 8); err != nil {
+		t.Fatalf("eight-character password must pass for minimum 8: %v", err)
 	}
 	if err := ValidateManualVpnPasswordHash(""); err == nil {
 		t.Fatal("empty hash must fail")

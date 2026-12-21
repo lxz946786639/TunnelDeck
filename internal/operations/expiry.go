@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,20 +20,17 @@ import (
 // It first repairs database expiry/expiring states and raises the corresponding
 // alerts. For accounts past valid_until it disables the account, revokes every
 // owned certificate through the restricted agent RPC, refreshes the CRL once,
-// and disconnects matching live sessions.
+// and disconnects matching live sessions. Certificate warning thresholds are
+// read from system settings (cert_expiry_warn_days) on every run.
 type ExpiryWorker struct {
 	Store    *store.Store
 	Agent    agentclient.Client
 	Interval time.Duration
-	Warning  int
 }
 
 func (w *ExpiryWorker) Run(ctx context.Context) {
 	if w.Interval <= 0 {
 		w.Interval = time.Minute
-	}
-	if w.Warning <= 0 {
-		w.Warning = 30
 	}
 	ticker := time.NewTicker(w.Interval)
 	defer ticker.Stop()
@@ -55,21 +53,33 @@ func (w *ExpiryWorker) RunOnce(ctx context.Context) error {
 	if _, err := w.Store.MarkCertificateExpired(ctx); err != nil {
 		return err
 	}
-	if _, err := w.Store.MarkCertificateExpiring(ctx, w.Warning); err != nil {
+	warnDays := w.Store.SystemSettingsValue().CertExpiryWarnDays
+	if len(warnDays) == 0 {
+		warnDays = store.DefaultSystemSettings().CertExpiryWarnDays
+	}
+	maxDays := store.DefaultSystemSettings().CertExpiryWarnDays[0]
+	for _, days := range warnDays {
+		if days > maxDays {
+			maxDays = days
+		}
+	}
+	if _, err := w.Store.MarkCertificateExpiring(ctx, maxDays); err != nil {
 		return err
 	}
-	cns, err := w.Store.ListExpiringCertificates(ctx, w.Warning)
+	cns, err := w.Store.ListExpiringCertificates(ctx, maxDays)
 	if err != nil {
 		return err
 	}
 	for _, cn := range cns {
-		if _, _, err := w.Store.UpsertAlert(ctx, "certificate.expiring", "warning", CertExpiringFingerprintPrefix+cn, "certificate", nil,
-			"证书即将到期",
-			fmt.Sprintf("证书「%s」将在约 %d 天内到期，请尽快续期或重新签发。", cn, w.Warning),
-			map[string]any{"label": "前往设备与证书", "to": "/admin/devices?cert=1"},
-			map[string]any{"common_name": cn, "days": w.Warning},
-		); err != nil {
-			return err
+		for _, days := range warnDays {
+			if _, _, err := w.Store.UpsertAlert(ctx, "certificate.expiring", "warning", CertExpiringFingerprintPrefix+strconv.Itoa(days)+":"+cn, "certificate", nil,
+				"证书即将到期",
+				fmt.Sprintf("证书「%s」将在约 %d 天内到期，请尽快续期或重新签发。", cn, days),
+				map[string]any{"label": "前往设备与证书", "to": "/admin/devices?cert=1"},
+				map[string]any{"common_name": cn, "days": days},
+			); err != nil {
+				return err
+			}
 		}
 	}
 	accounts, err := w.Store.ExpiringAccounts(ctx)

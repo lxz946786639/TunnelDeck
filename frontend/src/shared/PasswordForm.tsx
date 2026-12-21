@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Button, Field, Input, PasswordInput } from "../ds/primitives";
+import { useSystemSettings } from "../state/systemSettings";
 
 export default function PasswordForm({
   onSave,
@@ -10,6 +11,7 @@ export default function PasswordForm({
   onCancel: () => void;
   first?: boolean;
 }) {
+  const settings = useSystemSettings();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -18,7 +20,7 @@ export default function PasswordForm({
     e.preventDefault();
     const issues: Record<string, string> = {};
     if (!current.trim()) issues.current = "请输入当前密码";
-    if (Array.from(next.trim()).length < 6) issues.next = "新密码至少 6 位";
+    if (Array.from(next.trim()).length < settings.password_min_length) issues.next = `新密码至少 ${settings.password_min_length} 位`;
     else if (current === next) issues.next = "新密码不能与当前密码相同";
     if (!confirm) issues.confirm = "请再次输入新密码";
     else if (confirm !== next) issues.confirm = "两次输入的新密码不一致";
@@ -42,7 +44,7 @@ export default function PasswordForm({
         label="新密码"
         htmlFor="next"
         error={errors.next}
-        hint="新密码至少 6 位，且不能与当前密码相同。"
+        hint={`新密码至少 ${settings.password_min_length} 位，且不能与当前密码相同。`}
       >
         <PasswordInput
           id="next"

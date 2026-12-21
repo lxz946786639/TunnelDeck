@@ -9,8 +9,6 @@ export type Draft = {
   reason: string;
 };
 
-export const MAX_DEVICES = 3;
-
 export function myProfile(session: Session) {
   return {
     login: session.login,

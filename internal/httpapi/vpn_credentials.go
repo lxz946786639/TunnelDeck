@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -151,8 +152,8 @@ func (s *Server) adminSetVpnPassword(w http.ResponseWriter, r *http.Request, dev
 	}
 	password := strings.TrimSpace(input.Password)
 	if mode == "manual" {
-		if err := operations.ValidateManualVpnPassword(password); err != nil {
-			writeError(w, r, http.StatusBadRequest, "INVALID_VPN_PASSWORD", "手动密码至少 6 位", nil)
+		if err := operations.ValidateManualVpnPassword(password, s.Store.SystemSettingsValue().PasswordMinLength); err != nil {
+			writeError(w, r, http.StatusBadRequest, "INVALID_VPN_PASSWORD", fmt.Sprintf("手动密码至少 %d 位", s.Store.SystemSettingsValue().PasswordMinLength), nil)
 			return
 		}
 	} else {
@@ -206,8 +207,8 @@ func (s *Server) userChangeVpnPassword(w http.ResponseWriter, r *http.Request, d
 		return
 	}
 	next := strings.TrimSpace(input.NewPassword)
-	if err := operations.ValidateManualVpnPassword(next); err != nil {
-		writeError(w, r, http.StatusBadRequest, "INVALID_VPN_PASSWORD", "新密码至少 6 位", nil)
+	if err := operations.ValidateManualVpnPassword(next, s.Store.SystemSettingsValue().PasswordMinLength); err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_VPN_PASSWORD", fmt.Sprintf("新密码至少 %d 位", s.Store.SystemSettingsValue().PasswordMinLength), nil)
 		return
 	}
 	if next != input.ConfirmPassword {

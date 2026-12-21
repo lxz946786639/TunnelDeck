@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strconv"
 	"time"
 
 	"ovpn-admin/internal/store"
@@ -39,10 +40,6 @@ func (a *Alerter) Run(ctx context.Context) {
 // rule; the alerter only closes alerts whose certificate is no longer
 // expiring, so the two workers cannot fight over the same fingerprint.
 const CertExpiringFingerprintPrefix = "cert-expiring:"
-
-// certExpiryWindowDays matches the ExpiryWorker warning window used for the
-// certificate expiry alert.
-const certExpiryWindowDays = 30
 
 func (a *Alerter) evaluate(ctx context.Context) error {
 	// Certificate expiry alerts are owned by ExpiryWorker (see expiry.go).
@@ -103,13 +100,26 @@ func (a *Alerter) resolveStaleCertificateAlerts(ctx context.Context) error {
 	if len(fingerprints) == 0 {
 		return nil
 	}
-	expiring, err := a.Store.ListExpiringCertificates(ctx, certExpiryWindowDays)
+	settings := a.Store.SystemSettingsValue()
+	warnDays := settings.CertExpiryWarnDays
+	if len(warnDays) == 0 {
+		warnDays = store.DefaultSystemSettings().CertExpiryWarnDays
+	}
+	maxDays := 0
+	for _, days := range warnDays {
+		if days > maxDays {
+			maxDays = days
+		}
+	}
+	expiring, err := a.Store.ListExpiringCertificates(ctx, maxDays)
 	if err != nil {
 		return err
 	}
 	stillExpiring := make(map[string]struct{}, len(expiring))
 	for _, cn := range expiring {
-		stillExpiring[CertExpiringFingerprintPrefix+cn] = struct{}{}
+		for _, days := range warnDays {
+			stillExpiring[CertExpiringFingerprintPrefix+strconv.Itoa(days)+":"+cn] = struct{}{}
+		}
 	}
 	stale := make([]string, 0, len(fingerprints))
 	for _, fp := range fingerprints {

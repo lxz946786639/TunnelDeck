@@ -1,6 +1,7 @@
 import { useRouter } from "../lib/router";
 import Contact from "./Contact";
 import { useState, useEffect } from "react";
+import { useSystemSettings } from "../state/systemSettings";
 import { Check, Copy, Download, KeyRound, Plus, Trash2 } from "lucide-react";
 import { Button, Checkbox, DescList, Field, Input, Mono, Select, Textarea } from "../ds/primitives";
 import { Tag } from "../ds/status";
@@ -164,11 +165,11 @@ function requestConfigFrom(validityDays = 365): RequestConfigState {
   };
 }
 
-function validateRequestConfig(config: RequestConfigState, allowedRoutes: string[]) {
+function validateRequestConfig(config: RequestConfigState, allowedRoutes: string[], passwordMinLength: number) {
   if (!Number.isInteger(config.validityDays) || config.validityDays < 1 || config.validityDays > 3650)
     return "有效期需为 1–3650 天";
   if (config.vpnMode === "manual") {
-    if (config.vpnPassword.length < 6) return "手动密码至少 6 位";
+    if (config.vpnPassword.length < passwordMinLength) return `手动密码至少 ${passwordMinLength} 位`;
     if (config.vpnPassword !== config.confirmPassword) return "两次输入的密码不一致";
   }
   if (config.fixedIp.trim() && !/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(config.fixedIp.trim()))
@@ -182,10 +183,12 @@ function RequestConfigFields({
   config,
   setConfig,
   allowedRoutes,
+  passwordMinLength,
 }: {
   config: RequestConfigState;
   setConfig: (next: RequestConfigState) => void;
   allowedRoutes: string[];
+  passwordMinLength: number;
 }) {
   return (
     <div className="space-y-4">
@@ -202,7 +205,7 @@ function RequestConfigFields({
         </Field>
         {config.vpnMode === "manual" && (
           <>
-            <Field label="手动密码" required hint="至少 6 位；管理员审批时不可查看或修改">
+            <Field label="手动密码" required hint={`至少 ${passwordMinLength} 位；管理员审批时不可查看或修改`}>
               <Input type="password" value={config.vpnPassword} onChange={(e) => setConfig({ ...config, vpnPassword: e.target.value })} autoComplete="new-password" />
             </Field>
             <Field label="确认密码" required>
@@ -239,6 +242,7 @@ function RequestConfigFields({
 export function ResetVpnPasswordDialog({ device, onClose }: { device: PortalDevice | null; onClose: () => void }) {
   const toast = useToast();
   const { changeDeviceVpnPassword } = usePortal();
+  const settings = useSystemSettings();
   const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -254,7 +258,7 @@ export function ResetVpnPasswordDialog({ device, onClose }: { device: PortalDevi
   }, [device]);
   const save = async () => {
     if (!device) return;
-    if (password.length < 6) return setError("新密码至少 6 位");
+    if (password.length < settings.password_min_length) return setError(`新密码至少 ${settings.password_min_length} 位`);
     if (password !== confirm) return setError("两次输入的新密码不一致");
     setBusy(true);
     setError("");
@@ -416,6 +420,7 @@ export function OneTimeCredentialBanner({ device, onOpen }: { device: PortalDevi
 export function NewDeviceDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { addRequest, devices } = usePortal();
   const toast = useToast();
+  const settings = useSystemSettings();
   const [name, setName] = useState("");
   const [platform, setPlatform] = useState("Windows");
   const [reason, setReason] = useState("");
@@ -435,7 +440,7 @@ export function NewDeviceDialog({ open, onClose }: { open: boolean; onClose: () 
     const value = name.trim();
     if (value.length < 2 || value.length > 20) return setErr("设备名称需为 2–20 个字符");
     if (devices.some((d) => d.name === value)) return setErr("与本人现有设备重名");
-    const invalid = validateRequestConfig(config, []);
+    const invalid = validateRequestConfig(config, [], settings.password_min_length);
     if (invalid) return setErr(invalid);
     setBusy(true);
     setErr("");
@@ -474,7 +479,7 @@ export function NewDeviceDialog({ open, onClose }: { open: boolean; onClose: () 
         <Field label="设备名称" required hint="2–20 个字符"><Input value={name} maxLength={20} onChange={(e) => setName(e.target.value)} autoComplete="off" /></Field>
         <Field label="类型 / 系统"><Select value={platform} onChange={(e) => setPlatform(e.target.value)}>{["Windows", "macOS", "Linux", "iOS", "Android"].map((p) => <option key={p}>{p}</option>)}</Select></Field>
         <Field label="申请理由（可选）"><Textarea value={reason} maxLength={200} rows={2} onChange={(e) => setReason(e.target.value)} /></Field>
-        <RequestConfigFields config={config} setConfig={setConfig} allowedRoutes={[]} />
+        <RequestConfigFields config={config} setConfig={setConfig} allowedRoutes={[]} passwordMinLength={settings.password_min_length} />
       </div>
     </Modal>
   );
@@ -483,6 +488,7 @@ export function NewDeviceDialog({ open, onClose }: { open: boolean; onClose: () 
 export function ReissueDialog({ device, onClose }: { device: PortalDevice | null; onClose: () => void }) {
   const { addRequest } = usePortal();
   const toast = useToast();
+  const settings = useSystemSettings();
   const [reason, setReason] = useState("");
   const [config, setConfig] = useState<RequestConfigState>(() => requestConfigFrom());
   const [err, setErr] = useState("");
@@ -496,7 +502,7 @@ export function ReissueDialog({ device, onClose }: { device: PortalDevice | null
   }, [device]);
   const submit = async () => {
     if (!device) return;
-    const invalid = validateRequestConfig(config, []);
+    const invalid = validateRequestConfig(config, [], settings.password_min_length);
     if (invalid) return setErr(invalid);
     setBusy(true);
     setErr("");
@@ -536,7 +542,7 @@ export function ReissueDialog({ device, onClose }: { device: PortalDevice | null
           {err && <Banner tone="warn">{err}</Banner>}
           <Banner tone="neutral">设备“{device.name}”当前证书状态：{device.certStatus === "expired" ? "已过期" : device.certStatus === "revoked" ? "已吊销，不可重签" : "即将到期或不安全"}。重签将生成新证书，旧证书会被吊销。</Banner>
           <Field label="申请理由（可选）"><Textarea value={reason} maxLength={200} rows={2} onChange={(e) => setReason(e.target.value)} /></Field>
-          <RequestConfigFields config={config} setConfig={setConfig} allowedRoutes={[]} />
+          <RequestConfigFields config={config} setConfig={setConfig} allowedRoutes={[]} passwordMinLength={settings.password_min_length} />
         </div>
       )}
     </Modal>

@@ -211,7 +211,7 @@ func (st *issueState) prepareVpnCredential() error {
 		if err != nil {
 			return fmt.Errorf("initial password decrypt failed: %w", err)
 		}
-		if err := ValidateManualVpnPassword(password); err != nil {
+		if err := ValidateManualVpnPassword(password, st.issuer.Store.SystemSettingsValue().PasswordMinLength); err != nil {
 			return err
 		}
 	} else {
@@ -438,10 +438,11 @@ func (st *issueState) checkQuota(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if count > 3 && !(st.in.RequestID != nil && count == 4) {
-		return nil, fmt.Errorf("device quota exceeded: %d/3", count)
+	limit := st.issuer.Store.SystemSettingsValue().DeviceLimitPerUser
+	if count > limit && !(st.in.RequestID != nil && count == limit+1) {
+		return nil, fmt.Errorf("device quota exceeded: %d/%d", count, limit)
 	}
-	return map[string]any{"owned": count, "limit": 3}, nil
+	return map[string]any{"owned": count, "limit": limit}, nil
 }
 
 func (st *issueState) freezePolicy(ctx context.Context) (domain.PolicyRevision, error) {

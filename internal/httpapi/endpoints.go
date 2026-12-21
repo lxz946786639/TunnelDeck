@@ -668,8 +668,8 @@ func (s *Server) myDeviceRequests(w http.ResponseWriter, r *http.Request) {
 	}
 	passwordCipher := ""
 	if mode == "manual" {
-		if err := operations.ValidateManualVpnPassword(input.VpnPassword); err != nil {
-			writeError(w, r, http.StatusBadRequest, "INVALID_VPN_PASSWORD", "手动密码至少 6 位", nil)
+		if err := operations.ValidateManualVpnPassword(input.VpnPassword, s.Store.SystemSettingsValue().PasswordMinLength); err != nil {
+			writeError(w, r, http.StatusBadRequest, "INVALID_VPN_PASSWORD", fmt.Sprintf("手动密码至少 %d 位", s.Store.SystemSettingsValue().PasswordMinLength), nil)
 			return
 		}
 		passwordCipher, err = s.Auth.EncryptVpnSecret(input.VpnPassword)
@@ -733,7 +733,8 @@ func (s *Server) myDeviceRequests(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, http.StatusInternalServerError, "DEVICE_QUOTA_CHECK_FAILED", "设备额度校验失败", nil)
 			return
 		}
-		if count >= 3 {
+		limit := s.Store.SystemSettingsValue().DeviceLimitPerUser
+		if count >= limit {
 			writeError(w, r, http.StatusConflict, "DEVICE_QUOTA_EXCEEDED", "设备数量已达上限，请先删除不需要的设备", nil)
 			return
 		}
@@ -1647,8 +1648,8 @@ func (s *Server) certificateAction(w http.ResponseWriter, r *http.Request) {
 		passwordHash := ""
 		passwordCipher := ""
 		if mode == "manual" {
-			if err := operations.ValidateManualVpnPassword(body.VpnPassword); err != nil {
-				writeError(w, r, http.StatusBadRequest, "INVALID_VPN_PASSWORD", "手动密码至少 6 位", nil)
+			if err := operations.ValidateManualVpnPassword(body.VpnPassword, s.Store.SystemSettingsValue().PasswordMinLength); err != nil {
+				writeError(w, r, http.StatusBadRequest, "INVALID_VPN_PASSWORD", fmt.Sprintf("手动密码至少 %d 位", s.Store.SystemSettingsValue().PasswordMinLength), nil)
 				return
 			}
 			passwordHash, err = s.Auth.HashPassword(body.VpnPassword)
