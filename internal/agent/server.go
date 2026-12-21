@@ -377,7 +377,7 @@ func (s Server) readRecentLogs(payload logsPayload) (any, error) {
 		return nil, err
 	}
 	offsets := cursor
-	var items []map[string]any
+	items := make([]map[string]any, 0)
 	for _, source := range sources {
 		resolved, err := filepath.Abs(source.path)
 		if err != nil {
