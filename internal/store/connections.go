@@ -112,7 +112,9 @@ func (s *Store) ActiveVPNSessions(ctx context.Context, limit int) ([]VPNSession,
 	return s.scanSessions(rows)
 }
 
-// HistoryVPNSessions returns recent sessions including ended ones.
+// HistoryVPNSessions returns ended sessions only. Active (not-yet-ended)
+// sessions are served separately by ActiveVPNSessions, so the two result
+// sets are disjoint and the client can concatenate them without duplication.
 func (s *Store) HistoryVPNSessions(ctx context.Context, limit int) ([]VPNSession, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
@@ -121,7 +123,7 @@ func (s *Store) HistoryVPNSessions(ctx context.Context, limit int) ([]VPNSession
 		SELECT id, device_id, certificate_id, server_epoch, connection_id, common_name,
 			COALESCE(source_ip::text, ''), COALESCE(vpn_ip::text, ''), started_at, ended_at,
 			last_sampled_at, bytes_in, bytes_out, COALESCE(end_reason, ''), source, confidence
-		FROM vpn_sessions ORDER BY COALESCE(started_at, last_sampled_at) DESC LIMIT $1`, limit)
+		FROM vpn_sessions WHERE ended_at IS NOT NULL ORDER BY COALESCE(started_at, last_sampled_at) DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
