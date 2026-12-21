@@ -437,7 +437,7 @@ func (st *issueState) checkQuota(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if count > 3 {
+	if count > 3 && !(st.in.RequestID != nil && count == 4) {
 		return nil, fmt.Errorf("device quota exceeded: %d/3", count)
 	}
 	return map[string]any{"owned": count, "limit": 3}, nil

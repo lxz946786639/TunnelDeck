@@ -1,6 +1,7 @@
 import {
   Activity,
   Bell,
+  Inbox,
   LayoutDashboard,
   MonitorSmartphone,
   Network,
@@ -61,6 +62,14 @@ export const adminNav: NavItem[] = [
     group: '网络与服务',
     desc: 'OpenVPN 服务参数的版本化配置与变更流程',
     scope: ['配置版本历史', '结构化参数编辑（不提供原始指令或路径输入）', '差异预览、预检、应用与回滚'],
+  },
+  {
+    path: '/admin/notifications',
+    label: '通知中心',
+    icon: Inbox,
+    group: '运维',
+    desc: '待审批签发申请、未处理告警与需关注任务的消息通知',
+    scope: ['按类型筛选通知', '单条 / 全部标记已读', '点击通知跳转对应业务页面'],
   },
   {
     path: '/admin/alerts',

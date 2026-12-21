@@ -10,7 +10,7 @@ import { useSession } from "../../state/session";
 import Contact from "../Contact";
 
 import { usePortal } from "../store";
-import { CertTag, PlatformIcon, expiryText } from "./Devices";
+import { CertTag, PlatformIcon, deviceUnavailable, expiryText } from "./Devices";
 import type { PortalDevice } from "../store";
 
 export default function Overview() {
@@ -24,7 +24,7 @@ export default function Overview() {
   const conns = personal.sessions;
   const live = conns.find((c) => !c.endedAt);
   const liveDev = live && devices.find((d) => d.id === live.deviceId);
-  const active = devices.filter((d) => d.state !== "disabled" && !d.unissued && !d.failed);
+  const active = devices.filter((d) => !deviceUnavailable(d));
   const expiringSoon = active.filter((d) => d.notAfter && daysUntil(d.notAfter) <= 30);
   const recent = conns.filter((c) => Date.parse(c.startedAt) >= Date.now() - 7 * 86400000);
   const usable = active.filter((d) => d.config_ready);
@@ -58,7 +58,7 @@ export default function Overview() {
               title={`“${d.name}” · ${expiryText(d)}`}
               action={
                 <Link
-                  to={req ? "/portal/devices?requests" : "/portal/devices/" + d.id}
+                  to={req ? "/portal/requests" : "/portal/devices/" + d.id}
                   className="text-sm font-medium text-brand hover:underline"
                 >
                   {req ? "查看进度" : "申请重签"}
@@ -137,7 +137,7 @@ export default function Overview() {
             ["VPN 可用性", !usable.length ? "暂无可用设备" : stale ? "未知" : "可用", "/portal/devices"],
             ["在线设备", stale ? "未知" : online + " 台", "/portal/devices"],
             ["设备名额（含预占）", `${active.length + reserved} / 3`, "/portal/devices"],
-            ["待处理申请", pending.length + " 项", "/portal/devices?requests"],
+            ["待处理申请", pending.length + " 项", "/portal/requests"],
           ].map(([label, value, to]) => (
             <Link key={label} to={to} className="border-line px-4 even:border-l hover:text-brand sm:not-first:border-l">
               <p className="text-xs text-ink-3">{label}</p>

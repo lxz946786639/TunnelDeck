@@ -7,8 +7,11 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
+
+	"ovpn-admin/internal/domain"
 )
 
 func (s *Server) trafficSeries(w http.ResponseWriter, r *http.Request) {
@@ -60,8 +63,10 @@ func (s *Server) trafficRanks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"window": window, "items": items, "next_cursor": nil})
 }
 
-// myDeviceCertificates returns the active certificate metadata for one owned
-// device. Private keys, fingerprints and PKI paths are never returned.
+// myDeviceCertificates returns the safe certificate history for one owned
+// device, newest first. Private keys, fingerprints and PKI paths are never
+// returned. The full history (including revoked rows) is what lets the portal
+// tell a revoked device apart from one that is still issuing.
 func (s *Server) myDeviceCertificates(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
@@ -79,28 +84,63 @@ func (s *Server) myDeviceCertificates(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "设备标识无效", nil)
 		return
 	}
+	if _, err := s.Store.FindOwnedDevice(r.Context(), session.User.ID, id); err != nil {
+		writeError(w, r, http.StatusNotFound, "DEVICE_NOT_FOUND", "设备不存在或不属于当前账号", nil)
+		return
+	}
+	certificates, err := s.Store.DeviceCertificatesForDevice(r.Context(), id)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_LIST_FAILED", "证书状态读取失败", nil)
+		return
+	}
+	items := make([]map[string]any, 0, len(certificates))
+	for _, certificate := range certificates {
+		items = append(items, map[string]any{
+			"id": certificate.ID, "common_name": certificate.CommonName,
+			"state": certificate.State, "serial": certificate.Serial,
+			"not_before": certificate.NotBefore, "not_after": certificate.NotAfter,
+			"issued_at": certificate.IssuedAt, "revoked_at": certificate.RevokedAt,
+			"config_ready": certificate.ConfigReady,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+}
+
+// myDeviceDelete allows a normal user to remove only their own device when it
+// has never received a certificate. It uses the same eligibility gate, audit and
+// asynchronous device_delete worker as the administrator delete flow.
+func (s *Server) myDeviceDelete(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
+	session, ok := sessionFromContext(r.Context())
+	if !ok {
+		writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
+		return
+	}
 	device, err := s.Store.FindOwnedDevice(r.Context(), session.User.ID, id)
 	if err != nil {
 		writeError(w, r, http.StatusNotFound, "DEVICE_NOT_FOUND", "设备不存在或不属于当前账号", nil)
 		return
 	}
-	certificates, err := s.Store.DeviceCertificates(r.Context(), session.User.ID)
-	if err != nil {
-		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_LIST_FAILED", "证书状态读取失败", nil)
+	if device.State != domain.DevicePending && device.State != domain.DeviceRejected {
+		writeError(w, r, http.StatusConflict, "DEVICE_DELETE_BLOCKED", "仅待审批或已拒绝的设备可删除", nil)
 		return
 	}
-	items := make([]map[string]any, 0)
-	for _, certificate := range certificates {
-		if certificate.DeviceID != device.ID {
-			continue
-		}
-		items = append(items, map[string]any{
-			"id": certificate.ID, "state": certificate.State,
-			"serial": certificate.Serial, "not_before": certificate.NotBefore,
-			"not_after": certificate.NotAfter, "config_ready": certificate.ConfigReady,
-		})
+	if !s.verifyDeviceDeletable(w, r, id) {
+		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
+	now := time.Now().UTC()
+	op := domain.Operation{ID: uuid.New(), Type: "device_delete", TargetType: "device", TargetID: &id, State: "queued", RequestID: requestIDFromContext(r.Context()), CreatedAt: now, UpdatedAt: now}
+	key := "portal-device-delete:" + id.String() + ":" + op.RequestID
+	if existing, err := s.Store.FindOperationByIdempotencyKey(r.Context(), key); err == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"operation_id": existing.ID, "operation": existing, "replayed": true})
+		return
+	}
+	input := map[string]any{"device_id": id, "actor_id": session.User.ID}
+	if err := s.Store.CreateOperationWithInput(r.Context(), op, key, &session.User.ID, input); err != nil {
+		writeError(w, r, http.StatusConflict, "OPERATION_CREATE_FAILED", "设备删除任务创建失败", nil)
+		return
+	}
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "device.delete_requested", "device", &id, op.RequestID, "portal", "accepted", map[string]any{"device_id": id})
+	writeJSON(w, http.StatusAccepted, map[string]any{"operation_id": op.ID, "operation": op})
 }
 
 // myDeviceRename changes only the device display name after ownership and

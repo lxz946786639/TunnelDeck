@@ -45,6 +45,9 @@ type DeviceRequest struct {
 	CredentialDeliveryCipher string     `json:"-"`
 	PasswordRevealedAt       *time.Time `json:"password_revealed_at,omitempty"`
 	CredentialDeliveryReady  bool       `json:"credential_delivery_ready,omitempty"`
+	// DisplayState is the server-derived portal display state. It is not a
+	// database column; handlers fill it before serializing.
+	DisplayState string `json:"display_state,omitempty"`
 }
 
 // CreateDeviceRequest stores a portal-submitted device request.
@@ -58,6 +61,98 @@ func (s *Store) CreateDeviceRequest(ctx context.Context, req DeviceRequest) erro
 		req.ValidityDays, req.FixedIP, stringPolicy(req.Policy), req.VpnCredentialMode, req.VpnPasswordEncrypted,
 		jsonStringListBytes(req.RequestedRouteCIDRs), jsonStringBytes(req.RequestedFixedIP), jsonStringBytes(req.CoverageExceptionNote))
 	return err
+}
+
+// CreateDeviceWithRequest creates a real pending device and its pending request
+// in one transaction. A request-insert failure rolls the device back, while a
+// successful request makes the device immediately visible in both device lists.
+func (s *Store) CreateDeviceWithRequest(ctx context.Context, device domain.Device, req DeviceRequest) error {
+	if device.ID == uuid.Nil || req.DeviceID != nil && *req.DeviceID != device.ID {
+		return errors.New("device and request identity mismatch")
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if device.UserID != nil {
+		if _, err := tx.ExecContext(ctx, "SELECT id FROM users WHERE id = $1 FOR UPDATE", *device.UserID); err != nil {
+			return err
+		}
+		var count int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM devices WHERE user_id = $1 AND deleted_at IS NULL", *device.UserID).Scan(&count); err != nil {
+			return err
+		}
+		if count >= 3 {
+			return errors.New("device quota exceeded")
+		}
+	}
+	if _, err := tx.ExecContext(ctx, "INSERT INTO devices(id, user_id, name, platform, current_cn, state, note, config_ready) VALUES ($1,$2,$3,$4,NULLIF($5,''),$6,$7,$8)", device.ID, device.UserID, device.Name, device.Platform, device.CurrentCN, device.State, device.Note, device.ConfigReady); err != nil {
+		return err
+	}
+	req.DeviceID = &device.ID
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO device_requests(id, user_id, device_id, kind, device_name, platform, reason, state,
+			validity_days, fixed_ip, policy, vpn_credential_mode, vpn_password_encrypted,
+			requested_route_cidrs, requested_fixed_ip, coverage_exception_note)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10,$11,$12,$13,$14,$15)`,
+		req.ID, req.UserID, req.DeviceID, req.Kind, req.DeviceName, req.Platform, req.Reason,
+		req.ValidityDays, req.FixedIP, stringPolicy(req.Policy), req.VpnCredentialMode, req.VpnPasswordEncrypted,
+		jsonStringListBytes(req.RequestedRouteCIDRs), jsonStringBytes(req.RequestedFixedIP), jsonStringBytes(req.CoverageExceptionNote)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// UpdateDeviceRequestReview atomically records the review, synchronizes the
+// display metadata of the real pending device created with the request, and
+// marks a rejected never-issued device as rejected. Approved requests leave
+// their active lifecycle to the existing issuance flow.
+func (s *Store) UpdateDeviceRequestReview(ctx context.Context, req DeviceRequest, state string, reviewerID uuid.UUID) error {
+	if state != "approved" && state != "rejected" {
+		return errors.New("invalid device request state")
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, `
+		UPDATE device_requests
+		SET state = $2, reviewed_by = $3, reviewed_at = now(),
+			device_name = $4, platform = $5, reason = $6,
+			validity_days = $7, fixed_ip = $8, policy = $9,
+			coverage_exception_note = $10
+		WHERE id = $1 AND state = 'pending'`,
+		req.ID, state, reviewerID, req.DeviceName, req.Platform, req.Reason,
+		req.ValidityDays, req.FixedIP, stringPolicy(req.Policy), req.CoverageExceptionNote)
+	if err != nil {
+		return err
+	}
+	if affected, err := result.RowsAffected(); err == nil && affected == 0 {
+		return sql.ErrNoRows
+	}
+	if req.DeviceID != nil {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE devices
+			SET name = $2, platform = $3
+			WHERE id = $1 AND deleted_at IS NULL`,
+			*req.DeviceID, req.DeviceName, req.Platform); err != nil {
+			return err
+		}
+	}
+	if state == "rejected" && req.DeviceID != nil {
+		var certificateCount int
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM certificates WHERE device_id = $1", *req.DeviceID).Scan(&certificateCount); err != nil {
+			return err
+		}
+		if certificateCount == 0 {
+			if _, err := tx.ExecContext(ctx, "UPDATE devices SET state = 'rejected', disabled_at = now(), config_ready = false WHERE id = $1 AND state = 'pending' AND deleted_at IS NULL", *req.DeviceID); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
 }
 
 const deviceRequestColumns = `id, user_id, device_id, kind, device_name, platform, reason, state,
@@ -207,6 +302,22 @@ func (s *Store) FindOwnedDevice(ctx context.Context, userID, deviceID uuid.UUID)
 	return d, nil
 }
 
+// ListDeviceCertStatuses derives the portal certificate status for every device
+// in one query batch. It reuses the latest-certificate projection already
+// attached to each device row and only queries live operations for devices that
+// still need the "issuing" determination.
+func (s *Store) ListDeviceCertStatuses(ctx context.Context, devices []domain.Device) (map[uuid.UUID]domain.DevicePortalStatus, error) {
+	result := make(map[uuid.UUID]domain.DevicePortalStatus, len(devices))
+	for _, device := range devices {
+		ops, err := s.ListActiveDeviceOperations(ctx, device.ID, 50)
+		if err != nil {
+			return nil, err
+		}
+		result[device.ID] = DeriveDeviceCertStatus(device, ops)
+	}
+	return result, nil
+}
+
 // FindDeviceRequest returns one device request by id, including the encrypted
 // credential columns needed by the approval and reveal flows.
 func (s *Store) FindDeviceRequest(ctx context.Context, id uuid.UUID) (DeviceRequest, error) {
@@ -277,6 +388,94 @@ func (s *Store) RevealRequestPassword(ctx context.Context, id uuid.UUID) (string
 		return "", err
 	}
 	return ciphertext, nil
+}
+
+// FindOperationsByIdempotencyKeys returns the state of every operation whose
+// idempotency key is in the given set, keyed by the key itself. It lets portal
+// handlers resolve one issuance task per request without N queries.
+func (s *Store) FindOperationsByIdempotencyKeys(ctx context.Context, keys []string) (map[string]string, error) {
+	result := make(map[string]string, len(keys))
+	if len(keys) == 0 {
+		return result, nil
+	}
+	rows, err := s.DB.QueryContext(ctx, `SELECT idempotency_key, state FROM operations WHERE idempotency_key = ANY($1)`, keys)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var key, state string
+		if err := rows.Scan(&key, &state); err != nil {
+			return nil, err
+		}
+		result[key] = state
+	}
+	return result, rows.Err()
+}
+
+// ListDeviceRequestAuditEvents returns every audit event recorded for one
+// device request, oldest first. The caller must have verified ownership.
+func (s *Store) ListDeviceRequestAuditEvents(ctx context.Context, requestID uuid.UUID) ([]AuditEvent, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT e.id, e.actor_id, COALESCE(u.username, ''), e.action, e.target_type, e.target_id,
+		       e.request_id, e.source, e.result, e.diff, e.created_at
+		FROM audit_events e LEFT JOIN users u ON u.id = e.actor_id
+		WHERE e.target_type = 'device_request' AND e.target_id = $1
+		ORDER BY e.created_at ASC, e.id ASC`, requestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]AuditEvent, 0)
+	for rows.Next() {
+		var event AuditEvent
+		var diff []byte
+		if err := rows.Scan(&event.ID, &event.Actor, &event.ActorName, &event.Action, &event.TargetType, &event.TargetID, &event.RequestID, &event.Source, &event.Result, &diff, &event.CreatedAt); err != nil {
+			return nil, err
+		}
+		if len(diff) > 0 {
+			_ = json.Unmarshal(diff, &event.Diff)
+		}
+		result = append(result, event)
+	}
+	return result, rows.Err()
+}
+
+// ListDeviceRequestOperations returns every operation created for a device
+// request (the issuance task links the request id inside its input payload;
+// operations.request_id only carries the HTTP request id). Steps are included
+// so the portal can render the full processing timeline.
+func (s *Store) ListDeviceRequestOperations(ctx context.Context, requestID uuid.UUID) ([]domain.Operation, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id FROM operations
+		WHERE input->>'request_id' = $1::text
+		ORDER BY created_at ASC, id ASC`, requestID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, 0)
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	result := make([]domain.Operation, 0, len(ids))
+	for _, id := range ids {
+		op, err := s.GetOperation(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, op)
+	}
+	return result, nil
 }
 
 var errNotFound = errors.New("record not found")

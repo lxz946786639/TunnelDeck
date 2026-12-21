@@ -1,7 +1,9 @@
 import Alerts from "./pages/Alerts";
+import Notifications from "./pages/Notifications";
 import Operations from "./pages/Operations";
 import ConfigStore from "./ConfigStore";
-import Configuration from "./pages/Configuration";
+import Network from "./pages/Network";
+import ServiceConfig from "./pages/ServiceConfig";
 import Connections from "./pages/Connections";
 import Dashboard from "./pages/Dashboard";
 import Users from "./pages/Users";
@@ -14,9 +16,17 @@ import AdminShell from "./AdminShell";
 import type { Crumb } from "../ds/Breadcrumbs";
 import { adminNav } from "./nav";
 import { OpsProvider } from "../state/ops";
+import { useInventory } from "./Inventory";
+import { NotificationsProvider } from "./state/notifications";
 import { ForbiddenState } from "../ds/feedback";
 import { Button } from "../ds/primitives";
 import { useRouter } from "../lib/router";
+
+/** Lets the notification SSE stream refresh device data without provider cycles. */
+function NotificationRefreshBridge({ children }: { children: React.ReactNode }) {
+  const { refresh } = useInventory();
+  return <NotificationsProvider onChanged={refresh}>{children}</NotificationsProvider>;
+}
 
 /** 管理控制台路由树。仅在会话角色为 admin 时挂载。 */
 export default function AdminApp({ path }: { path: string }) {
@@ -40,10 +50,14 @@ export default function AdminApp({ path }: { path: string }) {
         <Devices />
       ) : item.path === "/admin/alerts" ? (
         <Alerts />
+      ) : item.path === "/admin/notifications" ? (
+        <Notifications />
       ) : item.path === "/admin/ops" ? (
         <Operations />
-      ) : item.path === "/admin/network" || item.path === "/admin/service" ? (
-        <Configuration service={item.path === "/admin/service"} />
+      ) : item.path === "/admin/network" ? (
+        <Network />
+      ) : item.path === "/admin/service" ? (
+        <ServiceConfig />
       ) : (
         <System />
       );
@@ -60,11 +74,13 @@ export default function AdminApp({ path }: { path: string }) {
   return (
     <OpsProvider>
       <Inventory>
-        <ConfigStore>
-          <AdminShell crumbs={crumbs}>
-            <div key={fullPath}>{page}</div>
-          </AdminShell>
-        </ConfigStore>
+        <NotificationRefreshBridge>
+          <ConfigStore>
+            <AdminShell crumbs={crumbs}>
+              <div key={fullPath}>{page}</div>
+            </AdminShell>
+          </ConfigStore>
+        </NotificationRefreshBridge>
       </Inventory>
     </OpsProvider>
   );

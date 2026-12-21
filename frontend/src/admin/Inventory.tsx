@@ -52,6 +52,8 @@ export type Asset = {
   failed: boolean;
   disconnected: boolean;
   memo: string;
+  /** Raw device lifecycle state from the API. */
+  deviceState: string;
   vpnUsername?: string;
   vpnCredentialState?: string;
   /** Active routing policy projection from the API (list rows). */
@@ -119,9 +121,13 @@ function mapDevice(device: ApiDevice): Asset {
   const cert = device.certificate;
   const certStatus: CertStatus = cert
     ? (CERT_STATUS_MAP[cert.state] ?? "pending")
-    : device.config_ready
-      ? "valid"
-      : "pending";
+    : device.state === "rejected"
+      ? "rejected"
+      : device.state === "failed"
+        ? "failed"
+        : device.config_ready
+          ? "valid"
+          : "unissued";
   const cred = device.vpn_credential;
   return {
     id: device.id,
@@ -141,6 +147,7 @@ function mapDevice(device: ApiDevice): Asset {
     failed: device.state === "failed",
     disconnected: device.state !== "active",
     memo: device.note,
+    deviceState: device.state,
     vpnUsername: cred?.username,
     policy: device.policy,
     vpnCredentialState: cred

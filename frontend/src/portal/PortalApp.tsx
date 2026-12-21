@@ -3,6 +3,7 @@ import Contact from "./Contact";
 import PortalShell from "./PortalShell";
 import Overview from "./pages/Overview";
 import Devices from "./pages/Devices";
+import Requests from "./pages/Requests";
 import History from "./pages/History";
 import Help from "./pages/Help";
 import { PortalStoreProvider } from "./store";
@@ -35,6 +36,7 @@ export default function PortalApp({ path }: { path: string }) {
       />
     );
   } else if (path.startsWith("/portal/overview")) page = <Overview />;
+  else if (path.startsWith("/portal/requests")) page = <Requests />;
   else if (path === "/portal/security") page = <Security />;
   else if (path === "/portal/devices" || path.startsWith("/portal/devices/"))
     page = <Devices key={path} id={path.slice("/portal/devices/".length)} />;

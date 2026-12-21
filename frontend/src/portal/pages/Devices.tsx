@@ -5,17 +5,18 @@ import { Bytes } from "../../ds/status";
 import { unavailable } from "../portalApi";
 import Contact from "../Contact";
 import { useEffect, useState } from "react";
-import { Check, Copy, Download, Laptop, Monitor, Pencil, Plus, RefreshCcw, Smartphone } from "lucide-react";
+import { Download, KeyRound, Laptop, Monitor, Pencil, Plus, RefreshCcw, Smartphone, Trash2 } from "lucide-react";
 import { Button, Card, CardHeader, DescList, Mono, PageHeader } from "../../ds/primitives";
 import { Tag, certStatusMeta } from "../../ds/status";
-import { EmptyState, ErrorState, LoadingBlock, Banner } from "../../ds/feedback";
+import { Banner, EmptyState, ErrorState, LoadingBlock } from "../../ds/feedback";
+import { ConfirmDialog } from "../../ds/overlay";
 
 import { daysUntil, fmtDate, fmtDateTime, fmtRelative } from "../../lib/format";
 
 import { MAX_DEVICES } from "../portalApi";
 import { usePortal, type PortalDevice, type PortalRequest } from "../store";
-import { DownloadDialog, NewDeviceDialog, ReissueDialog, RenameDialog, ResetVpnPasswordDialog, RevealPasswordDialog } from "../DeviceDialogs";
-import { myDeviceVpnCredential } from "../../api/portal";
+import { DownloadDialog, NewDeviceDialog, OneTimeCredentialBanner, ReissueDialog, RenameDialog, ResetVpnPasswordDialog, RevealPasswordDialog } from "../DeviceDialogs";
+import { deleteMyDevice, myDeviceVpnCredential } from "../../api/portal";
 import type { ApiVpnCredential } from "../../api/types";
 
 export function PlatformIcon({ p, className = "size-5" }: { p: string; className?: string }) {
@@ -25,8 +26,6 @@ export function PlatformIcon({ p, className = "size-5" }: { p: string; className
 }
 
 export function CertTag({ d }: { d: PortalDevice }) {
-  if (d.failed) return <Tag tone="bad">核验失败</Tag>;
-  if (d.unissued) return <Tag>未签发</Tag>;
   const m = certStatusMeta[d.certStatus];
   return (
     <Tag tone={m.tone} icon={m.icon}>
@@ -37,10 +36,26 @@ export function CertTag({ d }: { d: PortalDevice }) {
 
 export function expiryText(d: PortalDevice) {
   if (d.certStatus === "revoked") return "已吊销，不可使用";
+  if (d.certStatus === "disabled") return "设备已停用";
+  if (d.certStatus === "pending") return "待审批";
+  if (d.certStatus === "issuing") return "签发中";
+  if (d.certStatus === "unissued") return "尚未签发";
+  if (d.certStatus === "failed") return "证书状态异常";
+  if (d.certStatus === "rejected") return "设备申请已被拒绝，该记录不可使用";
   if (!d.notAfter) return "尚未签发";
   const n = daysUntil(d.notAfter);
   if (n < 0) return `已于 ${fmtDate(d.notAfter)} 过期`;
   return `${fmtDate(d.notAfter)} 到期（剩余 ${n} 天）`;
+}
+
+/** True when the device's certificate/config can no longer be used at all. */
+export function deviceUnavailable(d: PortalDevice) {
+  return ["revoked", "disabled", "failed", "rejected"].includes(d.certStatus);
+}
+
+/** True when the device may request a reissue (expired, expiring, or usable). */
+export function deviceReissuable(d: PortalDevice) {
+  return ["valid", "expiring", "expired"].includes(d.certStatus);
 }
 
 export function credentialStatusText(credential: ApiVpnCredential | null) {
@@ -59,8 +74,7 @@ export function credentialStatusText(credential: ApiVpnCredential | null) {
 }
 
 export default function Devices({ id }: { id: string }) {
-  const { navigate, path } = useRouter();
-  const progress = path === "/portal/devices?requests";
+  const { navigate } = useRouter();
   const { session } = useSession();
   const {
     devices: apiDevices,
@@ -70,22 +84,9 @@ export default function Devices({ id }: { id: string }) {
     stale,
     error,
     refresh,
-    revealRequestPassword,
   } = usePortal();
   const devices: PortalDevice[] = apiDevices;
   const requests = apiRequests;
-  const [dismissedCredentials, setDismissedCredentials] = useState<string[]>([]);
-  const [copiedField, setCopiedField] = useState<string>();
-  const visibleCredentials = oneTimeCredentials.filter((c) => !dismissedCredentials.includes(c.requestId));
-  const copyCredential = async (field: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopiedField(field);
-      window.setTimeout(() => setCopiedField((cur) => (cur === field ? undefined : cur)), 1500);
-    } catch {
-      /* 剪贴板不可用时忽略 */
-    }
-  };
   const [rename, setRename] = useState<PortalDevice | null>(null);
   const [download, setDownload] = useState<PortalDevice | null>(null);
   const [reissue, setReissue] = useState<PortalDevice | null>(null);
@@ -93,9 +94,25 @@ export default function Devices({ id }: { id: string }) {
   const [credential, setCredential] = useState<ApiVpnCredential | null>(null);
   const [passwordDevice, setPasswordDevice] = useState<PortalDevice | null>(null);
   const [revealRequest, setRevealRequest] = useState<PortalRequest | null>(null);
-  const active = devices.filter((d) => d.certStatus !== "revoked");
-  const pendingNew = requests.filter((r) => r.kind === "new_device" && r.status === "pending").length;
-  const full = active.length + pendingNew >= MAX_DEVICES;
+  const [deleteTarget, setDeleteTarget] = useState<PortalDevice | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  // Applications now create a real pending device immediately. Counting the
+  // request separately would double-count that device against the quota.
+  const active = devices.filter((d) => !deviceUnavailable(d));
+  const full = active.length >= MAX_DEVICES;
+  const deviceDeletable = (d: PortalDevice) => ["pending", "rejected"].includes(d.certStatus);
+  const doDelete = async (device: PortalDevice) => {
+    if (deleting) return;
+    setDeleting(true);
+    try {
+      await deleteMyDevice(device.id);
+      setDeleteTarget(null);
+      await refresh();
+      if (id === device.id) navigate("/portal/devices");
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   useEffect(() => {
     if (!id) return;
@@ -130,22 +147,53 @@ export default function Devices({ id }: { id: string }) {
       );
     }
     const reason = session ? unavailable(session, d) : "";
+    const detailSessionCredential = oneTimeCredentials.find((cr) => {
+      const request = requests.find((r) => r.id === cr.requestId);
+      return request?.deviceId === d.id;
+    });
+    const detailInitialCredential = requests.find(
+      (r) => r.deviceId === d.id && r.status === "approved" && r.credentialDeliveryReady && !r.passwordRevealedAt,
+    );
     return (
       <>
         <Link className="inline-block py-3 text-sm text-brand" to="/portal/devices">
           返回我的设备
         </Link>
         <PageHeader title={d.name} desc={d.platform + " · " + (d.fixedIp || "未配置固定 IP")} />
+        {(detailSessionCredential || detailInitialCredential) && (
+          <Banner
+            tone="warn"
+            className="mb-4"
+            title="有一次性 VPN 凭据尚未保存"
+            action={
+              <Button
+                size="sm"
+                variant="primary"
+                icon={<KeyRound className="size-3.5" />}
+                onClick={() => {
+                  const target = detailSessionCredential
+                    ? requests.find((r) => r.id === detailSessionCredential.requestId)
+                    : detailInitialCredential;
+                  if (target) setRevealRequest(target);
+                }}
+              >
+                {detailSessionCredential ? "查看一次性凭据" : "查看初始凭据"}
+              </Button>
+            }
+          >
+            请立即保存，关闭或刷新页面后无法再次查看。
+          </Banner>
+        )}
         <Card className="mb-4 p-5">
           <DescList
             items={[
               { label: "证书状态", value: <CertTag d={d} /> },
-              { label: "有效期", value: fmtDate(d.notBefore) + " 至 " + (d.notAfter ? fmtDate(d.notAfter) : "—") },
+              { label: "到期时间", value: d.notAfter ? fmtDate(d.notAfter) : "—" },
               { label: "下行合计", value: <Bytes value={history.reduce((n, c) => n + c.bytesIn, 0)} /> },
               { label: "上行合计", value: <Bytes value={history.reduce((n, c) => n + c.bytesOut, 0)} /> },
             ]}
           />
-          {credential?.exists && (
+          {credential?.exists && deviceReissuable(d) && (
             <div className="mt-4 rounded-md border border-line bg-subtle px-3 py-2.5">
               <div className="flex items-center justify-between">
                 <p className="text-sm font-medium">VPN 认证（用户名密码）</p>
@@ -182,38 +230,42 @@ export default function Devices({ id }: { id: string }) {
             </Banner>
           )}
           <div className="mt-4 flex flex-wrap gap-2">
-            <Button
-              className="min-h-11 flex-auto"
-              variant="primary"
-              disabled={!!reason}
-              onClick={() => setDownload(d)}
-              icon={<Download size={16} />}
-            >
-              下载配置
-            </Button>
-            {d.certStatus !== "revoked" && (
+            {deviceReissuable(d) && (
               <>
+                <Button
+                  className="min-h-11 flex-auto"
+                  variant="primary"
+                  disabled={!!reason || deviceUnavailable(d)}
+                  onClick={() => setDownload(d)}
+                  icon={<Download size={16} />}
+                >
+                  下载配置
+                </Button>
                 <Button className="min-h-11 flex-auto" icon={<Pencil size={16} />} onClick={() => setRename(d)}>
                   改名
                 </Button>
-                {!d.unissued &&
-                  (requests.some((r) => r.deviceId === d.id && r.status === "pending") ? (
-                    <Button className="min-h-11 flex-auto" onClick={() => navigate("/portal/devices?requests")}>
-                      查看重签进度
-                    </Button>
-                  ) : (
-                    <Button className="min-h-11 flex-auto" onClick={() => setReissue(d)}>
-                      申请重签
-                    </Button>
-                  ))}
+                {requests.some((r) => r.deviceId === d.id && (r.status === "pending" || r.displayState === "issuing")) ? (
+                  <Button className="min-h-11 flex-auto" onClick={() => navigate("/portal/requests")}>
+                    查看重签进度
+                  </Button>
+                ) : (
+                  <Button className="min-h-11 flex-auto" onClick={() => setReissue(d)}>
+                    申请重签
+                  </Button>
+                )}
               </>
+            )}
+            {deviceDeletable(d) && (
+              <Button className="min-h-11 flex-auto" variant="danger-outline" icon={<Trash2 size={16} />} disabled={deleting} onClick={() => setDeleteTarget(d)}>
+                删除设备
+              </Button>
             )}
             <Button className="min-h-11 flex-auto" disabled={full} onClick={() => setNewOpen(true)}>
               申请新增设备
             </Button>
           </div>
           {full && <p className="mt-2 text-xs text-ink-2">设备名额已满（含预占），不能新增设备。</p>}
-          <Link className="mt-3 inline-block text-sm text-brand" to="/portal/devices?requests">
+          <Link className="mt-3 inline-block text-sm text-brand" to="/portal/requests">
             查看申请进度
           </Link>
         </Card>
@@ -240,6 +292,24 @@ export default function Devices({ id }: { id: string }) {
         <ReissueDialog device={reissue} onClose={() => setReissue(null)} />
         <ResetVpnPasswordDialog device={passwordDevice} onClose={() => setPasswordDevice(null)} />
         <RevealPasswordDialog request={revealRequest} onClose={() => setRevealRequest(null)} />
+        <ConfirmDialog
+          open={!!deleteTarget}
+          spec={{
+            title: "删除设备",
+            target: deleteTarget?.name ?? "",
+            impact: [
+              "仅待审批或已拒绝的设备可删除。",
+              "设备记录将从列表隐藏，相关待审批申请会解除设备关联。",
+              "审计与历史任务仍会保留，便于管理员追溯。",
+            ],
+            interruption: "删除任务提交后由后台执行，完成前请勿重复提交。",
+            danger: true,
+            confirmLabel: "确认删除",
+          }}
+          onCancel={() => setDeleteTarget(null)}
+          onConfirm={() => deleteTarget && void doDelete(deleteTarget)}
+          busy={deleting}
+        />
       </>
     );
   }
@@ -256,6 +326,17 @@ export default function Devices({ id }: { id: string }) {
         }
       />
 
+      {(() => {
+        const pending = oneTimeCredentials.find((cr) => {
+          const request = requests.find((r) => r.id === cr.requestId);
+          return !cr.saved && request;
+        });
+        if (!pending) return null;
+        const request = requests.find((r) => r.id === pending.requestId);
+        const device = devices.find((d) => d.id === request?.deviceId);
+        if (!device) return null;
+        return <OneTimeCredentialBanner device={device} onOpen={setRevealRequest} />;
+      })()}
       {error && !stale ? (
         <Card>
           <ErrorState onRetry={() => void refresh()} />
@@ -266,15 +347,6 @@ export default function Devices({ id }: { id: string }) {
         </Card>
       ) : (
         <>
-          <div className="mb-4 flex gap-2">
-            <Button className="min-h-10" variant={progress ? "secondary" : "primary"} onClick={() => navigate("/portal/devices")}>
-              设备列表
-            </Button>
-            <Button className="min-h-10" variant={progress ? "primary" : "secondary"} onClick={() => navigate("/portal/devices?requests")}>
-              我的申请{pendingNew ? `（${pendingNew} 待审核）` : ""}
-            </Button>
-          </div>
-
           {!devices.length ? (
             <Card>
               <EmptyState
@@ -291,7 +363,19 @@ export default function Devices({ id }: { id: string }) {
             <div className="grid gap-4 sm:grid-cols-2">
               {devices.map((d) => {
                 const reason = session ? unavailable(session, d) : "";
-                const pendingReissue = requests.some((r) => r.deviceId === d.id && r.status === "pending");
+                const pendingReissue = requests.some(
+                  (r) => r.deviceId === d.id && r.kind === "reissue" && (r.status === "pending" || r.displayState === "issuing"),
+                );
+                const pendingNewRequest = requests.some(
+                  (r) => r.deviceId === d.id && r.kind === "new_device" && (r.status === "pending" || r.displayState === "issuing"),
+                );
+                const initialCredentialRequest = requests.find(
+                  (r) => r.deviceId === d.id && r.status === "approved" && r.credentialDeliveryReady && !r.passwordRevealedAt,
+                );
+                const sessionCredential = oneTimeCredentials.find((cr) => {
+                  const request = requests.find((r) => r.id === cr.requestId);
+                  return request?.deviceId === d.id;
+                });
                 return (
                   <Card key={d.id}>
                     <div className="flex items-start gap-3 p-4">
@@ -312,31 +396,57 @@ export default function Devices({ id }: { id: string }) {
                           {d.last_seen_at ? `${fmtDateTime(d.last_seen_at)}（${fmtRelative(d.last_seen_at)}）` : "从未连接"}
                         </p>
                         {reason && <div className="mt-2 text-xs text-warn">{reason} · <Contact /></div>}
-                        {pendingReissue && (
-                          <p className="mt-3 rounded-md bg-brand-soft px-2.5 py-1.5 text-xs text-brand">重签申请处理中</p>
+                        {(pendingReissue || pendingNewRequest) && (
+                          <p className="mt-3 rounded-md bg-brand-soft px-2.5 py-1.5 text-xs text-brand">
+                            申请处理中 · <Link to="/portal/requests" className="font-medium hover:underline">查看进度</Link>
+                          </p>
                         )}
                       </div>
                       <Button className="shrink-0" onClick={() => navigate("/portal/devices/" + d.id)}>
                         设备详情
                       </Button>
                     </div>
-                    {d.certStatus !== "revoked" && (
+                    {(deviceReissuable(d) || deviceDeletable(d) || sessionCredential || initialCredentialRequest) && (
                       <div className="flex flex-wrap gap-2 border-t border-line px-4 py-3">
-                        <Button size="sm" variant="primary" icon={<Download className="size-3.5" />} disabled={!!reason} className="min-h-11 flex-auto" onClick={() => setDownload(d)}>
-                          下载配置
-                        </Button>
-                        <Button size="sm" className="min-h-11 flex-auto" icon={<Pencil className="size-3.5" />} onClick={() => setRename(d)}>
-                          改名
-                        </Button>
-                        <Button
-                          size="sm"
-                          className="min-h-11 flex-auto"
-                          icon={<RefreshCcw className="size-3.5" />}
-                          disabled={d.unissued}
-                          onClick={() => (pendingReissue ? navigate("/portal/devices?requests") : setReissue(d))}
-                        >
-                          {pendingReissue ? "查看重签进度" : "申请重签"}
-                        </Button>
+                        {deviceReissuable(d) && (
+                          <>
+                            <Button size="sm" variant="primary" icon={<Download className="size-3.5" />} disabled={!!reason || deviceUnavailable(d)} className="min-h-11 flex-auto" onClick={() => setDownload(d)}>
+                              下载配置
+                            </Button>
+                            <Button size="sm" className="min-h-11 flex-auto" icon={<Pencil className="size-3.5" />} onClick={() => setRename(d)}>
+                              改名
+                            </Button>
+                            <Button
+                              size="sm"
+                              className="min-h-11 flex-auto"
+                              icon={<RefreshCcw className="size-3.5" />}
+                              onClick={() => (pendingReissue ? navigate("/portal/requests") : setReissue(d))}
+                            >
+                              {pendingReissue ? "查看重签进度" : "申请重签"}
+                            </Button>
+                          </>
+                        )}
+                        {(sessionCredential || initialCredentialRequest) && (
+                          <Button
+                            size="sm"
+                            className="min-h-11 flex-auto"
+                            variant="primary"
+                            icon={<KeyRound className="size-3.5" />}
+                            onClick={() => {
+                              const target = sessionCredential
+                                ? requests.find((r) => r.id === sessionCredential.requestId)
+                                : initialCredentialRequest;
+                              if (target) setRevealRequest(target);
+                            }}
+                          >
+                            {sessionCredential ? "查看一次性凭据" : "查看初始凭据"}
+                          </Button>
+                        )}
+                        {deviceDeletable(d) && (
+                          <Button size="sm" variant="danger-outline" className="min-h-11 flex-auto" icon={<Trash2 className="size-3.5" />} disabled={deleting} onClick={() => setDeleteTarget(d)}>
+                            删除设备
+                          </Button>
+                        )}
                       </div>
                     )}
                   </Card>
@@ -345,76 +455,6 @@ export default function Devices({ id }: { id: string }) {
             </div>
           )}
 
-          {visibleCredentials.length > 0 && (
-            <Card className="mt-5 border-warn-line">
-              <CardHeader title="一次性 VPN 凭据" desc="请立即保存：关闭或刷新后无法再次查看。" />
-              <ul className="divide-y divide-line">
-                {visibleCredentials.map((c) => (
-                  <li key={c.requestId} className="space-y-2 px-4 py-3">
-                    <p className="text-sm text-ink">
-                      {requests.find((r) => r.id === c.requestId)?.deviceName ?? "设备"} 的 VPN 认证凭据
-                    </p>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-ink-3">用户名</span>
-                      <Mono className="text-ink-2">{c.vpnUsername}</Mono>
-                      <Button size="sm" icon={copiedField === c.requestId + "-user" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />} onClick={() => void copyCredential(c.requestId + "-user", c.vpnUsername)}>
-                        复制
-                      </Button>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-xs text-ink-3">密码</span>
-                      <Mono className="text-ink-2">{c.vpnPassword}</Mono>
-                      <Button size="sm" icon={copiedField === c.requestId + "-pass" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />} onClick={() => void copyCredential(c.requestId + "-pass", c.vpnPassword)}>
-                        复制
-                      </Button>
-                    </div>
-                    <p className="text-xs text-warn">仅此一次显示，请立即保存。首次连接时请输入该用户名密码。</p>
-                    <Button size="sm" variant="ghost" onClick={() => setDismissedCredentials((xs) => [...xs, c.requestId])}>
-                      我已保存，关闭提示
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
-          {progress && (
-            <Card className="mt-5">
-              <CardHeader title="我的申请" desc="新增设备与证书重签均需管理员审核。批准后自动签发；签发成功后可读取一次性 VPN 凭据。" />
-              {requests.length === 0 ? (
-                <EmptyState compact title="暂无申请" />
-              ) : (
-                <ul className="divide-y divide-line">
-                  {requests.map((r) => (
-                    <li key={r.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
-                      <div className="min-w-0 break-all">
-                        <p className="text-sm text-ink">
-                          {r.kind === "new_device" ? "新增设备" : "证书重签"} · {r.deviceName}
-                        </p>
-                        <p className="text-xs text-ink-3">
-                          {r.reason} · 提交于 {fmtDateTime(r.createdAt)}
-                        </p>
-                        <p className="mt-1 text-xs text-ink-2">
-                          有效期 {r.validityDays} 天 · 固定 IP {r.fixedIp || "动态"} · 密码{r.vpnCredentialMode === "manual" ? "手动设置" : "自动生成"}
-                        </p>
-                      </div>
-                      <Tag tone={r.status === "pending" ? "brand" : r.status === "approved" ? "ok" : "warn"}>
-                        {{ pending: "待审核", approved: "已批准", rejected: "已拒绝", revoked: "已撤销" }[r.status] || r.status}
-                      </Tag>
-                      <div className="w-full text-xs text-ink-2">
-                        {r.platform} · {r.status === "pending" ? "等待管理员审核，未签发证书或分配 IP。" : r.status === "approved" ? "已批准，等待签发或已签发。" : "申请未通过。"}
-                        {r.status === "approved" && r.credentialDeliveryReady && !r.passwordRevealedAt && !visibleCredentials.some((c) => c.requestId === r.id) && (
-                          <Button size="sm" className="ml-2" disabled={!revealRequestPassword} onClick={() => setRevealRequest(r)}>
-                            查看一次性密码
-                          </Button>
-                        )}
-                        {r.status !== "pending" && <Contact />}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Card>
-          )}
         </>
       )}
 
@@ -423,6 +463,24 @@ export default function Devices({ id }: { id: string }) {
       <ReissueDialog device={reissue} onClose={() => setReissue(null)} />
       <NewDeviceDialog open={newOpen} onClose={() => setNewOpen(false)} />
       <ResetVpnPasswordDialog device={passwordDevice} onClose={() => setPasswordDevice(null)} />
+      <ConfirmDialog
+        open={!!deleteTarget}
+        spec={{
+          title: "删除设备",
+          target: deleteTarget?.name ?? "",
+          impact: [
+            "仅待审批或已拒绝的设备可删除。",
+            "设备记录将从列表隐藏，相关待审批申请会解除设备关联。",
+            "审计与历史任务仍会保留，便于管理员追溯。",
+          ],
+          interruption: "删除任务提交后由后台执行，完成前请勿重复提交。",
+          danger: true,
+          confirmLabel: "确认删除",
+        }}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => deleteTarget && void doDelete(deleteTarget)}
+        busy={deleting}
+      />
       <RevealPasswordDialog request={revealRequest} onClose={() => setRevealRequest(null)} />
     </>
   );

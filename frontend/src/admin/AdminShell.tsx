@@ -1,6 +1,6 @@
-import { useLayer } from "../ds/overlay";
+import { Popover, useLayer } from "../ds/overlay";
 import { useState, useEffect, type ReactNode } from "react";
-import { Bell, Menu, X, ListChecks, Palette } from "lucide-react";
+import { Bell, Menu, X, ListChecks, Palette, Inbox } from "lucide-react";
 import { adminNav } from "./nav";
 import TaskCenter from "./TaskCenter";
 import { Link, useRouter } from "../lib/router";
@@ -8,6 +8,9 @@ import { ProductName, PRODUCT_TITLE } from "../ds/brand";
 import { cx } from "../ds/cx";
 import { TERMINAL, useOps } from "../state/ops";
 import { useConfig } from "./ConfigStore";
+import { useNotifications } from "./state/notifications";
+import { notificationKind, notificationTarget } from "./state/notification-target";
+import { fmtRelative } from "../lib/format";
 import UserMenu from "../shared/UserMenu";
 import Breadcrumbs, { type Crumb } from "../ds/Breadcrumbs";
 
@@ -130,18 +133,7 @@ export default function AdminShell({ crumbs, children }: { crumbs: Crumb[]; chil
           </div>
           <div className="flex shrink-0 items-center gap-1 sm:gap-2">
             <TaskButton />
-            <Link
-              to="/admin/alerts"
-              className="relative inline-flex size-8 items-center justify-center rounded-md text-ink-2 hover:bg-unk-soft hover:text-ink"
-            >
-              <Bell className="size-4" />
-              <span className="sr-only">告警中心，{openAlerts} 条未处理</span>
-              {openAlerts > 0 && (
-                <span className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-bad px-1 text-center text-[10px] font-semibold leading-4 text-white">
-                  {openAlerts}
-                </span>
-              )}
-            </Link>
+            <NotificationBell />
             <div className="mx-1 h-5 w-px bg-line" />
             <UserMenu compact />
           </div>
@@ -176,5 +168,107 @@ function TaskButton() {
         </span>
       )}
     </button>
+  );
+}
+
+function NotificationBell() {
+  const { navigate } = useRouter();
+  const { items, unreadCount, markRead, markAllRead } = useNotifications();
+  const { openOp } = useOps();
+  const [open, setOpen] = useState(false);
+  const recent = items.slice(0, 8);
+  const openNotification = async (item: (typeof items)[number]) => {
+    setOpen(false);
+    if (!item.read_at) await markRead(item.key);
+    if (notificationKind(item.type) === "operation") {
+      openOp(item.key.split(":")[1] ?? "");
+      return;
+    }
+    const target = notificationTarget(item);
+    if (target) navigate(target);
+  };
+  return (
+    <div className="relative">
+      <button
+        onClick={() => setOpen((o) => !o)}
+        aria-label={"消息通知" + (unreadCount > 0 ? "，" + unreadCount + " 条未读" : "")}
+        aria-expanded={open}
+        className="relative inline-flex size-8 items-center justify-center rounded-md text-ink-2 hover:bg-unk-soft hover:text-ink"
+      >
+        <Bell className="size-4" />
+        {unreadCount > 0 && (
+          <span className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-bad px-1 text-center text-[10px] font-semibold leading-4 text-white">
+            {unreadCount > 99 ? "99+" : unreadCount}
+          </span>
+        )}
+      </button>
+      <Popover open={open} onClose={() => setOpen(false)} className="right-0 w-[360px] max-w-[calc(100vw-2rem)]">
+        <div className="flex items-center justify-between border-b border-line px-3 py-2">
+          <p className="text-sm font-medium text-ink">消息通知</p>
+          {unreadCount > 0 && (
+            <button
+              className="text-xs text-brand hover:underline"
+              onClick={() => {
+                void markAllRead();
+              }}
+            >
+              全部已读
+            </button>
+          )}
+        </div>
+        <div className="max-h-[360px] overflow-y-auto py-1">
+          {recent.length === 0 ? (
+            <div className="flex flex-col items-center gap-1.5 px-3 py-8 text-center">
+              <Inbox className="size-5 text-ink-3" />
+              <p className="text-sm text-ink-2">暂无通知</p>
+              <p className="text-xs text-ink-3">待审批申请、未处理告警与需关注任务会显示在这里</p>
+            </div>
+          ) : (
+            recent.map((item) => {
+              const kind = notificationKind(item.type);
+              const unread = !item.read_at;
+              return (
+                <button
+                  key={item.key}
+                  onClick={() => void openNotification(item)}
+                  className="flex w-full items-start gap-2.5 rounded-md px-3 py-2 text-left hover:bg-subtle"
+                >
+                  <span
+                    className={cx(
+                      "mt-1.5 size-2 shrink-0 rounded-full",
+                      unread ? "bg-bad" : "bg-line",
+                    )}
+                    aria-hidden
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center gap-1.5">
+                      <span className={cx("truncate text-[13px]", unread ? "font-medium text-ink" : "text-ink-2")}>
+                        {item.title}
+                      </span>
+                      <span className="shrink-0 rounded bg-unk-soft px-1 text-[10.5px] leading-4 text-ink-3">
+                        {kind === "device_request" ? "申请" : kind === "alert" ? "告警" : "任务"}
+                      </span>
+                    </span>
+                    <span className="mt-0.5 block truncate text-xs text-ink-3">{item.summary}</span>
+                    <span className="mt-0.5 block text-[11px] text-ink-3">{fmtRelative(item.created_at)}</span>
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+        <div className="border-t border-line pt-1">
+          <button
+            className="flex w-full items-center justify-center gap-1 rounded-md px-3 py-2 text-sm text-brand hover:bg-subtle"
+            onClick={() => {
+              setOpen(false);
+              navigate("/admin/notifications");
+            }}
+          >
+            查看全部通知
+          </button>
+        </div>
+      </Popover>
+    </div>
   );
 }

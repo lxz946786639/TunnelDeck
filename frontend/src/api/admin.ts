@@ -108,12 +108,19 @@ export function watchOperation(id: string, onUpdate: (operation: ApiOperation) =
   return () => { stopped = true; if (timer) clearTimeout(timer) }
 }
 
-import type { ApiSession, ApiTrafficSummary, ApiTrafficPoint, ApiTrafficRank, ApiAlert, ApiBackupRecord, ApiNetworkDefaults, ApiHostProbeResult, ApiPoolUsage, ApiPolicyRevision, ApiClientPackage, ApiDiagnostic, ApiLogEntry } from "./types"
+import type { ApiSession, ApiTrafficSummary, ApiTrafficPoint, ApiTrafficRank, ApiAlert, ApiNotification, ApiBackupRecord, ApiNetworkDefaults, ApiHostProbeResult, ApiPoolUsage, ApiPolicyRevision, ApiClientPackage, ApiDiagnostic, ApiLogEntry } from "./types"
 
 export const listSessions = () => apiFetch<{ items: ApiSession[]; next_cursor?: string }>("/sessions/active")
 export const listSessionHistory = () => apiFetch<{ items: ApiSession[]; next_cursor?: string }>("/sessions")
 export const trafficSummary = (window = "day") => apiFetch<{ summary: ApiTrafficSummary }>("/traffic/summary?window=" + window)
 export const listAlerts = (state = "") => apiFetch<{ items: ApiAlert[]; next_cursor?: string }>("/alerts" + (state ? "?state=" + state : ""))
+export const listNotifications = () =>
+  apiFetch<{ items: ApiNotification[]; unread_count: number }>("/notifications")
+export const markNotificationsRead = (key?: string) =>
+  apiFetch<{ ok: boolean }>("/notifications/read", {
+    method: "POST",
+    body: JSON.stringify(key ? { key } : { all: true }),
+  })
 export const ackAlert = (id: string) => apiFetch<{ ok: boolean }>(`/alerts/${id}/ack`, { method: "POST" })
 export const resolveAlert = (id: string, note = "") => apiFetch<{ ok: boolean }>(`/alerts/${id}/resolve`, { method: "POST", body: JSON.stringify({ note }) })
 export const listBackups = () => apiFetch<{ items: ApiBackupRecord[]; next_cursor?: string }>("/backups")
