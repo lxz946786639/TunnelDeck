@@ -63,7 +63,12 @@ func (w *ExpiryWorker) RunOnce(ctx context.Context) error {
 		return err
 	}
 	for _, cn := range cns {
-		if _, _, err := w.Store.UpsertAlert(ctx, "certificate.expiring", "warning", "certificate-expiring:"+cn, "certificate", nil, map[string]any{"common_name": cn, "days": w.Warning}); err != nil {
+		if _, _, err := w.Store.UpsertAlert(ctx, "certificate.expiring", "warning", CertExpiringFingerprintPrefix+cn, "certificate", nil,
+			"证书即将到期",
+			fmt.Sprintf("证书「%s」将在约 %d 天内到期，请尽快续期或重新签发。", cn, w.Warning),
+			map[string]any{"label": "前往设备与证书", "to": "/admin/devices?cert=1"},
+			map[string]any{"common_name": cn, "days": w.Warning},
+		); err != nil {
 			return err
 		}
 	}

@@ -242,10 +242,9 @@ export default function Dashboard() {
     >
       <Tag tone={levelMeta(a.level).tone}>{levelMeta(a.level).label}</Tag>
       <div className="text-sm">
-        {a.code}
+        {a.title || a.code}
         <p className="mt-1 text-xs text-ink-3">
-          {a.target_type}
-          {a.target_id ? " · " + a.target_id : ""} · {fmtDateTime(a.created_at)}
+          {a.summary || a.target_type} · {fmtRelative(a.last_seen_at)}
         </p>
       </div>
     </Link>
