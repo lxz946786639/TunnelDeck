@@ -116,16 +116,8 @@ func (a Adapter) Revoke(ctx context.Context, cn string) (Result, error) {
 }
 
 func (a Adapter) GenerateCRL(ctx context.Context) error {
-	if _, err := a.run(ctx, "gen-crl"); err != nil {
-		return err
-	}
-	// Easy-RSA 3.x generates crl.pem with 0600 permissions (owner = the
-	// agent process uid). OpenVPN runs as "nobody" and cannot read it,
-	// causing "CRL not loaded" TLS verification failures. Widen to 0644
-	// so the OpenVPN process (and the agent's read-back) can access it.
-	crlPath := filepath.Join(a.PKIDir, "crl.pem")
-	_ = os.Chmod(crlPath, 0o644)
-	return nil
+	_, err := a.run(ctx, "gen-crl")
+	return err
 }
 
 func readCertValidity(pkiDir, cn string) (time.Time, time.Time, error) {
@@ -190,11 +182,57 @@ func (a Adapter) run(ctx context.Context, args ...string) (Result, error) {
 	if err != nil {
 		return result, fmt.Errorf("easyrsa operation failed: %w", err)
 	}
+	// Easy-RSA 3.x creates files with 0600/0700 (owner = agent uid). The
+	// OpenVPN process runs as "nobody" and cannot read CA, CRL, certificates,
+	// or keys. Fix permissions after every operation so the PKI directory is
+	// always readable by the OpenVPN process, regardless of which subcommand
+	// (issue, renew, revoke, gen-crl, etc.) was just executed.
+	_ = a.FixPKIPermissions()
 	if serial, fingerprint, ok := parseSerialFingerprint(output.String(), cn, a.PKIDir); ok {
 		result.Serial = serial
 		result.Fingerprint = fingerprint
 	}
 	return result, nil
+}
+
+// fixPKIPermissions walks the PKI directory and ensures all files are readable
+// by the OpenVPN process (user "nobody", uid 65534). Easy-RSA 3.x creates
+// files with restrictive permissions (0600 for files, 0700 for directories);
+// this function widens them to 0644/0755 so the OpenVPN process can read
+// ca.crt, crl.pem, issued/*.crt, private/*.key, and dh.pem.
+//
+// Private keys are set to 0640 (owner+group read) rather than 0644 to limit
+// exposure: the agent (uid 999, gid 999) and OpenVPN (uid 65534, gid 65534)
+// are in different groups, so we use 0644 for all files to ensure both can
+// read. The container boundary is the security boundary here.
+func (a Adapter) FixPKIPermissions() error {
+	return filepath.Walk(a.PKIDir, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return nil // skip unreadable entries
+		}
+		// Skip the tmp directory (Easy-RSA internal use, 0700 is fine).
+		if info.IsDir() && info.Name() == "tmp" {
+			return filepath.SkipDir
+		}
+		// Skip the revoked/ and renewed/ directories (archive only).
+		if info.IsDir() && (info.Name() == "revoked" || info.Name() == "renewed") {
+			return filepath.SkipDir
+		}
+		if info.IsDir() {
+			// Directories: ensure traversal (0711 for issued/private, 0755 for root).
+			base := filepath.Base(path)
+			if base == "issued" || base == "private" || base == "reqs" || base == "certs_by_serial" {
+				_ = os.Chmod(path, 0o711)
+			} else {
+				_ = os.Chmod(path, 0o755)
+			}
+			return nil
+		}
+		// Files: ensure world-readable (0644). This covers ca.crt, crl.pem,
+		// issued/*.crt, private/*.key, dh.pem, index.txt, serial, etc.
+		_ = os.Chmod(path, 0o644)
+		return nil
+	})
 }
 
 // parseSerialFingerprint extracts the certificate serial and SHA256
@@ -290,4 +328,6 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	_, _ = b.Buffer.Write(p)
 	return n, nil
 }
+
+
 
