@@ -21,6 +21,7 @@ import { ConfirmDialog, Drawer, Modal } from "../../ds/overlay";
 import { DataTable, FilterBar } from "../../ds/table";
 import { fmtDateTime } from "../../lib/format";
 import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
+import { useRouter } from "../../lib/router";
 import IssueWizard, { type IssuePreset } from "../IssueWizard";
 import { PolicyAdjust, PolicyHistory } from "../PolicyForm";
 import {
@@ -99,7 +100,7 @@ export default function Devices() {
   const [tab, setTab] = useState<"devices" | "requests">("devices");
   const [q, setQ] = useState("");
   const [platform, setPlatform] = useState("");
-  const [state, setState] = useState("");
+  const [certOnly, setCertOnly] = useState(false);
   const [detail, show] = useState<Asset>();
   const [policyOpen, setPolicyOpen] = useState<Asset>();
   const [policyData, setPolicyData] = useState<{ active?: ApiPolicyRevision; revisions: ApiPolicyRevision[] } | null>(null);
@@ -159,6 +160,15 @@ export default function Devices() {
     if (tab === "requests") void loadRequests();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
+  // ?cert=1 deep link from the alert center: focus the device list on
+  // certificates that are about to expire.
+  const certParam = new URLSearchParams(useRouter().path.split("?")[1] ?? "").get("cert") || "";
+  useEffect(() => {
+    if (!certParam) return;
+    setTab("devices");
+    setCertOnly(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [certParam]);
 
   const openPolicy = async (d: Asset) => {
     setPolicyData(null);
@@ -565,7 +575,7 @@ export default function Devices() {
     (d) =>
       (!q || (d.name + d.certCN + d.certSerial + d.memo).toLowerCase().includes(q.trim().toLowerCase())) &&
       (!platform || d.platform === platform) &&
-      (!state || deviceState(d) === state),
+      (!certOnly || expiring(d))),
   );
   const pendingRequests = requests.filter((r) => r.state === "pending");
 
@@ -603,13 +613,15 @@ export default function Devices() {
           <FilterBar>
             <SearchInput className="w-56" placeholder="搜索设备 / CN / 序列号" value={q} onChange={setQ} />
             <Filter label="全部平台" value={platform} set={setPlatform} options={platforms} />
-            <Filter
-              label="全部状态"
-              value={state}
-              set={setState}
-              options={["已登记", "待配置", "已停用", "异常"]}
-            />
-            <Button variant="ghost" onClick={() => { setQ(""); setPlatform(""); setState(""); }}>
+            {certOnly && (
+              <button
+                className="inline-flex h-9 items-center gap-1 rounded-md border border-warn-line bg-warn-soft px-2 text-sm text-warn"
+                onClick={() => setCertOnly(false)}
+              >
+                仅看证书到期 ✕
+              </button>
+            )}
+            <Button variant="ghost" onClick={() => { setQ(""); setPlatform(""); setCertOnly(false); }}>
               重置
             </Button>
           </FilterBar>

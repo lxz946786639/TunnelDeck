@@ -8,7 +8,7 @@ import { Tag, severityMeta, type Severity } from "../../ds/status";
 import { Banner } from "../../ds/feedback";
 import { DataTable, FilterBar } from "../../ds/table";
 import { useOps } from "../../state/ops";
-import { fmtDateTime, TZ_LABEL } from "../../lib/format";
+import { fmtDateTime, fmtRelative, TZ_LABEL } from "../../lib/format";
 import type { ApiAlert } from "../../api/types";
 
 const stateLabels: Record<string, string> = {
@@ -46,7 +46,7 @@ export default function Alerts() {
     (a) =>
       (!level || a.level === level) &&
       (!state || a.state === state) &&
-      (a.code + (a.target_id || "") + JSON.stringify(a.detail ?? {}))
+      (a.title + a.summary + a.code)
         .toLowerCase()
         .includes(q.trim().toLowerCase()),
   );
@@ -130,7 +130,7 @@ export default function Alerts() {
       )}
       <Card>
         <FilterBar>
-          <SearchInput placeholder="搜索编码、对象或详情" value={q} onChange={setQ} />
+          <SearchInput placeholder="搜索告警内容" value={q} onChange={setQ} />
           <select
             className="h-9 rounded-md border border-line bg-surface px-2 text-sm"
             value={level}
@@ -177,15 +177,16 @@ export default function Alerts() {
               },
             },
             {
-              key: "code",
-              title: "告警 / 对象",
+              key: "title",
+              title: "告警",
               render: (x) => (
                 <button className="text-left font-medium hover:text-brand">
-                  {x.code}
-                  <span className="block text-xs font-normal text-ink-3">
-                    {x.target_type}
-                    {x.target_id ? " · " + x.target_id : ""}
-                  </span>
+                  {x.title || x.code}
+                  {x.summary && (
+                    <span className="block max-w-[38ch] truncate text-xs font-normal text-ink-3">
+                      {x.summary}
+                    </span>
+                  )}
                 </button>
               ),
             },
@@ -206,7 +207,7 @@ export default function Alerts() {
               sortValue: (x) => x.last_seen_at,
               render: (x) => fmtDateTime(x.last_seen_at),
             },
-            { key: "count", title: "次数", sortValue: (x) => x.count },
+            { key: "count", title: "检测命中", sortValue: (x) => x.count },
             {
               key: "op",
               title: "操作",
@@ -222,7 +223,7 @@ export default function Alerts() {
         <Drawer
           open={!openedId}
           onClose={() => (initialId ? navigate("/admin/alerts") : show(""))}
-          title={a.code}
+          title={a.title || a.code}
           subtitle={
             <div className="flex gap-2">
               <Tag tone={levelMeta(a.level).tone}>{levelMeta(a.level).label}</Tag>
@@ -245,26 +246,30 @@ export default function Alerts() {
           }
         >
           <div className="space-y-5">
+            <p className="text-sm leading-6 text-ink">{a.summary || "（无摘要）"}</p>
+            {a.action && (
+              <Link to={a.action.to} className="inline-flex">
+                <Button variant="primary" size="sm">{a.action.label}</Button>
+              </Link>
+            )}
             <DescList
               cols={1}
               items={[
-                { label: "告警编码", value: a.code },
+                { label: "告警编码", value: <span className="font-mono text-xs">{a.code}</span> },
                 { label: "级别", value: levelMeta(a.level).label },
                 { label: "状态", value: stateLabels[a.state] ?? a.state },
-                { label: "对象", value: (a.target_type || "—") + (a.target_id ? " · " + a.target_id : "") },
-                { label: "指纹", value: a.fingerprint },
-                { label: "累计次数", value: String(a.count) },
+                { label: "检测命中", value: String(a.count) + " 次" },
                 { label: "首次检测", value: fmtDateTime(a.created_at, true) },
-                { label: "最近检测", value: fmtDateTime(a.last_seen_at, true) },
+                { label: "最近检测", value: fmtDateTime(a.last_seen_at, true) + "（" + fmtRelative(a.last_seen_at) + "）" },
               ]}
             />
             {a.detail && Object.keys(a.detail).length > 0 && (
-              <div>
-                <h3 className="mb-2 text-sm font-semibold">详情</h3>
-                <pre className="overflow-x-auto rounded-md border border-line bg-subtle p-3 text-xs">
+              <details className="text-xs">
+                <summary className="cursor-pointer text-ink-2">技术详情</summary>
+                <pre className="mt-2 overflow-x-auto rounded-md border border-line bg-subtle p-3 text-xs">
                   {JSON.stringify(a.detail, null, 2)}
                 </pre>
-              </div>
+              </details>
             )}
             {a.state !== "resolved" && (
               <Field label="解决备注（可选）">

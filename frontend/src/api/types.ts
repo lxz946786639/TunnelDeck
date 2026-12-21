@@ -131,6 +131,9 @@ export type ApiAlert = {
   fingerprint: string
   target_type: string
   target_id?: string
+  title: string
+  summary: string
+  action?: { label: string; to: string }
   detail?: Record<string, unknown>
   state: string
   count: number
