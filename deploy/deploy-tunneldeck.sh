@@ -89,7 +89,11 @@ sync_files() {
       [ -f "$repo_root/$f" ] && cp -f "$repo_root/$f" "$DEPLOY_DIR/$f"
     done
     [ -d "$repo_root/deploy/hooks" ] && cp -rf "$repo_root/deploy/hooks/." "$DEPLOY_DIR/deploy/hooks/"
-    [ -f "$repo_root/deploy/conf/server.conf" ] && cp -f "$repo_root/deploy/conf/server.conf" "$DEPLOY_DIR/conf/server.conf"
+    if [ -f "$repo_root/deploy/conf/server.conf" ]; then
+      # 目标是文件而非目录；若已存在为目录（历史遗留）先移除，避免 cp 把文件塞进目录里
+      if [ -d "$DEPLOY_DIR/conf/server.conf" ]; then rm -rf "$DEPLOY_DIR/conf/server.conf"; fi
+      cp -f "$repo_root/deploy/conf/server.conf" "$DEPLOY_DIR/conf/server.conf"
+    fi
     [ -d "$repo_root/migrations" ] && cp -rf "$repo_root/migrations/." "$DEPLOY_DIR/migrations/"
     for d in cmd internal; do
       [ -d "$repo_root/$d" ] && cp -rf "$repo_root/$d/." "$DEPLOY_DIR/$d/"

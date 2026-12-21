@@ -23,6 +23,16 @@ mkdir -p "$CONTROL_DIR" 2>/dev/null || true
 # Listing remains denied to other users.
 chmod 711 "$CONTROL_DIR" 2>/dev/null || true
 
+# OpenVPN 日志：进程以 root 启动时创建（0600），降权后 nobody 追加写入；
+# 但 agent（uid 999）只读挂载同一卷读取日志，必须保证 other 可读。
+# 预创建并放宽权限，log-append 追加已有文件不会重置权限位。
+OPENVPN_LOG_DIR="/var/log/openvpn"
+mkdir -p "$OPENVPN_LOG_DIR" 2>/dev/null || true
+for log in "$OPENVPN_LOG_DIR/openvpn.log" "$OPENVPN_LOG_DIR/openvpn-status.log"; do
+    [ -f "$log" ] || touch "$log" 2>/dev/null || true
+    chmod 666 "$log" 2>/dev/null || true
+done
+
 # tls-crypt 静态密钥：首次启动自动生成。agent（非 root）挂载同一 PKI 卷
 # 读取该文件嵌入客户端 .ovpn，因此必须保证 other 可读（0644）。
 TLSCRUIT_KEY="/etc/openvpn/pki/tls-crypt.key"
