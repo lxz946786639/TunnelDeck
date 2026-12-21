@@ -203,7 +203,7 @@ export const trafficRanks = (window = "day") =>
 export const listLogs = (source = "openvpn", limit = 200, after = "") => {
   const query = new URLSearchParams({ source, limit: String(limit) })
   if (after) query.set("after", after)
-  return apiFetch<{ items: ApiLogEntry[]; next_cursor?: string; truncated?: boolean; redacted?: boolean }>("/logs?" + query.toString())
+  return apiFetch<{ items: ApiLogEntry[]; next_cursor?: string; truncated?: boolean; redacted?: boolean }>("/logs?" + query.toString()).then((result) => ({ ...result, items: result.items ?? [] }))
 }
 
 export const runDiagnostic = (check: string) =>

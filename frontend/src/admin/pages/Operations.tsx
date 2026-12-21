@@ -132,7 +132,7 @@ function Logs() {
     setLoading(true);
     try {
       const result = await listLogs(source, 200);
-      setEntries(result.items);
+      setEntries(result.items ?? []);
       setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "日志读取失败");
