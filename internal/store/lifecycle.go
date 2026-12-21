@@ -27,6 +27,17 @@ func (s *Store) MarkCertificateRevoked(ctx context.Context, cn string) error {
 		UPDATE device_vpn_credentials SET enabled = false, updated_at = now()
 		WHERE device_id = (SELECT device_id FROM certificates WHERE common_name = $1
 			ORDER BY issued_at DESC LIMIT 1)`, cn)
+	if err != nil {
+		return err
+	}
+	// The device itself must be disabled as well: the portal derives its
+	// status from the latest certificate row, and a still-active device row
+	// would otherwise keep offering downloads and password changes for a
+	// certificate that is no longer usable.
+	_, err = s.DB.ExecContext(ctx, `
+		UPDATE devices SET state = 'disabled', disabled_at = now(), config_ready = false, current_cn = NULL
+		WHERE id = (SELECT device_id FROM certificates WHERE common_name = $1
+			ORDER BY issued_at DESC LIMIT 1)`, cn)
 	return err
 }
 
@@ -122,12 +133,26 @@ func (s *Store) FindLatestCertificateByDevice(ctx context.Context, deviceID uuid
 // allocations are intentionally left untouched: deleting a device must not
 // silently release a fixed address that another system may still reference.
 func (s *Store) SoftDeleteDevice(ctx context.Context, deviceID uuid.UUID) error {
-	_, err := s.DB.ExecContext(ctx, `
-		UPDATE devices SET deleted_at = now(), disabled_at = now(), config_ready = false,
-			state = 'disabled', current_cn = NULL
-		WHERE id = $1 AND deleted_at IS NULL`, deviceID)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	return s.DisableVpnCredentialsForDevice(ctx, deviceID)
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE device_requests SET device_id = NULL
+		WHERE device_id = $1 AND state = 'pending'`, deviceID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE devices SET deleted_at = now(), disabled_at = now(), config_ready = false,
+			state = 'disabled', current_cn = NULL
+		WHERE id = $1 AND deleted_at IS NULL`, deviceID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE device_vpn_credentials SET enabled = false, updated_at = now()
+		WHERE device_id = $1`, deviceID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

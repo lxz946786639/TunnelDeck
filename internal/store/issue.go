@@ -199,12 +199,23 @@ func (s *Store) MarkCertificateConfigReady(ctx context.Context, certificateID uu
 }
 
 // SetDeviceConfigReady updates the device config_ready flag and optional CN.
+// Enabling a ready configuration also reactivates the device: a device that was
+// disabled by a revoked certificate becomes usable again as soon as a new
+// certificate is issued for it.
 func (s *Store) SetDeviceConfigReady(ctx context.Context, deviceID uuid.UUID, ready bool, cn string) error {
 	if cn == "" {
-		_, err := s.DB.ExecContext(ctx, "UPDATE devices SET config_ready = $2 WHERE id = $1", deviceID, ready)
+		_, err := s.DB.ExecContext(ctx, `
+			UPDATE devices SET config_ready = $2,
+				state = CASE WHEN $2 THEN 'active' ELSE state END,
+				disabled_at = CASE WHEN $2 THEN NULL ELSE disabled_at END
+			WHERE id = $1`, deviceID, ready)
 		return err
 	}
-	_, err := s.DB.ExecContext(ctx, "UPDATE devices SET config_ready = $2, current_cn = $3 WHERE id = $1", deviceID, ready, cn)
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE devices SET config_ready = $2, current_cn = $3,
+			state = CASE WHEN $2 THEN 'active' ELSE state END,
+			disabled_at = CASE WHEN $2 THEN NULL ELSE disabled_at END
+		WHERE id = $1`, deviceID, ready, cn)
 	return err
 }
 

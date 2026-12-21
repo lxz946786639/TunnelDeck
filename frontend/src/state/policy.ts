@@ -191,8 +191,32 @@ function allowedDnsContains(allowedRaw: string, address: string) {
   const addrNum = octets(address);
   return !!cidr && addrNum !== null && addrNum >= cidr.start && addrNum < cidr.end;
 }
-export const normalize = (list: string[]) =>
-  [...new Set(list.map(canonical))].sort((a, b) => parseCidr(a)!.start - parseCidr(b)!.start);
+/** 数值排序键：CIDR 用网络地址；纯 IPv4 地址按数值处理，解析失败返回 NaN。 */
+const numericStart = (v: string) => {
+  const c = parseCidr(v);
+  if (c) return c.start;
+  const n = octets(v);
+  return n === null ? Number.NaN : n;
+};
+export const normalize = (list: string[]) => {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of list) {
+    const v = canonical(raw);
+    if (!seen.has(v)) {
+      seen.add(v);
+      out.push(v);
+    }
+  }
+  return out.sort((a, b) => {
+    const ka = numericStart(a),
+      kb = numericStart(b);
+    if (!Number.isNaN(ka) && !Number.isNaN(kb)) return ka - kb;
+    if (Number.isNaN(ka)) return 1;
+    if (Number.isNaN(kb)) return -1;
+    return a.localeCompare(b);
+  });
+};
 
 /** 由服务端网络默认值推导签发继承快照。 */
 export function defaultsFrom(defaults: ApiNetworkDefaults | null): Defaults {

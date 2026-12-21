@@ -1,10 +1,19 @@
 import { apiFetch } from "./client"
-import type { ApiDevice, ApiSession, ApiTrafficSummary, ApiDeviceRequest, ApiVpnCredential, ApiOneTimeCredential } from "./types"
+import type { ApiDevice, ApiSession, ApiTrafficSummary, ApiDeviceRequest, ApiVpnCredential, ApiOneTimeCredential, ApiAuditEvent, ApiOperation } from "./types"
 
 export const myDevices = () => apiFetch<{ items: ApiDevice[]; next_cursor?: string }>("/me/devices")
 export const mySessions = () => apiFetch<{ items: ApiSession[]; next_cursor?: string }>("/me/sessions")
 export const myTraffic = (window = "day") => apiFetch<{ summary: ApiTrafficSummary }>("/me/traffic?window=" + window)
 export const myDeviceRequests = () => apiFetch<{ items: ApiDeviceRequest[]; next_cursor?: string }>("/me/device-requests")
+
+// 申请详情 + 处理记录：安全字段子集、审计轨迹与签发任务时间线。
+export type ApiDeviceRequestDetail = {
+  request: Omit<ApiDeviceRequest, "policy" | "credential_delivery_ready" | "reviewed_by" | "user_id">
+  audits: ApiAuditEvent[]
+  operations: ApiOperation[]
+}
+export const myDeviceRequestDetail = (requestId: string) =>
+  apiFetch<ApiDeviceRequestDetail>("/me/device-requests/" + requestId)
 
 export type SubmitDeviceRequestInput = {
   kind: string
@@ -23,9 +32,8 @@ export const submitDeviceRequest = (input: SubmitDeviceRequestInput) =>
   apiFetch<{ request: ApiDeviceRequest }>("/me/device-requests", { method: "POST", body: JSON.stringify(input) })
 export type ApiDeviceCertificate = {
   id: string
-  common_name: string
+  common_name?: string
   serial: string
-  fingerprint: string
   state: string
   not_before?: string
   not_after?: string
@@ -37,6 +45,9 @@ export const myDeviceCertificates = (deviceId: string) =>
   apiFetch<{ items: ApiDeviceCertificate[]; next_cursor?: string }>("/me/devices/" + deviceId + "/certificates")
 export const renameMyDevice = (deviceId: string, name: string) =>
   apiFetch<{ ok: boolean }>(`/me/devices/${deviceId}/rename`, { method: "POST", body: JSON.stringify({ name }) })
+
+export const deleteMyDevice = (deviceId: string) =>
+  apiFetch<{ operation_id: string }>(`/me/devices/${deviceId}/delete`, { method: "POST" })
 
 
 export const myDeviceVpnCredential = (deviceId: string) =>

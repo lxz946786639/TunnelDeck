@@ -1,8 +1,7 @@
 import { useRouter } from "../lib/router";
-import { unavailable } from "./portalApi";
 import Contact from "./Contact";
 import { useState, useEffect } from "react";
-import { Download, Plus, Trash2 } from "lucide-react";
+import { Check, Copy, Download, KeyRound, Plus, Trash2 } from "lucide-react";
 import { Button, Checkbox, DescList, Field, Input, Mono, Select, Textarea } from "../ds/primitives";
 import { Tag } from "../ds/status";
 import { Modal, useToast } from "../ds/overlay";
@@ -288,20 +287,41 @@ export function ResetVpnPasswordDialog({ device, onClose }: { device: PortalDevi
   );
 }
 
+/**
+ * 一次性 VPN 凭据弹窗（两阶段）：
+ * 阶段一「确认读取」说明一次性语义；点击读取后切换到阶段二「凭据展示」，
+ * 用户名/密码分行展示并各自提供复制按钮。凭据仅保留在本会话内存中，
+ * 用户确认保存后（markCredentialSaved）顶部提示条消失。
+ */
 export function RevealPasswordDialog({ request, onClose }: { request: PortalRequest | null; onClose: () => void }) {
-  const { revealRequestPassword } = usePortal();
+  const { revealRequestPassword, oneTimeCredentials, markCredentialSaved } = usePortal();
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const [phase, setPhase] = useState<"confirm" | "show">("confirm");
+  const [copiedField, setCopiedField] = useState<string>();
+  const credential = request ? oneTimeCredentials.find((c) => c.requestId === request.id) : undefined;
   useEffect(() => {
     setBusy(false);
+    setCopiedField(undefined);
+    setPhase(credential ? "show" : "confirm");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request]);
+  const showCredential = phase === "show" && !!credential;
+  const copy = async (field: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      window.setTimeout(() => setCopiedField((cur) => (cur === field ? undefined : cur)), 1500);
+    } catch {
+      /* 剪贴板不可用时忽略 */
+    }
+  };
   const reveal = async () => {
     if (!request || busy) return;
     setBusy(true);
     try {
       await revealRequestPassword(request.id);
-      onClose();
-      toast({ tone: "ok", title: "密码已读取", desc: "请在页面上方的凭据提示中保存；关闭后无法再次查看。" });
+      setPhase("show");
     } catch (cause) {
       toast({ tone: "bad", title: "读取失败", desc: cause instanceof Error ? cause.message : "" });
     } finally {
@@ -312,18 +332,84 @@ export function RevealPasswordDialog({ request, onClose }: { request: PortalRequ
     <Modal
       open={!!request}
       onClose={onClose}
-      title="查看一次性 VPN 密码"
-      desc="密码仅可读取一次，请立即保存。"
-      width={440}
-      footer={<Button onClick={onClose}>关闭</Button>}
+      title={showCredential ? "一次性 VPN 凭据" : "查看一次性 VPN 凭据"}
+      desc={showCredential ? "请立即保存：关闭或刷新后无法再次查看。" : "凭据仅可读取一次，请立即保存。"}
+      width={480}
+      footer={
+        showCredential ? (
+          <>
+            <Button onClick={onClose}>关闭</Button>
+            <Button variant="primary" onClick={() => { markCredentialSaved(request!.id); onClose(); }}>
+              我已保存，关闭
+            </Button>
+          </>
+        ) : (
+          <Button onClick={onClose}>取消</Button>
+        )
+      }
     >
-      {request && (
+      {request && !showCredential && (
         <div className="space-y-4">
-          <Banner tone="warn">读取后密码会显示在页面上方的凭据提示中，且仅显示本次会话。忘记了可在设备页面修改 VPN 密码。</Banner>
-          <Button variant="primary" loading={busy} disabled={busy} onClick={() => void reveal()}>读取并显示密码</Button>
+          <Banner tone="warn">
+            读取后凭据仅在本次会话中显示一次，关闭或刷新页面后无法再次查看。首次连接 VPN 时请输入该用户名和密码；忘记密码可在设备详情页修改。
+          </Banner>
+          <Button variant="primary" loading={busy} disabled={busy} onClick={() => void reveal()}>
+            读取并显示凭据
+          </Button>
+        </div>
+      )}
+      {showCredential && credential && (
+        <div className="space-y-4">
+          <Banner tone="warn">仅此一次显示，请立即保存。首次连接时请输入该用户名密码。</Banner>
+          <div className="space-y-3 rounded-md border border-line bg-subtle px-4 py-3">
+            <p className="text-sm font-medium text-ink">{(request?.deviceName || credential.vpnUsername || "设备")} 的 VPN 认证凭据</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="w-12 shrink-0 text-xs text-ink-3">用户名</span>
+              <Mono className="min-w-0 flex-1 break-all text-ink-2">{credential.vpnUsername}</Mono>
+              <Button size="sm" icon={copiedField === "user" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />} onClick={() => void copy("user", credential.vpnUsername)}>
+                复制
+              </Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="w-12 shrink-0 text-xs text-ink-3">密码</span>
+              <Mono className="min-w-0 flex-1 break-all text-ink-2">{credential.vpnPassword}</Mono>
+              <Button size="sm" icon={copiedField === "pass" ? <Check className="size-3.5" /> : <Copy className="size-3.5" />} onClick={() => void copy("pass", credential.vpnPassword)}>
+                复制
+              </Button>
+            </div>
+          </div>
         </div>
       )}
     </Modal>
+  );
+}
+
+/**
+ * 设备列表/详情页顶部的凭据提示条：存在尚未确认保存的本会话凭据时显示，
+ * 点击重新打开凭据弹窗，避免误关导致密码丢失。
+ */
+export function OneTimeCredentialBanner({ device, onOpen }: { device: PortalDevice; onOpen: (request: PortalRequest) => void }) {
+  const { requests, oneTimeCredentials } = usePortal();
+  const pending = oneTimeCredentials.filter((c) => {
+    const request = requests.find((r) => r.id === c.requestId);
+    return !c.saved && request?.deviceId === device.id;
+  });
+  if (!pending.length) return null;
+  const first = pending[0];
+  const request = requests.find((r) => r.id === first.requestId);
+  return (
+    <Banner
+      tone="warn"
+      className="mb-4"
+      title="有一次性 VPN 凭据尚未保存"
+      action={
+        <Button size="sm" variant="primary" icon={<KeyRound className="size-3.5" />} onClick={() => onOpen(request ?? ({ id: first.requestId, deviceName: device.name } as PortalRequest))}>
+          查看凭据
+        </Button>
+      }
+    >
+      请立即保存，关闭或刷新页面后无法再次查看。
+    </Banner>
   );
 }
 
@@ -367,7 +453,7 @@ export function NewDeviceDialog({ open, onClose }: { open: boolean; onClose: () 
         requested_route_cidrs: config.requestedRoutes.map((route) => route.trim()).filter(Boolean),
       });
       onClose();
-      toast({ tone: "ok", title: "申请已提交", desc: "管理员将统一核实全部配置，批准并签发后可在申请中一次性读取密码。" });
+      toast({ tone: "ok", title: "申请已提交", desc: "管理员将统一核实全部配置，批准并签发后可在设备中一次性查看初始凭据。" });
     } catch (cause) {
       setErr(cause instanceof Error ? cause.message : "提交失败");
     } finally {
@@ -429,7 +515,7 @@ export function ReissueDialog({ device, onClose }: { device: PortalDevice | null
         requested_route_cidrs: config.requestedRoutes.map((route) => route.trim()).filter(Boolean),
       });
       onClose();
-      toast({ tone: "ok", title: "重签申请已提交", desc: "管理员将统一核实全部配置，批准并签发后生效。" });
+      toast({ tone: "ok", title: "重签申请已提交", desc: "管理员将统一核实全部配置，批准并签发后可在设备中一次性查看初始凭据。" });
     } catch (cause) {
       setErr(cause instanceof Error ? cause.message : "提交失败");
     } finally {
@@ -441,14 +527,14 @@ export function ReissueDialog({ device, onClose }: { device: PortalDevice | null
       open={!!device}
       onClose={onClose}
       title="申请证书重签"
-      desc="重签需管理员审核，批准并签发后才能下载新配置。"
+      desc="重签需管理员审核，批准并签发后可在设备中一次性查看初始凭据。"
       width={680}
       footer={<><Button onClick={onClose}>取消</Button><Button variant="primary" loading={busy} onClick={() => void submit()}>提交申请</Button></>}
     >
       {device && (
         <div className="space-y-4">
           {err && <Banner tone="warn">{err}</Banner>}
-          <Banner tone="neutral">设备“{device.name}”当前证书状态：{device.certStatus === "expired" ? "已过期" : device.certStatus === "revoked" ? "已吊销" : "即将到期或不安全"}。重签将生成新证书，旧证书会被吊销。</Banner>
+          <Banner tone="neutral">设备“{device.name}”当前证书状态：{device.certStatus === "expired" ? "已过期" : device.certStatus === "revoked" ? "已吊销，不可重签" : "即将到期或不安全"}。重签将生成新证书，旧证书会被吊销。</Banner>
           <Field label="申请理由（可选）"><Textarea value={reason} maxLength={200} rows={2} onChange={(e) => setReason(e.target.value)} /></Field>
           <RequestConfigFields config={config} setConfig={setConfig} allowedRoutes={[]} />
         </div>

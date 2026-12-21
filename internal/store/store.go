@@ -660,7 +660,10 @@ func (s *Store) ExpiringAccounts(ctx context.Context) ([]uuid.UUID, error) {
 	return result, rows.Err()
 }
 
-// DeviceCertificates returns active or expiring certificates owned by a user.
+// DeviceCertificates returns every certificate owned by a user whose device is
+// not deleted, oldest first. The portal needs the revoked rows too: a device
+// whose latest certificate was revoked must never fall back to an "issuing"
+// label, and the portal shows the full certificate history.
 func (s *Store) DeviceCertificates(ctx context.Context, userID uuid.UUID) ([]domain.Certificate, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT c.id, c.device_id, c.common_name, c.serial, c.fingerprint, c.state,
@@ -668,7 +671,6 @@ func (s *Store) DeviceCertificates(ctx context.Context, userID uuid.UUID) ([]dom
 			c.issued_policy_revision_id, c.config_ready, c.operation_id, c.metadata
 		FROM certificates c JOIN devices d ON d.id = c.device_id
 		WHERE d.user_id = $1 AND d.deleted_at IS NULL
-			AND c.state IN ('valid', 'expiring', 'expired')
 		ORDER BY c.issued_at, c.id`, userID)
 	if err != nil {
 		return nil, err
@@ -687,6 +689,37 @@ func (s *Store) DeviceCertificates(ctx context.Context, userID uuid.UUID) ([]dom
 		}
 		cert.State = domain.CertificateState(state)
 		_ = metadata
+		result = append(result, cert)
+	}
+	return result, rows.Err()
+}
+
+// DeviceCertificatesForDevice returns every certificate row for one device,
+// newest first, including revoked history. The portal uses it to explain a
+// revoked device instead of falling back to an "issuing" label.
+func (s *Store) DeviceCertificatesForDevice(ctx context.Context, deviceID uuid.UUID) ([]domain.Certificate, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id, device_id, common_name, serial, fingerprint, state,
+			not_before, not_after, issued_at, renewed_from_id, revoked_at,
+			issued_policy_revision_id, config_ready, operation_id, metadata
+		FROM certificates WHERE device_id = $1
+		ORDER BY issued_at DESC, id DESC`, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]domain.Certificate, 0)
+	for rows.Next() {
+		var cert domain.Certificate
+		var state string
+		var metadata []byte
+		if err := rows.Scan(&cert.ID, &cert.DeviceID, &cert.CommonName, &cert.Serial,
+			&cert.Fingerprint, &state, &cert.NotBefore, &cert.NotAfter, &cert.IssuedAt,
+			&cert.RenewedFromID, &cert.RevokedAt, &cert.IssuedPolicyRevisionID,
+			&cert.ConfigReady, &cert.OperationID, &metadata); err != nil {
+			return nil, err
+		}
+		cert.State = domain.CertificateState(state)
 		result = append(result, cert)
 	}
 	return result, rows.Err()

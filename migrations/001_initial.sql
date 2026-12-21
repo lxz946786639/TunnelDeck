@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS devices (
   name TEXT NOT NULL,
   platform TEXT NOT NULL CHECK (platform IN ('Windows', 'macOS', 'Linux', 'iOS', 'Android', 'other')),
   current_cn TEXT UNIQUE,
-  state TEXT NOT NULL CHECK (state IN ('pending', 'active', 'disabled', 'deleted', 'expiring', 'failed')),
+  state TEXT NOT NULL CHECK (state IN ('pending', 'active', 'disabled', 'deleted', 'expiring', 'failed', 'rejected')),
   note TEXT NOT NULL DEFAULT '',
   active_routing_policy_revision_id UUID,
   config_ready BOOLEAN NOT NULL DEFAULT false,

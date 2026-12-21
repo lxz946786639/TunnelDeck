@@ -122,14 +122,30 @@ export const accountStatusMeta: Record<AccountStatus, { label: string; tone: Ton
   disabling: { label: '停用处理中', tone: 'warn', icon: <LoaderCircle className="size-3.5 animate-spin" /> },
 }
 
-export type CertStatus = 'valid' | 'expiring' | 'expired' | 'revoked' | 'pending' | 'revoking'
+export type CertStatus =
+  | 'valid'
+  | 'expiring'
+  | 'expired'
+  | 'revoked'
+  | 'revoking'
+  | 'issuing'
+  | 'unissued'
+  | 'failed'
+  | 'disabled'
+  | 'pending'
+  | 'rejected'
 export const certStatusMeta: Record<CertStatus, { label: string; tone: Tone; icon?: ReactNode }> = {
   valid: { label: '有效', tone: 'ok' },
   expiring: { label: '即将到期', tone: 'warn' },
   expired: { label: '已过期', tone: 'bad', icon: <Hourglass className="size-3.5" /> },
   revoked: { label: '已吊销', tone: 'unk', icon: <Ban className="size-3.5" /> },
-  pending: { label: '签发中', tone: 'brand', icon: <LoaderCircle className="size-3.5 animate-spin" /> },
   revoking: { label: '吊销处理中', tone: 'warn', icon: <LoaderCircle className="size-3.5 animate-spin" /> },
+  issuing: { label: '签发中', tone: 'brand', icon: <LoaderCircle className="size-3.5 animate-spin" /> },
+  unissued: { label: '未签发', tone: 'neutral' },
+  failed: { label: '异常', tone: 'bad' },
+  disabled: { label: '已停用', tone: 'unk', icon: <Ban className="size-3.5" /> },
+  pending: { label: '待审批签发', tone: 'brand', icon: <Hourglass className="size-3.5" /> },
+  rejected: { label: '已拒绝', tone: 'unk', icon: <Ban className="size-3.5" /> },
 }
 
 export type Severity = 'critical' | 'warning' | 'info'

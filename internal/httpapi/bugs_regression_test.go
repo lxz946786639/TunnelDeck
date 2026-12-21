@@ -156,3 +156,44 @@ func TestCSRFMatchesAcceptsDerivedToken(t *testing.T) {
 		t.Fatalf("CSRFMatches must reject a wrong token")
 	}
 }
+
+// TestNormalizeDevicePlatform verifies the platform normalization used by
+// device-request submission and approval: canonical values pass through,
+// case/spacing variants are mapped, empty becomes "other", and unknown
+// values are rejected so the API can return a clear 400 instead of letting
+// the devices.platform check constraint fail with a 500.
+func TestNormalizeDevicePlatform(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+		ok    bool
+	}{
+		{"", "other", true},
+		{"   ", "other", true},
+		{"Windows", "Windows", true},
+		{"windows", "Windows", true},
+		{"WINDOWS", "Windows", true},
+		{"  windows  ", "Windows", true},
+		{"macOS", "macOS", true},
+		{"macos", "macOS", true},
+		{"Mac OS", "macOS", true},
+		{"osx", "macOS", true},
+		{"Linux", "Linux", true},
+		{"linux", "Linux", true},
+		{"iOS", "iOS", true},
+		{"ios", "iOS", true},
+		{"iPhone", "iOS", true},
+		{"Android", "Android", true},
+		{"android", "Android", true},
+		{"other", "other", true},
+		{"Other", "other", true},
+		{"Symbian", "", false},
+		{"window", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := normalizeDevicePlatform(tc.input)
+		if ok != tc.ok || got != tc.want {
+			t.Fatalf("normalizeDevicePlatform(%q) = (%q, %v), want (%q, %v)", tc.input, got, ok, tc.want, tc.ok)
+		}
+	}
+}

@@ -131,6 +131,13 @@ func (s *Server) myDevicePortalSub(w http.ResponseWriter, r *http.Request) {
 	case "vpn-credential":
 		s.myDeviceVpnCredential(w, r)
 		return
+	case "delete":
+		if r.Method != http.MethodPost {
+			writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+			return
+		}
+		s.myDeviceDelete(w, r, uuid.MustParse(parts[0]))
+		return
 	}
 	writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
 }
@@ -530,6 +537,32 @@ func buildRequestPolicySnapshot(defaults store.NetworkDefaults) (domain.RoutingP
 	return policy.Normalize(parsePrefixes(defaults.AllowedRoutes), parsePrefixes(defaults.AllowedDNS), netip.Prefix{})
 }
 
+// normalizeDevicePlatform maps a free-form platform string onto the canonical
+// device platform values accepted by the devices.platform check constraint.
+// Empty input becomes "other"; unknown values are rejected so the API returns
+// a clear 400 instead of a database constraint failure.
+func normalizeDevicePlatform(raw string) (string, bool) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return "other", true
+	}
+	folded := strings.ToLower(strings.ReplaceAll(value, " ", ""))
+	switch folded {
+	case "windows":
+		return "Windows", true
+	case "macos", "osx", "mac":
+		return "macOS", true
+	case "linux":
+		return "Linux", true
+	case "ios", "iphone", "ipad":
+		return "iOS", true
+	case "android":
+		return "Android", true
+	case "other":
+		return "other", true
+	}
+	return "", false
+}
 // myDeviceRequests returns portal-submitted device requests for the user.
 
 func (s *Server) myDeviceRequests(w http.ResponseWriter, r *http.Request) {
@@ -548,6 +581,26 @@ func (s *Server) myDeviceRequests(w http.ResponseWriter, r *http.Request) {
 
 		}
 
+		// Display state is derived server-side from the issuance task so the
+		// portal never flips a completed request back to "issuing" after the
+		// one-time password has been revealed (revealing consumes the delivery
+		// ciphertext and resets credential_delivery_ready).
+		states, err := s.requestDisplayStates(r, items)
+
+		if err != nil {
+
+			writeError(w, r, http.StatusInternalServerError, "DEVICE_REQUESTS_FAILED", "设备申请读取失败", nil)
+
+			return
+
+		}
+
+		for i := range items {
+
+			items[i].DisplayState = store.PortalRequestDisplayState(items[i].State, states[deviceRequestIssueKey(items[i].ID.String())])
+
+		}
+
 		writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
 
 		return
@@ -563,17 +616,17 @@ func (s *Server) myDeviceRequests(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var input struct {
-		Kind                string               `json:"kind"`
-		DeviceID            string               `json:"device_id"`
-		DeviceName          string               `json:"device_name"`
-		Platform            string               `json:"platform"`
-		Reason              string               `json:"reason"`
-		ValidityDays        int                  `json:"validity_days"`
-		VpnCredentialMode   string               `json:"vpn_credential_mode"`
-		VpnPassword         string               `json:"vpn_password"`
-		FixedIP             string               `json:"fixed_ip"`
-		RequestedFixedIP    string               `json:"requested_fixed_ip"`
-		RequestedRouteCIDRs []string             `json:"requested_route_cidrs"`
+		Kind                string   `json:"kind"`
+		DeviceID            string   `json:"device_id"`
+		DeviceName          string   `json:"device_name"`
+		Platform            string   `json:"platform"`
+		Reason              string   `json:"reason"`
+		ValidityDays        int      `json:"validity_days"`
+		VpnCredentialMode   string   `json:"vpn_credential_mode"`
+		VpnPassword         string   `json:"vpn_password"`
+		FixedIP             string   `json:"fixed_ip"`
+		RequestedFixedIP    string   `json:"requested_fixed_ip"`
+		RequestedRouteCIDRs []string `json:"requested_route_cidrs"`
 		// Policy is accepted but ignored: routing policy is admin-only and is
 		// always rebuilt from server defaults. Kept in the struct so legacy
 		// clients that still submit it are not rejected by DisallowUnknownFields.
@@ -659,24 +712,72 @@ func (s *Server) myDeviceRequests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	req := store.DeviceRequest{
-		ID: uuid.New(), UserID: session.User.ID, Kind: input.Kind,
-		DeviceName: strings.TrimSpace(input.DeviceName), Platform: input.Platform,
-		Reason: input.Reason, ValidityDays: days, FixedIP: fixedIP,
-		RequestedFixedIP: fixedIP, RequestedRouteCIDRs: requestedRoutes,
-		Policy: policy, VpnCredentialMode: mode, VpnPasswordEncrypted: passwordCipher,
-	}
-	if input.DeviceID != "" {
-		if id, err := uuid.Parse(input.DeviceID); err == nil {
-			req.DeviceID = &id
+	deviceName := strings.TrimSpace(input.DeviceName)
+	platform := strings.TrimSpace(input.Platform)
+	requestID := uuid.New()
+	var req store.DeviceRequest
+	if input.Kind == "new_device" {
+		if len(deviceName) < 2 || len(deviceName) > 64 {
+			writeError(w, r, http.StatusBadRequest, "DEVICE_REQUEST_INVALID", "设备名称长度必须为 2–64 位", nil)
+			return
 		}
-	}
-	if err := s.Store.CreateDeviceRequest(r.Context(), req); err != nil {
-
-		writeError(w, r, http.StatusInternalServerError, "DEVICE_REQUEST_CREATE_FAILED", "设备申请提交失败", nil)
-
-		return
-
+		normalizedPlatform, ok := normalizeDevicePlatform(platform)
+		if !ok {
+			writeError(w, r, http.StatusBadRequest, "DEVICE_REQUEST_INVALID", "平台无效，仅支持 Windows、macOS、Linux、iOS、Android 或其他", nil)
+			return
+		}
+		platform = normalizedPlatform
+		count, err := s.Store.CountOwnedDevices(r.Context(), session.User.ID)
+		if err != nil {
+			writeError(w, r, http.StatusInternalServerError, "DEVICE_QUOTA_CHECK_FAILED", "设备额度校验失败", nil)
+			return
+		}
+		if count >= 3 {
+			writeError(w, r, http.StatusConflict, "DEVICE_QUOTA_EXCEEDED", "设备数量已达上限，请先删除不需要的设备", nil)
+			return
+		}
+		device := domain.Device{
+			ID: uuid.New(), UserID: &session.User.ID, Name: deviceName,
+			Platform: platform, State: domain.DevicePending,
+			Note: "设备申请待审批", ConfigReady: false, CreatedAt: time.Now().UTC(),
+		}
+		req = store.DeviceRequest{
+			ID: requestID, UserID: session.User.ID, Kind: input.Kind,
+			DeviceName: deviceName, Platform: platform, Reason: input.Reason,
+			ValidityDays: days, FixedIP: fixedIP, RequestedFixedIP: fixedIP,
+			RequestedRouteCIDRs: requestedRoutes, Policy: policy,
+			VpnCredentialMode: mode, VpnPasswordEncrypted: passwordCipher,
+		}
+		if err := s.Store.CreateDeviceWithRequest(r.Context(), device, req); err != nil {
+			if strings.Contains(err.Error(), "device quota exceeded") {
+				writeError(w, r, http.StatusConflict, "DEVICE_QUOTA_EXCEEDED", "设备数量已达上限，请先删除不需要的设备", nil)
+			} else {
+				writeError(w, r, http.StatusInternalServerError, "DEVICE_REQUEST_CREATE_FAILED", "设备申请提交失败", nil)
+			}
+			return
+		}
+		req.DeviceID = &device.ID
+	} else {
+		if input.DeviceID == "" {
+			writeError(w, r, http.StatusBadRequest, "DEVICE_REQUEST_INVALID", "重签申请缺少设备标识", nil)
+			return
+		}
+		id, err := uuid.Parse(input.DeviceID)
+		if err != nil {
+			writeError(w, r, http.StatusBadRequest, "DEVICE_REQUEST_INVALID", "设备标识无效", nil)
+			return
+		}
+		req = store.DeviceRequest{
+			ID: requestID, UserID: session.User.ID, Kind: input.Kind,
+			DeviceName: deviceName, Platform: platform, Reason: input.Reason,
+			ValidityDays: days, FixedIP: fixedIP, RequestedFixedIP: fixedIP,
+			RequestedRouteCIDRs: requestedRoutes, Policy: policy,
+			VpnCredentialMode: mode, VpnPasswordEncrypted: passwordCipher, DeviceID: &id,
+		}
+		if err := s.Store.CreateDeviceRequest(r.Context(), req); err != nil {
+			writeError(w, r, http.StatusInternalServerError, "DEVICE_REQUEST_CREATE_FAILED", "设备申请提交失败", nil)
+			return
+		}
 	}
 
 	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "device_request.submit", "device_request", &req.ID, requestIDFromContext(r.Context()), "portal", "accepted", map[string]any{"kind": input.Kind, "validity_days": days, "fixed_ip": fixedIP, "vpn_credential_mode": mode})
@@ -685,9 +786,34 @@ func (s *Server) myDeviceRequests(w http.ResponseWriter, r *http.Request) {
 
 }
 
-// myDeviceRequestAction handles one-time delivery of the password staged by
-// a successful approval. The ciphertext is consumed atomically and is never
-// exposed through the ordinary request list.
+// deviceRequestIssueKey builds the issuance-task idempotency key for one
+// device request. autoIssueForRequest creates the task with this key, so the
+// portal can resolve the task state without touching operations.request_id
+// (which only carries the HTTP request id).
+func deviceRequestIssueKey(requestID string) string {
+	return "device-request-issue:" + requestID
+}
+
+// requestDisplayStates batch-loads the issuance-task state for every approved
+// request so the list endpoint can derive display_state without N queries.
+func (s *Server) requestDisplayStates(r *http.Request, items []store.DeviceRequest) (map[string]string, error) {
+	keys := make([]string, 0, len(items))
+	for _, item := range items {
+		if item.State != "approved" {
+			continue
+		}
+		keys = append(keys, deviceRequestIssueKey(item.ID.String()))
+	}
+	return s.Store.FindOperationsByIdempotencyKeys(r.Context(), keys)
+}
+
+// myDeviceRequestAction serves one device request for the portal:
+//
+//   - GET /me/device-requests/{id} returns a safe subset of the request plus
+//     its audit trail and issuance-task timeline (the processing record).
+//   - POST /me/device-requests/{id}/reveal-password delivers the one-time
+//     password staged by a successful approval. The ciphertext is consumed
+//     atomically and is never exposed through the ordinary request list.
 func (s *Server) myDeviceRequestAction(w http.ResponseWriter, r *http.Request) {
 	session, ok := sessionFromContext(r.Context())
 	if !ok {
@@ -696,13 +822,25 @@ func (s *Server) myDeviceRequestAction(w http.ResponseWriter, r *http.Request) {
 	}
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/me/device-requests/"), "/")
 	parts := strings.Split(path, "/")
-	if len(parts) != 2 || parts[1] != "reveal-password" {
+	if len(parts) == 0 || parts[0] == "" {
 		writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
 		return
 	}
 	id, err := uuid.Parse(parts[0])
 	if err != nil {
 		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "申请标识无效", nil)
+		return
+	}
+	if len(parts) == 1 {
+		if r.Method != http.MethodGet {
+			writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+			return
+		}
+		s.myDeviceRequestDetail(w, r, session, id)
+		return
+	}
+	if len(parts) != 2 || parts[1] != "reveal-password" {
+		writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -737,6 +875,54 @@ func (s *Server) myDeviceRequestAction(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// myDeviceRequestDetail returns one owned device request with the safe field
+// subset, its audit trail and its issuance-task timeline. Internal columns
+// (policy, reviewer identity, credential delivery flags) are never exposed.
+func (s *Server) myDeviceRequestDetail(w http.ResponseWriter, r *http.Request, session auth.Session, id uuid.UUID) {
+	request, err := s.Store.FindDeviceRequest(r.Context(), id)
+	if err != nil || request.UserID != session.User.ID {
+		writeError(w, r, http.StatusNotFound, "DEVICE_REQUEST_NOT_FOUND", "申请不存在或不属于当前账号", nil)
+		return
+	}
+	states, err := s.requestDisplayStates(r, []store.DeviceRequest{request})
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "DEVICE_REQUEST_DETAIL_FAILED", "申请处理记录读取失败", nil)
+		return
+	}
+	audits, err := s.Store.ListDeviceRequestAuditEvents(r.Context(), id)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "DEVICE_REQUEST_DETAIL_FAILED", "申请处理记录读取失败", nil)
+		return
+	}
+	ops, err := s.Store.ListDeviceRequestOperations(r.Context(), id)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "DEVICE_REQUEST_DETAIL_FAILED", "申请处理记录读取失败", nil)
+		return
+	}
+	safe := map[string]any{
+		"id":                      request.ID,
+		"user_id":                 request.UserID,
+		"device_id":               request.DeviceID,
+		"kind":                    request.Kind,
+		"device_name":             request.DeviceName,
+		"platform":                request.Platform,
+		"reason":                  request.Reason,
+		"state":                   request.State,
+		"display_state":           store.PortalRequestDisplayState(request.State, states[deviceRequestIssueKey(request.ID.String())]),
+		"reviewed_at":             request.ReviewedAt,
+		"created_at":              request.CreatedAt,
+		"vpn_username":            request.VpnUsername,
+		"password_revealed_at":    request.PasswordRevealedAt,
+		"validity_days":           request.ValidityDays,
+		"fixed_ip":                request.FixedIP,
+		"requested_fixed_ip":      request.RequestedFixedIP,
+		"requested_route_cidrs":   request.RequestedRouteCIDRs,
+		"coverage_exception_note": request.CoverageExceptionNote,
+		"vpn_credential_mode":     request.VpnCredentialMode,
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"request": safe, "audits": audits, "operations": ops})
+}
 // downloadableDevice verifies that the current certificate and its password
 // credential are both ready for a client profile download.
 func (s *Server) downloadableDevice(ctx context.Context, device domain.Device) error {

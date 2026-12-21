@@ -41,6 +41,7 @@ const (
 	DeviceDeleted  DeviceState = "deleted"
 	DeviceExpiring DeviceState = "expiring"
 	DeviceFailed   DeviceState = "failed"
+	DeviceRejected DeviceState = "rejected"
 )
 
 type CertificateState string
@@ -199,6 +200,18 @@ type DeviceCertificateBrief struct {
 	ConfigReady bool             `json:"config_ready"`
 }
 
+// DevicePortalStatus is the portal-facing certificate state of one device. It
+// is derived from the latest certificate row plus the device state so the portal
+// can tell "revoked" apart from "never issued" without guessing.
+type DevicePortalStatus struct {
+	// CertStatus is one of: valid, expiring, expired, revoked, failed,
+	// issuing, unissued, disabled.
+	CertStatus string `json:"cert_status"`
+	// Issuing is true only while a live certificate issuance task exists for a
+	// device that has no certificate yet.
+	Issuing bool `json:"issuing"`
+}
+
 // DevicePolicyBrief is the active routing policy projection attached to a
 // device list row so the admin UI can show a policy summary (mode, route
 // count) without a per-device round trip. The full revision lives in the
@@ -226,8 +239,12 @@ type Device struct {
 	PolicyRevision *uuid.UUID  `json:"policy_revision_id,omitempty"`
 	// Certificate carries the latest certificate projection for list rows.
 	Certificate *DeviceCertificateBrief `json:"certificate,omitempty"`
+	// PortalStatus is the derived portal-facing certificate status for the
+	// device. It is only populated by portal-facing list endpoints; admin list
+	// rows keep using Certificate.State directly.
+	PortalStatus *DevicePortalStatus `json:"portal_status,omitempty"`
 	// Policy carries the active routing policy projection for list rows.
-	Policy         *DevicePolicyBrief `json:"policy,omitempty"`
+	Policy *DevicePolicyBrief `json:"policy,omitempty"`
 	// VpnCredential is the safe display state of the device VPN password
 	// credential. It never contains any password or hash material.
 	VpnCredential *VpnCredentialState `json:"vpn_credential,omitempty"`

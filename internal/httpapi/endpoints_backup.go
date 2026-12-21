@@ -33,6 +33,14 @@ func (s *Server) deviceRequestList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusInternalServerError, "DEVICE_REQUEST_LIST_FAILED", "设备申请读取失败", nil)
 		return
 	}
+	states, err := s.requestDisplayStates(r, items)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "DEVICE_REQUEST_LIST_FAILED", "设备申请读取失败", nil)
+		return
+	}
+	for i := range items {
+		items[i].DisplayState = store.PortalRequestDisplayState(items[i].State, states[deviceRequestIssueKey(items[i].ID.String())])
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
 }
 
@@ -103,7 +111,12 @@ func (s *Server) deviceRequestAction(w http.ResponseWriter, r *http.Request) {
 			edited.DeviceName = strings.TrimSpace(*cfg.DeviceName)
 		}
 		if cfg.Platform != nil {
-			edited.Platform = strings.TrimSpace(*cfg.Platform)
+			normalized, ok := normalizeDevicePlatform(*cfg.Platform)
+			if !ok {
+				writeError(w, r, http.StatusBadRequest, "DEVICE_REQUEST_INVALID", "平台无效，仅支持 Windows、macOS、Linux、iOS、Android 或其他", nil)
+				return
+			}
+			edited.Platform = normalized
 		}
 		if cfg.Reason != nil {
 			edited.Reason = *cfg.Reason
@@ -176,7 +189,7 @@ func (s *Server) deviceRequestAction(w http.ResponseWriter, r *http.Request) {
 		}
 		request = edited
 	}
-	if err := s.Store.ReviewDeviceRequest(r.Context(), request, state, session.User.ID); err != nil {
+	if err := s.Store.UpdateDeviceRequestReview(r.Context(), request, state, session.User.ID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			writeError(w, r, http.StatusConflict, "DEVICE_REQUEST_REVIEW_CONFLICT", "申请不存在或已处理", nil)
 			return
@@ -199,7 +212,7 @@ func (s *Server) deviceRequestAction(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": state})
 		return
 	}
-	// ReviewDeviceRequest may persist normalized fields (for example the
+	// UpdateDeviceRequestReview may persist normalized fields (for example the
 	// coverage exception note). Use the edited in-memory request as the source
 	// for auto-issuance; reloading before the store write is visible can leave
 	// an approved request with no issuance task.
@@ -238,17 +251,18 @@ func (s *Server) autoIssueForRequest(ctx context.Context, w http.ResponseWriter,
 		if len(name) < 2 || len(name) > 64 {
 			return uuid.Nil, errors.New("device name must be 2-64 characters")
 		}
-		platform := request.Platform
-		if platform == "" {
-			platform = "other"
+		platform, ok := normalizeDevicePlatform(request.Platform)
+		if !ok {
+			return uuid.Nil, fmt.Errorf("device platform is invalid: %s", request.Platform)
 		}
 		device := domain.Device{
-			ID:       uuid.New(),
-			UserID:   &request.UserID,
-			Name:     name,
-			Platform: platform,
-			State:    domain.DevicePending,
-			Note:     "设备申请自动创建",
+			ID:          uuid.New(),
+			UserID:      &request.UserID,
+			Name:        name,
+			Platform:    platform,
+			State:       domain.DevicePending,
+			Note:        "设备申请自动创建",
+			ConfigReady: false,
 		}
 		if err := s.Store.CreateDevice(ctx, device); err != nil {
 			return uuid.Nil, fmt.Errorf("device creation failed: %w", err)

@@ -45,6 +45,11 @@ export type ApiDevice = {
   }
   certificate?: ApiDeviceCertificateBrief
   vpn_credential?: ApiVpnCredential
+  /** Derived portal-facing certificate state (portal list endpoints only). */
+  portal_status?: {
+    cert_status: string
+    issuing: boolean
+  }
 }
 
 export type ApiAuditEvent = {
@@ -141,6 +146,18 @@ export type ApiAlert = {
   created_at: string
 }
 
+export type ApiNotification = {
+  key: string
+  type: "device_request" | "alert" | "operation"
+  title: string
+  summary: string
+  severity: string
+  state: string
+  target_id?: string
+  created_at: string
+  read_at?: string
+}
+
 export type ApiBackupRecord = {
   id: string
   components?: string[] | Record<string, unknown>
@@ -217,6 +234,8 @@ export type ApiDeviceRequest = {
   vpn_credential_mode: string
   credential_delivery_ready: boolean
   state: string
+  /** Server-derived portal display state (pending/issuing/completed/issue_failed/...). */
+  display_state?: string
   reviewed_by?: string
   reviewed_at?: string
   created_at: string

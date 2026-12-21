@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Download, Plus, RefreshCcw, Settings2, ShieldX, RotateCw, KeyRound, Copy, Check, Trash2 } from "lucide-react";
+import { Ban, Download, Hourglass, Plus, RefreshCcw, Settings2, ShieldX, RotateCw, KeyRound, Copy, Check, Trash2 } from "lucide-react";
 import {
   Button,
   Card,
@@ -90,8 +90,22 @@ function PolicyCell({ policy }: { policy?: { mode: string; route_cidrs: string[]
 }
 const ownerName = (d: Asset, users: Account[]) =>
   d.userId ? (users.find((u) => u.id === d.userId)?.login ?? "未知用户") : "独立设备";
-const deviceState = (d: Asset) =>
-  d.failed ? "异常" : d.certStatus === "revoked" ? "已停用" : d.unissued ? "待配置" : "已登记";
+/** 设备关联的待审批/已拒绝申请状态（无关联申请时为 undefined）。 */
+const reviewStateOf = (d: Asset, requests: ApiDeviceRequest[]): "pending" | "rejected" | undefined => {
+  for (const r of requests) {
+    if (r.device_id !== d.id || (r.state !== "pending" && r.state !== "rejected")) continue;
+    return r.state as "pending" | "rejected";
+  }
+  return undefined;
+};
+
+/** 待审批/已拒绝申请的证书状态标签；无关联申请时返回 undefined。 */
+const reviewTag = (state?: "pending" | "rejected") =>
+  state === "pending" ? (
+    <Tag tone="brand" icon={<Hourglass size={13} />}>待审批签发</Tag>
+  ) : state === "rejected" ? (
+    <Tag tone="unk" icon={<Ban size={13} />}>已拒绝签发</Tag>
+  ) : undefined;
 
 export default function Devices() {
   const { users, devices, refresh } = useInventory();
@@ -156,8 +170,10 @@ export default function Devices() {
     }
   };
   useRefreshOnOpsComplete(() => loadRequests());
+  // 设备列表与签发申请列表共用申请数据：设备列表依据关联申请判定
+  // 「待审批签发 / 已拒绝签发」，因此进入页面即加载，切换 tab 也刷新。
   useEffect(() => {
-    if (tab === "requests") void loadRequests();
+    void loadRequests();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
   // ?cert=1 deep link from the alert center: focus the device list on
@@ -185,6 +201,11 @@ export default function Devices() {
     show(d);
     setPolicyData(null);
     setIp(null);
+    // 先清空上一台设备的凭据状态，避免详情加载期间残留显示。
+    setCredential(null);
+    setOneTimePassword(null);
+    setPasswordMode("auto");
+    setManualPassword("");
     try {
       const [policy, allocation, cred] = await Promise.all([
         getDeviceRoutingPolicy(d.id).catch(() => null),
@@ -575,9 +596,18 @@ export default function Devices() {
     (d) =>
       (!q || (d.name + d.certCN + d.certSerial + d.memo).toLowerCase().includes(q.trim().toLowerCase())) &&
       (!platform || d.platform === platform) &&
-      (!certOnly || expiring(d))),
+      (!certOnly || expiring(d)),
   );
   const pendingRequests = requests.filter((r) => r.state === "pending");
+  const reviewStates = useMemo(() => {
+    const map = new Map<string, "pending" | "rejected">();
+    for (const r of requests) {
+      if (!r.device_id || (r.state !== "pending" && r.state !== "rejected")) continue;
+      map.set(r.device_id, r.state as "pending" | "rejected");
+    }
+    return map;
+  }, [requests]);
+  const reviewStateOf = (d: Asset) => reviewStates.get(d.id);
 
   return (
     <>
@@ -642,7 +672,14 @@ export default function Devices() {
               { key: "owner", title: "归属", sortValue: (d) => d.userId, render: (d) => ownerName(d, users) },
               { key: "cn", title: "证书 CN", render: (d) => (d.certCN ? <span className="font-mono text-xs">{d.certCN}</span> : "—") },
               { key: "serial", title: "序列号", render: (d) => (d.certSerial ? <span className="font-mono text-xs">{d.certSerial}</span> : "—") },
-              { key: "cert", title: "证书状态", render: (d) => <Cert d={d} /> },
+              {
+                key: "cert",
+                title: "证书状态",
+                render: (d) =>
+                  reviewTag(reviewStateOf(d)) ?? (
+                    d.certStatus === "pending" ? <Tag tone="brand" icon={<Hourglass size={13} />}>签发中</Tag> : <Cert d={d} />
+                  ),
+              },
               {
                 key: "expiry",
                 title: "到期时间",
@@ -672,7 +709,6 @@ export default function Devices() {
                     "—"
                   ),
               },
-              { key: "state", title: "设备状态", render: (d) => deviceState(d) },
               {
                 key: "policy",
                 title: "路由策略",
@@ -690,6 +726,12 @@ export default function Devices() {
                 title: "操作",
                 render: (d) => (
                   <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                    {reviewStateOf(d) ? (
+                      <Button size="sm" variant="danger-outline" icon={<Trash2 size={13} />} disabled={busy || !canDelete(d)} onClick={() => setConfirmDelete(d)}>
+                        删除
+                      </Button>
+                    ) : (
+                      <>
                     <Button
                       size="sm"
                       icon={<Download size={13} />}
@@ -734,6 +776,8 @@ export default function Devices() {
                     <Button size="sm" variant="danger-outline" icon={<Trash2 size={13} />} disabled={busy || !canDelete(d)} title={canDelete(d) ? "删除设备" : "请先吊销或等待证书过期"} onClick={() => setConfirmDelete(d)}>
                       删除
                     </Button>
+                      </>
+                    )}
                   </div>
                 ),
               },
@@ -758,11 +802,12 @@ export default function Devices() {
               {
                 key: "state",
                 title: "状态",
-                render: (r) => (
-                  <span className={r.state === "pending" ? "text-warn" : r.state === "approved" ? "text-ok" : "text-ink-3"}>
-                    {r.state === "pending" ? "待审核" : r.state === "approved" ? "已通过" : r.state === "rejected" ? "已拒绝" : r.state}
-                  </span>
-                ),
+                render: (r) => {
+                  const ds = r.display_state || r.state;
+                  const label = ds === "pending" ? "待审核" : ds === "issuing" ? "签发中" : ds === "approved" ? "已通过" : ds === "rejected" ? "已拒绝" : ds;
+                  const cls = ds === "pending" ? "text-warn" : ds === "issuing" ? "text-brand" : ds === "approved" ? "text-ok" : "text-ink-3";
+                  return <span className={cls}>{label}</span>;
+                },
               },
               { key: "at", title: "提交时间", sortValue: (r) => r.created_at, render: (r) => fmtDateTime(r.created_at) },
               {
@@ -778,6 +823,8 @@ export default function Devices() {
                         拒绝
                       </Button>
                     </div>
+                  ) : (r.display_state || r.state) === "issuing" ? (
+                    <span className="text-xs text-ink-3">签发中…</span>
                   ) : (
                     "—"
                   ),
@@ -796,9 +843,13 @@ export default function Devices() {
               { label: "证书 CN", value: detail.certCN || "—" },
               { label: "证书 ID", value: detail.certificateId ? <Mono>{detail.certificateId}</Mono> : "—" },
               { label: "序列号", value: detail.certSerial || "—" },
-              { label: "证书状态", value: <Cert d={detail} /> },
+              {
+                label: "证书状态",
+                value: reviewTag(reviewStateOf(detail)) ?? (
+                  detail.certStatus === "pending" ? <Tag tone="brand" icon={<Hourglass size={13} />}>签发中</Tag> : <Cert d={detail} />
+                ),
+              },
               { label: "到期时间", value: detail.notAfter ? <span className={expiring(detail) ? "text-warn" : undefined}>{fmtDateTime(detail.notAfter, true)}</span> : "—" },
-              { label: "设备状态", value: deviceState(detail) },
               { label: "固定 IP", value: ip ? (ip.allocated ? ip.address ?? "已分配" : "动态分配") : "读取中…" },
               { label: "配置就绪", value: detail.configReady ? "是" : "否" },
               { label: "最近连接", value: detail.lastSeenAt ? fmtDateTime(detail.lastSeenAt, true) : "—" },
@@ -863,8 +914,9 @@ export default function Devices() {
                 </div>
               </Banner>
             )}
+            {credential?.exists && (
             <div className="flex flex-wrap gap-2">
-              {credential?.exists && credential.password_status === "initial" && (
+              {credential.password_status === "initial" && (
                 <Button size="sm" loading={credBusy} onClick={() => void revealInitialPassword(detail)}>
                   查看初始密码
                 </Button>
@@ -875,7 +927,7 @@ export default function Devices() {
                 disabled={passwordMode === "manual" && manualPassword.length < 6}
                 onClick={() => void setVpnPassword(detail, passwordMode, manualPassword)}
               >
-                {credential?.exists ? "重置密码" : "设置密码"}
+                重置密码
               </Button>
               <Select
                 value={passwordMode}
@@ -895,40 +947,50 @@ export default function Devices() {
                   autoComplete="new-password"
                 />
               )}
-              {credential?.exists && credential.locked && (
+              {credential.locked && (
                 <Button size="sm" loading={credBusy} onClick={() => void doUnlockVpnCredential(detail)}>
                   解锁
                 </Button>
               )}
             </div>
-          </div>          <div className="mt-6 flex flex-wrap gap-2 border-t border-line pt-4">
-            <Button icon={<Download size={14} />} disabled={!detail.configReady || !detail.vpnUsername || credential?.password_status === "uninitialized"} onClick={() => void doDownload(detail)}>
-              下载证书
-            </Button>
-            <Button icon={<Settings2 size={14} />} onClick={() => void openPolicy(detail)}>
-              路由策略
-            </Button>
-            {detail.certificateId && canRenew(detail) && (
-              <Button icon={<RotateCw size={14} />} disabled={busy} onClick={() => openCertAction(detail, "renew")}>
-                续期
-              </Button>
             )}
-            {detail.certificateId && canRotate(detail) && (
-              <Button icon={<KeyRound size={14} />} disabled={busy} onClick={() => openCertAction(detail, "rotate")}>
-                轮换
-              </Button>
-            )}
-            {detail.certificateId && canRevoke(detail) && (
-              <Button variant="danger-outline" icon={<ShieldX size={14} />} disabled={busy} onClick={() => setConfirmRevoke(detail)}>
-                吊销
-              </Button>
-            )}
-            {!detail.unissued && detail.certStatus !== "revoked" ? (
-              <Button variant="danger-outline" onClick={() => setConfirmDisable(detail)}>
-                停用设备
+          </div>
+          <div className="mt-6 flex flex-wrap gap-2 border-t border-line pt-4">
+            {reviewStateOf(detail) ? (
+              <Button variant="danger-outline" icon={<Trash2 size={14} />} disabled={busy || !canDelete(detail)} onClick={() => setConfirmDelete(detail)}>
+                删除设备
               </Button>
             ) : (
-              <Button onClick={() => void doRestore(detail)}>恢复设备</Button>
+              <>
+                <Button icon={<Download size={14} />} disabled={!detail.configReady || !detail.vpnUsername || credential?.password_status === "uninitialized"} onClick={() => void doDownload(detail)}>
+                  下载证书
+                </Button>
+                <Button icon={<Settings2 size={14} />} onClick={() => void openPolicy(detail)}>
+                  路由策略
+                </Button>
+                {detail.certificateId && canRenew(detail) && (
+                  <Button icon={<RotateCw size={14} />} disabled={busy} onClick={() => openCertAction(detail, "renew")}>
+                    续期
+                  </Button>
+                )}
+                {detail.certificateId && canRotate(detail) && (
+                  <Button icon={<KeyRound size={14} />} disabled={busy} onClick={() => openCertAction(detail, "rotate")}>
+                    轮换
+                  </Button>
+                )}
+                {detail.certificateId && canRevoke(detail) && (
+                  <Button variant="danger-outline" icon={<ShieldX size={14} />} disabled={busy} onClick={() => setConfirmRevoke(detail)}>
+                    吊销
+                  </Button>
+                )}
+                {!detail.unissued && detail.certStatus !== "revoked" ? (
+                  <Button variant="danger-outline" onClick={() => setConfirmDisable(detail)}>
+                    停用设备
+                  </Button>
+                ) : (
+                  <Button onClick={() => void doRestore(detail)}>恢复设备</Button>
+                )}
+              </>
             )}
           </div>
         </Drawer>

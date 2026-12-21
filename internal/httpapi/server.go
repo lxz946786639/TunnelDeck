@@ -75,6 +75,9 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/traffic/ranks", requireRole(domain.RoleAdmin, http.HandlerFunc(s.trafficRanks)))
 	protected.Handle("/api/v1/alerts", requireRole(domain.RoleAdmin, http.HandlerFunc(s.alerts)))
 	protected.Handle("/api/v1/alerts/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.alertAction)))
+	protected.Handle("/api/v1/notifications", requireRole(domain.RoleAdmin, http.HandlerFunc(s.notifications)))
+	protected.Handle("/api/v1/notifications/stream", requireRole(domain.RoleAdmin, http.HandlerFunc(s.notificationsStream)))
+	protected.Handle("/api/v1/notifications/read", requireRole(domain.RoleAdmin, http.HandlerFunc(s.notificationsMarkRead)))
 	protected.Handle("/api/v1/backups", requireRole(domain.RoleAdmin, http.HandlerFunc(s.backups)))
 	protected.Handle("POST /api/v1/backups", requireRole(domain.RoleAdmin, http.HandlerFunc(s.backupCreate)))
 	protected.Handle("/api/v1/backups/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.backupSub)))
@@ -88,6 +91,7 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("GET /api/v1/me/traffic", s.myTraffic)
 	protected.Handle("/api/v1/me/device-requests", requireRole(domain.RoleUser, http.HandlerFunc(s.myDeviceRequests)))
 	protected.Handle("/api/v1/me/device-requests/", requireRole(domain.RoleUser, http.HandlerFunc(s.myDeviceRequestAction)))
+	protected.Handle("/api/v1/me/devices", requireRole(domain.RoleUser, http.HandlerFunc(s.myDevices)))
 	protected.Handle("/api/v1/me/devices/", requireRole(domain.RoleUser, http.HandlerFunc(s.myDevicePortalSub)))
 	protected.Handle("/api/v1/sessions/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.sessionDisconnect)))
 	protected.Handle("/api/v1/server/config/revisions", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigRevisions)))
@@ -248,6 +252,20 @@ func (s *Server) myDevices(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, "DEVICE_LIST_FAILED", "设备列表读取失败", nil)
 		return
+	}
+	// The portal needs one authoritative status per device: the latest
+	// certificate row plus any live certificate operation. Deriving it here
+	// keeps the frontend from having to guess "issuing" from stale flags.
+	statuses, err := s.Store.ListDeviceCertStatuses(r.Context(), devices)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "DEVICE_STATUS_FAILED", "设备状态读取失败", nil)
+		return
+	}
+	for index := range devices {
+		if status, ok := statuses[devices[index].ID]; ok {
+			derived := status
+			devices[index].PortalStatus = &derived
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": devices, "next_cursor": nil})
 }
