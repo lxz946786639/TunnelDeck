@@ -125,6 +125,10 @@ export const ackAlert = (id: string) => apiFetch<{ ok: boolean }>(`/alerts/${id}
 export const resolveAlert = (id: string, note = "") => apiFetch<{ ok: boolean }>(`/alerts/${id}/resolve`, { method: "POST", body: JSON.stringify({ note }) })
 export const listBackups = () => apiFetch<{ items: ApiBackupRecord[]; next_cursor?: string }>("/backups")
 export const getNetworkDefaults = () => apiFetch<{ defaults: ApiNetworkDefaults }>("/network/defaults")
+export type ApiClientEndpoint = { remote_host: string; remote_port: number; updated_at?: string }
+export const getClientEndpoint = () => apiFetch<{ endpoint: ApiClientEndpoint }>("/client-endpoint")
+export const saveClientEndpoint = (host: string, port: number) =>
+  apiFetch<{ ok: boolean; endpoint: ApiClientEndpoint }>("/client-endpoint", { method: "PUT", body: JSON.stringify({ remote_host: host, remote_port: port }) })
 export const discoverNetwork = () => apiFetch<{ probe: ApiHostProbeResult }>("/network/discover")
 export const runNetworkDiscover = () => apiFetch<{ probe: ApiHostProbeResult }>("/network/discover/run", { method: "POST" })
 export const saveNetworkDefaults = (defaults: ApiNetworkDefaults) => apiFetch<{ ok: boolean }>("/network/defaults", { method: "POST", body: JSON.stringify(defaults) })

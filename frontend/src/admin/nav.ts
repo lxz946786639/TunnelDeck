@@ -4,6 +4,7 @@ import {
   Inbox,
   LayoutDashboard,
   MonitorSmartphone,
+  Globe,
   Network,
   Settings,
   SlidersHorizontal,
@@ -62,6 +63,14 @@ export const adminNav: NavItem[] = [
     group: '网络与服务',
     desc: 'OpenVPN 服务参数的版本化配置与变更流程',
     scope: ['配置版本历史', '结构化参数编辑（不提供原始指令或路径输入）', '差异预览、预检、应用与回滚'],
+  },
+  {
+    path: '/admin/client-endpoint',
+    label: '客户端接入',
+    icon: Globe,
+    group: '网络与服务',
+    desc: '下载配置中 remote 行的服务器地址与端口，修改后立即生效',
+    scope: ['维护 .ovpn remote 地址与端口', '保存后立即生效，之后下载的配置使用新值', '已下载文件不受影响'],
   },
   {
     path: '/admin/notifications',

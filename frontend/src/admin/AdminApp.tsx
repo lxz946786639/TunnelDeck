@@ -4,6 +4,7 @@ import Operations from "./pages/Operations";
 import ConfigStore from "./ConfigStore";
 import Network from "./pages/Network";
 import ServiceConfig from "./pages/ServiceConfig";
+import ClientEndpointPage from "./pages/ClientEndpoint";
 import Connections from "./pages/Connections";
 import Dashboard from "./pages/Dashboard";
 import Users from "./pages/Users";
@@ -58,6 +59,8 @@ export default function AdminApp({ path }: { path: string }) {
         <Network />
       ) : item.path === "/admin/service" ? (
         <ServiceConfig />
+      ) : item.path === "/admin/client-endpoint" ? (
+        <ClientEndpointPage />
       ) : (
         <System />
       );

@@ -13,7 +13,6 @@ if [ ! -f "$ENV_FILE" ]; then
   echo "错误: $ENV_FILE 不存在。请先创建并填写:"
   echo "  TUNNELDECK_DB_PASSWORD=<数据库密码>"
   echo "  TUNNELDECK_BOOTSTRAP_PASSWORD=<admin 初始密码>"
-  echo "  TUNNELDECK_CLIENT_PROFILE_REMOTE_HOST=<客户端连接地址,如 172.16.30.227>"
   exit 1
 fi
 

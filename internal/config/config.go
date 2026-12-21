@@ -56,8 +56,6 @@ type Config struct {
 	// initial server config revision on first boot. Empty disables seeding.
 	ServerConfPath string
 	// Client profile deployment defaults.
-	ClientProfileRemoteHost string
-	ClientProfileRemotePort int
 	ClientProfileProtocol   string
 	ClientProfileCipher     string
 	ClientProfileTopology   string
@@ -119,8 +117,6 @@ func load() Config {
 		VpnAuthFailLimit:        envInt("TUNNELDECK_VPN_AUTH_FAIL_LIMIT", 5),
 		VpnAuthLock:             envDuration("TUNNELDECK_VPN_AUTH_LOCK", 15*time.Minute),
 		ServerConfPath:          env("TUNNELDECK_SERVER_CONF_PATH", ""),
-		ClientProfileRemoteHost: env("TUNNELDECK_CLIENT_PROFILE_REMOTE_HOST", ""),
-		ClientProfileRemotePort: envInt("TUNNELDECK_CLIENT_PROFILE_REMOTE_PORT", 0),
 		ClientProfileProtocol:   env("TUNNELDECK_CLIENT_PROFILE_PROTOCOL", ""),
 		ClientProfileCipher:     env("TUNNELDECK_CLIENT_PROFILE_CIPHER", ""),
 		ClientProfileTopology:   env("TUNNELDECK_CLIENT_PROFILE_TOPOLOGY", ""),
