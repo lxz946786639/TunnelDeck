@@ -2,13 +2,15 @@ import { useRouter } from "../lib/router";
 import { unavailable } from "./portalApi";
 import Contact from "./Contact";
 import { useState, useEffect } from "react";
-import { Download, ShieldAlert } from "lucide-react";
+import { Download, Plus, Trash2 } from "lucide-react";
 import { Button, Checkbox, DescList, Field, Input, Mono, Select, Textarea } from "../ds/primitives";
 import { Tag } from "../ds/status";
 import { Modal, useToast } from "../ds/overlay";
 import { Banner } from "../ds/feedback";
 import { fmtDate } from "../lib/format";
-import { usePortal, type PortalDevice } from "./store";
+import { usePortal, type PortalRequest } from "./store";
+import type { PortalDevice } from "./store";
+import { routeErrors } from "../state/policy";
 import { downloadMyDeviceProfile } from "../api/portal";
 
 export function RenameDialog({ device, onClose }: { device: PortalDevice | null; onClose: () => void }) {
@@ -133,10 +135,192 @@ export function DownloadDialog({ device, onClose }: { device: PortalDevice | nul
             cols={1}
             items={[
               { label: "设备", value: device.name },
-              { label: <span className="inline-flex items-center gap-1.5">平台 <Tag tone="neutral">标签</Tag></span>, value: device.platform },
+              { label: "平台", value: device.platform },
               { label: "创建时间", value: fmtDate(device.created_at) },
             ]}
           />
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+type RequestConfigState = {
+  validityDays: number;
+  vpnMode: "auto" | "manual";
+  vpnPassword: string;
+  confirmPassword: string;
+  fixedIp: string;
+  requestedRoutes: string[];
+};
+
+function requestConfigFrom(validityDays = 365): RequestConfigState {
+  return {
+    validityDays,
+    vpnMode: "auto",
+    vpnPassword: "",
+    confirmPassword: "",
+    fixedIp: "",
+    requestedRoutes: [],
+  };
+}
+
+function validateRequestConfig(config: RequestConfigState, allowedRoutes: string[]) {
+  if (!Number.isInteger(config.validityDays) || config.validityDays < 1 || config.validityDays > 3650)
+    return "有效期需为 1–3650 天";
+  if (config.vpnMode === "manual") {
+    if (config.vpnPassword.length < 6) return "手动密码至少 6 位";
+    if (config.vpnPassword !== config.confirmPassword) return "两次输入的密码不一致";
+  }
+  if (config.fixedIp.trim() && !/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(config.fixedIp.trim()))
+    return "固定 IP 格式无效";
+  const requestedRouteErrors = routeErrors(config.requestedRoutes, allowedRoutes).filter(Boolean);
+  if (requestedRouteErrors.length) return "申请访问网段：" + requestedRouteErrors[0];
+  return "";
+}
+
+function RequestConfigFields({
+  config,
+  setConfig,
+  allowedRoutes,
+}: {
+  config: RequestConfigState;
+  setConfig: (next: RequestConfigState) => void;
+  allowedRoutes: string[];
+}) {
+  return (
+    <div className="space-y-4">
+      <div className="space-y-3 rounded-md border border-line bg-subtle px-3 py-3">
+        <p className="text-xs font-medium text-ink-3">证书与 VPN 密码</p>
+        <Field label="申请有效期（天）" required hint="范围 1–3650 天">
+          <Input type="number" min={1} max={3650} value={config.validityDays} onChange={(e) => setConfig({ ...config, validityDays: Number(e.target.value) })} />
+        </Field>
+        <Field label="VPN 密码方式">
+          <Select value={config.vpnMode} onChange={(e) => setConfig({ ...config, vpnMode: e.target.value as "auto" | "manual" })}>
+            <option value="auto">自动生成</option>
+            <option value="manual">手动设置</option>
+          </Select>
+        </Field>
+        {config.vpnMode === "manual" && (
+          <>
+            <Field label="手动密码" required hint="至少 6 位；管理员审批时不可查看或修改">
+              <Input type="password" value={config.vpnPassword} onChange={(e) => setConfig({ ...config, vpnPassword: e.target.value })} autoComplete="new-password" />
+            </Field>
+            <Field label="确认密码" required>
+              <Input type="password" value={config.confirmPassword} onChange={(e) => setConfig({ ...config, confirmPassword: e.target.value })} autoComplete="new-password" />
+            </Field>
+          </>
+        )}
+        <Field label="固定 VPN IP（可选）" hint="留空由地址池动态分配">
+          <Input value={config.fixedIp} onChange={(e) => setConfig({ ...config, fixedIp: e.target.value })} placeholder="10.8.0.6" />
+        </Field>
+      </div>
+      <div className="space-y-2 rounded-md border border-line bg-subtle px-3 py-3">
+        <p className="text-sm font-medium">访问网段（业务需求）</p>
+        <p className="text-xs text-ink-3">填写需要访问的业务网段；路由策略由管理员审批时统一配置。</p>
+        <Field label="访问网段（IPv4 CIDR，每行一个）" hint="固定 VPN IP 是隧道地址，不参与访问网段判断">
+          <div className="space-y-2">
+            {config.requestedRoutes.map((route, index) => (
+              <div key={index} className="flex gap-2">
+                <Input value={route} onChange={(e) => {
+                  const next = [...config.requestedRoutes]; next[index] = e.target.value;
+                  setConfig({ ...config, requestedRoutes: next });
+                }} placeholder="例如 192.168.1.0/24" />
+                <Button icon={<Trash2 className="size-3.5" />} onClick={() => setConfig({ ...config, requestedRoutes: config.requestedRoutes.filter((_, i) => i !== index) })} />
+              </div>
+            ))}
+            <Button icon={<Plus className="size-3.5" />} onClick={() => setConfig({ ...config, requestedRoutes: [...config.requestedRoutes, ""] })}>添加网段</Button>
+          </div>
+        </Field>
+      </div>
+    </div>
+  );
+}
+
+export function ResetVpnPasswordDialog({ device, onClose }: { device: PortalDevice | null; onClose: () => void }) {
+  const toast = useToast();
+  const { changeDeviceVpnPassword } = usePortal();
+  const [current, setCurrent] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (device) {
+      setCurrent("");
+      setPassword("");
+      setConfirm("");
+      setError("");
+    }
+  }, [device]);
+  const save = async () => {
+    if (!device) return;
+    if (password.length < 6) return setError("新密码至少 6 位");
+    if (password !== confirm) return setError("两次输入的新密码不一致");
+    setBusy(true);
+    setError("");
+    try {
+      await changeDeviceVpnPassword(device.id, current, password, confirm);
+      onClose();
+      toast({ tone: "ok", title: "VPN 密码已修改", desc: "下次连接请使用新密码。" });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "修改失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open={!!device}
+      onClose={onClose}
+      title={"修改 VPN 密码 · " + (device?.name ?? "")}
+      desc="需要输入当前设备 VPN 密码。"
+      width={440}
+      footer={<><Button onClick={onClose}>取消</Button><Button variant="primary" loading={busy} onClick={() => void save()}>保存</Button></>}
+    >
+      <div className="space-y-4">
+        {error && <Banner tone="warn">{error}</Banner>}
+        <Field label="当前密码" required><Input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" /></Field>
+        <Field label="新密码" required><Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></Field>
+        <Field label="确认新密码" required><Input type="password" value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" /></Field>
+      </div>
+    </Modal>
+  );
+}
+
+export function RevealPasswordDialog({ request, onClose }: { request: PortalRequest | null; onClose: () => void }) {
+  const { revealRequestPassword } = usePortal();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    setBusy(false);
+  }, [request]);
+  const reveal = async () => {
+    if (!request || busy) return;
+    setBusy(true);
+    try {
+      await revealRequestPassword(request.id);
+      onClose();
+      toast({ tone: "ok", title: "密码已读取", desc: "请在页面上方的凭据提示中保存；关闭后无法再次查看。" });
+    } catch (cause) {
+      toast({ tone: "bad", title: "读取失败", desc: cause instanceof Error ? cause.message : "" });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open={!!request}
+      onClose={onClose}
+      title="查看一次性 VPN 密码"
+      desc="密码仅可读取一次，请立即保存。"
+      width={440}
+      footer={<Button onClick={onClose}>关闭</Button>}
+    >
+      {request && (
+        <div className="space-y-4">
+          <Banner tone="warn">读取后密码会显示在页面上方的凭据提示中，且仅显示本次会话。忘记了可在设备页面修改 VPN 密码。</Banner>
+          <Button variant="primary" loading={busy} disabled={busy} onClick={() => void reveal()}>读取并显示密码</Button>
         </div>
       )}
     </Modal>
@@ -149,6 +333,7 @@ export function NewDeviceDialog({ open, onClose }: { open: boolean; onClose: () 
   const [name, setName] = useState("");
   const [platform, setPlatform] = useState("Windows");
   const [reason, setReason] = useState("");
+  const [config, setConfig] = useState<RequestConfigState>(() => requestConfigFrom());
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -156,18 +341,33 @@ export function NewDeviceDialog({ open, onClose }: { open: boolean; onClose: () 
       setName("");
       setPlatform("Windows");
       setReason("");
+      setConfig(requestConfigFrom());
       setErr("");
     }
   }, [open]);
   const submit = async () => {
-    const v = name.trim();
-    if (v.length < 2 || v.length > 20) return setErr("设备名称需为 2–20 个字符");
-    if (devices.some((d) => d.name === v)) return setErr("与本人现有设备重名");
+    const value = name.trim();
+    if (value.length < 2 || value.length > 20) return setErr("设备名称需为 2–20 个字符");
+    if (devices.some((d) => d.name === value)) return setErr("与本人现有设备重名");
+    const invalid = validateRequestConfig(config, []);
+    if (invalid) return setErr(invalid);
     setBusy(true);
+    setErr("");
     try {
-      await addRequest({ kind: "new_device", deviceName: v, platform, reason: reason.trim() });
+      await addRequest({
+        kind: "new_device",
+        deviceName: value,
+        platform,
+        reason: reason.trim(),
+        validity_days: config.validityDays,
+        vpn_credential_mode: config.vpnMode,
+        vpn_password: config.vpnMode === "manual" ? config.vpnPassword : undefined,
+        fixed_ip: config.fixedIp.trim(),
+        requested_fixed_ip: config.fixedIp.trim(),
+        requested_route_cidrs: config.requestedRoutes.map((route) => route.trim()).filter(Boolean),
+      });
       onClose();
-      toast({ tone: "ok", title: "申请已提交", desc: "等待管理员审核，批准并签发后方可下载。" });
+      toast({ tone: "ok", title: "申请已提交", desc: "管理员将统一核实全部配置，批准并签发后可在申请中一次性读取密码。" });
     } catch (cause) {
       setErr(cause instanceof Error ? cause.message : "提交失败");
     } finally {
@@ -179,32 +379,16 @@ export function NewDeviceDialog({ open, onClose }: { open: boolean; onClose: () 
       open={open}
       onClose={onClose}
       title="申请新增设备"
-      desc="新增设备需管理员审核，批准并签发证书后才能下载配置。"
-      width={480}
-      footer={
-        <>
-          <Button onClick={onClose}>取消</Button>
-          <Button variant="primary" loading={busy} onClick={submit}>
-            提交申请
-          </Button>
-        </>
-      }
+      desc="申请时需提交密码方式、有效期、固定 IP 与访问网段；路由策略由管理员审批时统一配置。"
+      width={680}
+      footer={<><Button onClick={onClose}>取消</Button><Button variant="primary" loading={busy} onClick={() => void submit()}>提交申请</Button></>}
     >
       <div className="space-y-4">
         {err && <Banner tone="warn">{err}</Banner>}
-        <Field label="设备名称" required error={err.includes("名称") ? err : null} hint="2–20 个字符">
-          <Input value={name} maxLength={20} onChange={(e) => setName(e.target.value)} autoComplete="off" />
-        </Field>
-        <Field label="类型 / 系统">
-          <Select value={platform} onChange={(e) => setPlatform(e.target.value)}>
-            {["Windows", "macOS", "Linux", "iOS", "Android"].map((p) => (
-              <option key={p}>{p}</option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="申请理由（可选）">
-          <Textarea value={reason} maxLength={200} rows={2} onChange={(e) => setReason(e.target.value)} />
-        </Field>
+        <Field label="设备名称" required hint="2–20 个字符"><Input value={name} maxLength={20} onChange={(e) => setName(e.target.value)} autoComplete="off" /></Field>
+        <Field label="类型 / 系统"><Select value={platform} onChange={(e) => setPlatform(e.target.value)}>{["Windows", "macOS", "Linux", "iOS", "Android"].map((p) => <option key={p}>{p}</option>)}</Select></Field>
+        <Field label="申请理由（可选）"><Textarea value={reason} maxLength={200} rows={2} onChange={(e) => setReason(e.target.value)} /></Field>
+        <RequestConfigFields config={config} setConfig={setConfig} allowedRoutes={[]} />
       </div>
     </Modal>
   );
@@ -214,13 +398,22 @@ export function ReissueDialog({ device, onClose }: { device: PortalDevice | null
   const { addRequest } = usePortal();
   const toast = useToast();
   const [reason, setReason] = useState("");
+  const [config, setConfig] = useState<RequestConfigState>(() => requestConfigFrom());
+  const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
-    if (device) setReason("");
+    if (device) {
+      setReason("");
+      setConfig(requestConfigFrom());
+      setErr("");
+    }
   }, [device]);
   const submit = async () => {
     if (!device) return;
+    const invalid = validateRequestConfig(config, []);
+    if (invalid) return setErr(invalid);
     setBusy(true);
+    setErr("");
     try {
       await addRequest({
         kind: "reissue",
@@ -228,11 +421,17 @@ export function ReissueDialog({ device, onClose }: { device: PortalDevice | null
         deviceName: device.name,
         platform: device.platform,
         reason: reason.trim() || "证书即将到期或已过期，申请重签",
+        validity_days: config.validityDays,
+        vpn_credential_mode: config.vpnMode,
+        vpn_password: config.vpnMode === "manual" ? config.vpnPassword : undefined,
+        fixed_ip: config.fixedIp.trim(),
+        requested_fixed_ip: config.fixedIp.trim(),
+        requested_route_cidrs: config.requestedRoutes.map((route) => route.trim()).filter(Boolean),
       });
       onClose();
-      toast({ tone: "ok", title: "重签申请已提交", desc: "等待管理员审核。" });
+      toast({ tone: "ok", title: "重签申请已提交", desc: "管理员将统一核实全部配置，批准并签发后生效。" });
     } catch (cause) {
-      toast({ tone: "bad", title: "提交失败", desc: cause instanceof Error ? cause.message : "" });
+      setErr(cause instanceof Error ? cause.message : "提交失败");
     } finally {
       setBusy(false);
     }
@@ -243,24 +442,15 @@ export function ReissueDialog({ device, onClose }: { device: PortalDevice | null
       onClose={onClose}
       title="申请证书重签"
       desc="重签需管理员审核，批准并签发后才能下载新配置。"
-      width={480}
-      footer={
-        <>
-          <Button onClick={onClose}>取消</Button>
-          <Button variant="primary" loading={busy} onClick={submit}>
-            提交申请
-          </Button>
-        </>
-      }
+      width={680}
+      footer={<><Button onClick={onClose}>取消</Button><Button variant="primary" loading={busy} onClick={() => void submit()}>提交申请</Button></>}
     >
       {device && (
         <div className="space-y-4">
-          <Banner tone="neutral">
-            设备“{device.name}”当前证书状态：{device.certStatus === "expired" ? "已过期" : device.certStatus === "revoked" ? "已吊销" : "即将到期或不安全"}。重签将生成新证书，旧证书会被吊销。
-          </Banner>
-          <Field label="申请理由（可选）">
-            <Textarea value={reason} maxLength={200} rows={2} onChange={(e) => setReason(e.target.value)} />
-          </Field>
+          {err && <Banner tone="warn">{err}</Banner>}
+          <Banner tone="neutral">设备“{device.name}”当前证书状态：{device.certStatus === "expired" ? "已过期" : device.certStatus === "revoked" ? "已吊销" : "即将到期或不安全"}。重签将生成新证书，旧证书会被吊销。</Banner>
+          <Field label="申请理由（可选）"><Textarea value={reason} maxLength={200} rows={2} onChange={(e) => setReason(e.target.value)} /></Field>
+          <RequestConfigFields config={config} setConfig={setConfig} allowedRoutes={[]} />
         </div>
       )}
     </Modal>

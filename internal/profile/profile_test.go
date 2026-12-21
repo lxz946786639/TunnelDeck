@@ -46,6 +46,64 @@ func TestBuild(t *testing.T) {
 	}
 }
 
+func TestBuildFullTunnelAddsDefaultGateway(t *testing.T) {
+	opts := Options{
+		DeviceName:       "dev-full",
+		CommonName:       "dev-full",
+		RemoteHost:       "vpn.example.com",
+		RemotePort:       11194,
+		Protocol:         "tcp",
+		CASuffix:         "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----",
+		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nccc\n-----END CERTIFICATE-----",
+		ClientKeySuffix:  "-----BEGIN PRIVATE KEY-----\nk\n-----END PRIVATE KEY-----",
+		Cipher:           "AES-256-GCM",
+		FullTunnel:       true,
+		DNSServers:       []string{"1.1.1.1", "8.8.8.8"},
+		Topology:         "subnet",
+	}
+	out, err := Build(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	if !strings.Contains(s, "redirect-gateway def1\n") {
+		t.Error("full tunnel profile is missing redirect-gateway def1")
+	}
+	if strings.Contains(s, "\nroute ") {
+		t.Error("full tunnel profile must not contain split-tunnel route directives")
+	}
+	if !strings.Contains(s, "push \"dhcp-option DNS 1.1.1.1\"\n") || !strings.Contains(s, "push \"dhcp-option DNS 8.8.8.8\"\n") {
+		t.Error("full tunnel profile is missing DNS pushes")
+	}
+}
+
+func TestBuildSplitTunnelDoesNotAddDefaultGateway(t *testing.T) {
+	opts := Options{
+		DeviceName:       "dev-split",
+		CommonName:       "dev-split",
+		RemoteHost:       "vpn.example.com",
+		RemotePort:       11194,
+		Protocol:         "tcp",
+		CASuffix:         "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----",
+		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nccc\n-----END CERTIFICATE-----",
+		ClientKeySuffix:  "-----BEGIN PRIVATE KEY-----\nk\n-----END PRIVATE KEY-----",
+		Cipher:           "AES-256-GCM",
+		RouteCIDRs:       []string{"172.16.0.0/12"},
+		FullTunnel:       false,
+	}
+	out, err := Build(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	if strings.Contains(s, "redirect-gateway") {
+		t.Error("split tunnel profile must not redirect the default gateway")
+	}
+	if !strings.Contains(s, "route 172.16.0.0/12\n") {
+		t.Error("split tunnel profile is missing its route")
+	}
+}
+
 func TestBuildRejectsBadInput(t *testing.T) {
 	base := Options{
 		DeviceName:       "dev-1",

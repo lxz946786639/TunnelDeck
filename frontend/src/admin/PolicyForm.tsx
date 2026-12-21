@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
 import { Button, Checkbox, DescList, Field, Input, Select } from "../ds/primitives";
 import { Banner } from "../ds/feedback";
-import { Modal } from "../ds/overlay";
+import { Drawer } from "../ds/overlay";
 import { Tag } from "../ds/status";
 import { cx } from "../ds/cx";
 import { fmtDateTime } from "../lib/format";
@@ -261,6 +261,8 @@ export function Prechecks({ checks }: { checks: Check[] }) {
   );
 }
 
+const policyPending = (revision: ApiPolicyRevision) => !revision.applied_at && revision.result !== "failed";
+
 /** 策略事实摘要（只读）。 */
 export function PolicyFacts({ resolved }: { resolved: Resolved | null }) {
   if (!resolved)
@@ -290,14 +292,17 @@ type PolicyAdjustProps = {
   deviceId: string;
   deviceName: string;
   current?: ApiPolicyRevision;
+  revisions?: ApiPolicyRevision[];
   onClose: () => void;
   onApplied?: (operationId: string) => void;
 };
 
 /** 设备策略调整弹窗：预览 → 确认 → 提交真实 apply 任务。 */
-export function PolicyAdjust({ deviceId, deviceName, current, onClose, onApplied }: PolicyAdjustProps) {
-  const { defaults } = useConfig();
-  const { refresh } = useOps();
+export function PolicyAdjust({ deviceId, deviceName, current, revisions = [], onClose, onApplied }: PolicyAdjustProps) {
+  const config = useConfig();
+  const ops = useOps();
+  const defaults = config?.defaults ?? null;
+  const refresh = ops?.refresh;
   const [draft, setDraft] = useState<PolicyDraft>(() =>
     current
       ? {
@@ -313,6 +318,7 @@ export function PolicyAdjust({ deviceId, deviceName, current, onClose, onApplied
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<{ policy: Record<string, unknown> } | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [editing, setEditing] = useState(false);
   const def = defaultsFrom(defaults);
   const resolved = resolve(draft, def);
   const checks = precheck(draft, resolved, {
@@ -386,83 +392,127 @@ export function PolicyAdjust({ deviceId, deviceName, current, onClose, onApplied
     source: (current.source === "admin_custom" ? "管理员设置" : "服务端默认") as "服务端默认" | "管理员设置",
   } : undefined, resolved) : [];
 
+  const currentResolved: Resolved | null = current
+    ? {
+        mode: current.mode as PolicyMode,
+        inherited: current.inherited,
+        routes: current.route_cidrs,
+        dns: current.dns_servers,
+        dnsInherited: current.inherited,
+        dhcp: current.bypass_dhcp,
+        source: current.source === "admin_custom" ? "管理员设置" : "服务端默认",
+      }
+    : null;
+
   return (
-    <Modal
+    <Drawer
       open
-      width={640}
-      title={"调整路由策略 · " + deviceName}
+      width={720}
+      title={"路由策略 · " + deviceName}
+      subtitle={editing ? "修改策略后需预检并创建应用任务" : "查看当前生效策略与版本历史"}
       onClose={onClose}
       footer={
-        <>
-          <Button onClick={onClose}>取消</Button>
-          {!confirming ? (
-            <Button
-              variant="primary"
-              loading={busy}
-              disabled={!resolved || blockers.length > 0 || !changed}
-              onClick={() => void doPreview()}
-            >
-              预检
-            </Button>
-          ) : (
-            <Button variant="danger" loading={busy} onClick={() => void doApply()}>
-              确认应用
-            </Button>
-          )}
-        </>
-      }
-    >
-      <div className="space-y-5">
-        <Banner tone="neutral">
-          策略变更生成新版本并由后台任务应用；应用前不会写入任何设备配置。当前版本：
-          {current ? "v" + current.version + "（" + fmtDateTime(current.created_at) + "）" : "无"}
-        </Banner>
-        {error && <Banner tone="bad">{error}</Banner>}
-        <PolicyEditor draft={draft} onChange={setDraft} defaults={def} />
-        {resolved && (
-          <div className="space-y-2">
-            <p className="text-sm font-medium">解析结果</p>
-            <PolicyFacts resolved={resolved} />
-            {diffs.length > 0 && (
-              <ul className="list-disc space-y-1 pl-5 text-sm text-ink-2">
-                {diffs.map((d) => (
-                  <li key={d}>{d}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-        {preview && (
-          <div className="space-y-2">
-            <p className="text-sm font-medium">服务端预检</p>
-            <DescList
-              cols={1}
-              items={[
-                {
-                  label: "规范化策略",
-                  value: (
-                    <span className="font-mono text-xs">
-                      {JSON.stringify(preview.policy)}
-                    </span>
-                  ),
-                },
-              ]}
-            />
-            {!confirming && (
-              <Button variant="primary" size="sm" onClick={() => setConfirming(true)}>
-                预检通过，继续确认
+        editing ? (
+          <>
+            <Button onClick={() => setEditing(false)}>返回查看</Button>
+            {!confirming ? (
+              <Button
+                variant="primary"
+                loading={busy}
+                disabled={!resolved || blockers.length > 0 || (!changed && !(current && policyPending(current)))}
+                onClick={() => void doPreview()}
+              >
+                预检
+              </Button>
+            ) : (
+              <Button variant="danger" loading={busy} onClick={() => void doApply()}>
+                确认应用
               </Button>
             )}
+          </>
+        ) : (
+          <Button variant="primary" onClick={() => setEditing(true)}>
+            修改路由策略
+          </Button>
+        )
+      }
+    >
+      {error && <Banner tone="bad">{error}</Banner>}
+      {!editing ? (
+        <div className="space-y-5">
+          <div className="rounded-md border border-line bg-subtle px-3 py-2 text-sm">
+            <p className="font-medium">
+              当前策略版本：{current ? "v" + current.version : "无"}
+            </p>
+            <p className="mt-1 text-xs text-ink-3">
+              {current
+        ? policyPending(current)
+          ? "已冻结，待证书签发后生效 · " + fmtDateTime(current.created_at)
+          : "已应用 · " + fmtDateTime(current.applied_at ?? current.created_at)
+        : "该设备尚未生成路由策略版本"}
+            </p>
           </div>
-        )}
-        {!preview && !confirming && <Prechecks checks={checks} />}
-        {confirming && (
-          <Banner tone="warn" title="确认应用策略">
-            将为设备「{deviceName}」创建策略应用任务。若设备当前在线，新配置在下次连接后生效。
+          <div>
+            <p className="mb-2 text-sm font-medium">当前策略</p>
+            <PolicyFacts resolved={currentResolved} />
+          </div>
+          <div>
+            <p className="mb-2 text-sm font-medium">路由策略版本历史</p>
+            <PolicyHistory revisions={revisions} />
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-5">
+          <Banner tone="neutral">
+            策略变更生成新版本并由后台任务应用；应用前不会写入任何设备配置。当前版本：
+            {current ? "v" + current.version + "（" + fmtDateTime(current.created_at) + "）" : "无"}
           </Banner>
-        )}
-      </div>
-    </Modal>
+          <PolicyEditor draft={draft} onChange={setDraft} defaults={def} />
+          {resolved && (
+            <div className="space-y-2">
+              <p className="text-sm font-medium">解析结果</p>
+              <PolicyFacts resolved={resolved} />
+              {diffs.length > 0 && (
+                <ul className="list-disc space-y-1 pl-5 text-sm text-ink-2">
+                  {diffs.map((d) => (
+                    <li key={d}>{d}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+          {preview && (
+            <div className="space-y-2">
+              <p className="text-sm font-medium">服务端预检</p>
+              <DescList
+                cols={1}
+                items={[
+                  {
+                    label: "规范化策略",
+                    value: (
+                      <span className="font-mono text-xs">
+                        {JSON.stringify(preview.policy)}
+                      </span>
+                    ),
+                  },
+                ]}
+              />
+              {!confirming && (
+                <Button variant="primary" size="sm" onClick={() => setConfirming(true)}>
+                  预检通过，继续确认
+                </Button>
+              )}
+            </div>
+          )}
+          {!preview && !confirming && <Prechecks checks={checks} />}
+          {confirming && (
+            <Banner tone="warn" title="确认应用策略">
+              将为设备「{deviceName}」创建策略应用任务。若设备当前在线，新配置在下次连接后生效。
+            </Banner>
+          )}
+        </div>
+      )}
+    </Drawer>
   );
 }
 
@@ -481,10 +531,18 @@ export function PolicyHistory({ revisions }: { revisions: ApiPolicyRevision[] })
           <p className="mt-1 text-xs text-ink-2">
             {modeTextOf(r.mode as PolicyMode)} · 路由 {r.route_cidrs.join("、") || "无"} · DNS{" "}
             {r.dns_servers.join("、") || "无"} · {r.inherited ? "继承" : "自定义"} · {r.source}
-            {r.applied_at ? " · 已应用于 " + fmtDateTime(r.applied_at) : ""}
+            {r.applied_at
+              ? " · 已应用于 " + fmtDateTime(r.applied_at)
+              : r.result === "pending"
+                ? " · 待签发后应用"
+                : r.result === "failed"
+                  ? " · 应用失败"
+                  : ""}
           </p>
         </li>
       ))}
     </ul>
   );
 }
+
+export { defaultsFrom, draftFrom, normalize, precheck, resolve };

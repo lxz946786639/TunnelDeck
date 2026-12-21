@@ -34,6 +34,9 @@ type Options struct {
 	Cipher string
 	// RouteCIDRs are pushed to the client for split tunnel policies.
 	RouteCIDRs []string
+	// FullTunnel enables the default IPv4 gateway through the tunnel. It is
+	// resolved by the API from the device's active full_tunnel policy.
+	FullTunnel bool
 	// DNSServers are pushed to the client.
 	DNSServers []string
 	// Topology is the server topology (subnet is typical).
@@ -133,6 +136,11 @@ func Build(opts Options) ([]byte, error) {
 	b.WriteString("\n<key>\n")
 	b.WriteString(strings.TrimRight(opts.ClientKeySuffix, "\n"))
 	b.WriteString("\n</key>\n")
+	if opts.FullTunnel {
+		// def1 installs 0.0.0.0/1 and 128.0.0.0/1 instead of replacing the
+		// host's existing default route, which is safer on office machines.
+		b.WriteString("redirect-gateway def1\n")
+	}
 	for _, route := range opts.RouteCIDRs {
 		fmt.Fprintf(&b, "route %s\n", route)
 	}

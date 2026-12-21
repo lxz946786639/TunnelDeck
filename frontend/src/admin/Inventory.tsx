@@ -7,7 +7,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { useOps } from "../state/ops";
+import { useOps, useRefreshOnOpsComplete } from "../state/ops";
 import { useSession } from "../state/session";
 import { OpStatusTag, Tag, accountStatusMeta, certStatusMeta, type AccountStatus, type CertStatus } from "../ds/status";
 import { EmptyState } from "../ds/feedback";
@@ -54,6 +54,8 @@ export type Asset = {
   memo: string;
   vpnUsername?: string;
   vpnCredentialState?: string;
+  /** Active routing policy projection from the API (list rows). */
+  policy?: NonNullable<ApiDevice["policy"]>;
 };
 
 export const now = () => new Date().toISOString();
@@ -79,6 +81,15 @@ export const canRotate = (d: Asset) => canRenew(d);
 // 吊销：额外允许 revoking（重试卡住的吊销）。
 export const canRevoke = (d: Asset) =>
   !d.unissued && ["valid", "expiring", "expired", "revoking"].includes(d.certStatus);
+// 删除门禁：仅未签发、已过期、已吊销可删除；处理中状态禁止删除。
+export const canDelete = (d: Asset) => {
+  if (d.unissued) return true;
+  if (["expired", "revoked"].includes(d.certStatus)) return true;
+  if (["valid", "expiring"].includes(d.certStatus)) {
+    return !!d.notAfter && Date.parse(d.notAfter) <= Date.now();
+  }
+  return false;
+};
 
 function mapUser(user: ApiUser): Account {
   return {
@@ -131,14 +142,17 @@ function mapDevice(device: ApiDevice): Asset {
     disconnected: device.state !== "active",
     memo: device.note,
     vpnUsername: cred?.username,
+    policy: device.policy,
     vpnCredentialState: cred
       ? cred.locked
         ? "locked"
         : !cred.enabled
           ? "disabled"
-          : cred.must_reset
-            ? "must_reset"
-            : "ready"
+          : cred.password_status === "uninitialized"
+            ? "uninitialized"
+            : cred.password_status === "changed"
+              ? "changed"
+              : "initial"
       : undefined,
   };
 }
@@ -192,6 +206,8 @@ function useInventoryState() {
       setError(cause instanceof Error ? cause.message : "数据读取失败");
     }
   };
+
+  useRefreshOnOpsComplete(() => refresh());
 
   useEffect(() => {
     alive.current = true;

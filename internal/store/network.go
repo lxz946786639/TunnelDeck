@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"ovpn-admin/internal/domain"
 )
 
 // NetworkDefaults holds the server-wide routing and DNS defaults.
 type NetworkDefaults struct {
+	Mode           string    `json:"mode"`
 	RouteCIDRs     []string  `json:"route_cidrs"`
 	DNSServers     []string  `json:"dns_servers"`
 	AllowedRoutes  []string  `json:"allowed_routes"`
@@ -50,6 +52,16 @@ func (s *Store) LatestNetworkDefaults(ctx context.Context) (NetworkDefaults, err
 	defaults := NetworkDefaults{}
 	if err := json.Unmarshal(body, &defaults); err != nil {
 		return NetworkDefaults{}, err
+	}
+	if defaults.Mode != string(domain.PolicyFullTunnel) && defaults.Mode != string(domain.PolicySplitTunnel) {
+		if len(defaults.RouteCIDRs) > 0 {
+			defaults.Mode = string(domain.PolicySplitTunnel)
+		} else {
+			defaults.Mode = string(domain.PolicyFullTunnel)
+		}
+	}
+	if defaults.Mode == string(domain.PolicyFullTunnel) {
+		defaults.RouteCIDRs = []string{}
 	}
 	// Normalize legacy revisions where JSON fields were stored as null.
 	if defaults.RouteCIDRs == nil {

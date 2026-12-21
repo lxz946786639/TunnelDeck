@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -12,6 +13,7 @@ import (
 	"ovpn-admin/internal/auth"
 	"ovpn-admin/internal/config"
 	"ovpn-admin/internal/domain"
+	"ovpn-admin/internal/store"
 )
 
 // withRequestContext injects an authenticated session and request id into the
@@ -22,13 +24,80 @@ func withRequestContext(session auth.Session) context.Context {
 	return context.WithValue(ctx, requestIDKey, "req-test")
 }
 
+// TestBuildRequestPolicySnapshotFromDefaults verifies that a device request
+// always receives a server-default policy snapshot, never the user-submitted
+// policy. Routing policy is admin-only: the snapshot is inherited, sourced as
+// server_default, and carries the current defaults' mode/routes/DNS.
+func TestBuildRequestPolicySnapshotFromDefaults(t *testing.T) {
+	defaults := store.NetworkDefaults{
+		Mode:          "split_tunnel",
+		RouteCIDRs:    []string{"172.16.30.0/24"},
+		DNSServers:    []string{"114.114.114.114"},
+		AllowedRoutes: []string{"172.16.30.0/24"},
+		AllowedDNS:    []string{},
+	}
+	policy, err := buildRequestPolicySnapshot(defaults)
+	if err != nil {
+		t.Fatalf("buildRequestPolicySnapshot: %v", err)
+	}
+	if policy.Mode != domain.PolicySplitTunnel {
+		t.Fatalf("expected split_tunnel, got %s", policy.Mode)
+	}
+	if !policy.Inherited {
+		t.Fatal("expected inherited snapshot")
+	}
+	if policy.Source != string(domain.PolicySourceServerDefault) {
+		t.Fatalf("expected source server_default, got %s", policy.Source)
+	}
+	if len(policy.RouteCIDRs) != 1 || policy.RouteCIDRs[0] != "172.16.30.0/24" {
+		t.Fatalf("expected default routes, got %v", policy.RouteCIDRs)
+	}
+	if len(policy.DNSServers) != 1 || policy.DNSServers[0] != "114.114.114.114" {
+		t.Fatalf("expected default DNS, got %v", policy.DNSServers)
+	}
+
+	// Invalid or empty mode falls back to split_tunnel.
+	policy, err = buildRequestPolicySnapshot(store.NetworkDefaults{Mode: ""})
+	if err != nil {
+		t.Fatalf("buildRequestPolicySnapshot empty mode: %v", err)
+	}
+	if policy.Mode != domain.PolicySplitTunnel {
+		t.Fatalf("expected split_tunnel fallback, got %s", policy.Mode)
+	}
+}
+
+// TestMyDeviceRequestIgnoresUserPolicy verifies the portal submit endpoint no
+// longer trusts a client-submitted policy. The request body may still carry a
+// policy field (legacy clients) without being rejected; the stored policy is
+// always rebuilt from server defaults. With the dead-DB test server the handler
+// reaches LatestNetworkDefaults and fails downstream, proving decode accepted
+// the payload and the policy field did not trigger INVALID_JSON.
+func TestMyDeviceRequestIgnoresUserPolicy(t *testing.T) {
+	s := newTestServer(t)
+	user := domain.User{ID: uuid.New(), Username: "linxiuzi", Role: domain.RoleUser}
+	session := auth.Session{ID: uuid.New(), User: user, Token: "session-token", CSRFToken: "csrf"}
+
+	body := `{"kind":"new_device","device_name":"test","platform":"Windows","validity_days":365,"vpn_credential_mode":"auto","policy":{"mode":"full_tunnel","route_cidrs":["0.0.0.0/0"]}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/me/device-requests", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req = req.WithContext(withRequestContext(session))
+	rec := httptest.NewRecorder()
+	s.myDeviceRequests(rec, req)
+	if rec.Code == http.StatusBadRequest {
+		t.Fatalf("user policy must not be rejected as INVALID_JSON: %s", rec.Body.String())
+	}
+	if code := decodeError(t, rec).Code; code == "INVALID_JSON" {
+		t.Fatalf("expected downstream error, not INVALID_JSON: %s", rec.Body.String())
+	}
+}
+
 // TestNetworkDefaultsSaveAcceptsRoundTrippedUpdatedAt guards the save bug: the
 // frontend echoes back the `updated_at` field returned by GET /network/defaults.
 // decodeJSON disallows unknown fields, so the handler struct must accept it or a
 // otherwise-valid save is rejected as INVALID_JSON (400).
 func TestNetworkDefaultsSaveAcceptsRoundTrippedUpdatedAt(t *testing.T) {
 	s := newTestServer(t)
-	body := `{"route_cidrs":["172.16.30.0/24"],"dns_servers":["114.114.114.114"],"allowed_routes":[],"allowed_dns":[],"nat_enabled":false,"nat_chain":"TunnelDeck","forward_enabled":false,"updated_at":"2026-12-19T01:00:00Z"}`
+	body := `{"mode":"split_tunnel","route_cidrs":["172.16.30.0/24"],"dns_servers":["114.114.114.114"],"allowed_routes":[],"allowed_dns":[],"nat_enabled":false,"nat_chain":"TunnelDeck","forward_enabled":false,"updated_at":"2026-12-19T01:00:00Z"}`
 	rec := callHandler(t, s, s.networkDefaults, http.MethodPost, "/api/v1/network/defaults", body)
 	if rec.Code == http.StatusBadRequest {
 		t.Fatalf("save with round-tripped updated_at must not be rejected as invalid JSON: %s", rec.Body.String())

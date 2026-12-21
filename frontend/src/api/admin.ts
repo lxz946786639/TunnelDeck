@@ -5,6 +5,8 @@ export type { ApiOperation } from "./types"
 
 export const listUsers = () => apiFetch<{ items: ApiUser[]; next_cursor?: string }>("/users")
 export const listDevices = () => apiFetch<{ items: ApiDevice[]; next_cursor?: string }>("/devices")
+export const deleteDevice = (id: string) =>
+  apiFetch<{ operation_id: string; operation: ApiOperation }>(`/devices/${id}`, { method: "DELETE" })
 export const listAuditEvents = () => apiFetch<{ items: ApiAuditEvent[]; next_cursor?: string }>("/audit-events")
 export const listOperations = () => apiFetch<{ items: ApiOperation[]; next_cursor?: string }>("/operations")
 export const getOperation = (id: string) => apiFetch<{ operation: ApiOperation }>("/operations/" + id)
@@ -60,11 +62,17 @@ export const restoreDevice = (id: string) =>
 export const getDeviceVpnCredential = (id: string) =>
   apiFetch<{ credential: ApiVpnCredential }>(`/devices/${id}/vpn-credential`)
 
-export const resetDeviceVpnPassword = (id: string) =>
-  apiFetch<{ ok: boolean; username: string; password: string }>(`/devices/${id}/vpn-credential/reset`, { method: "POST" })
+export const revealInitialDeviceVpnPassword = (id: string) =>
+  apiFetch<{ username: string; password: string; password_status: string }>(`/devices/${id}/vpn-credential/initial-password`)
 
-export const setDeviceVpnCredentialEnabled = (id: string, enabled: boolean) =>
-  apiFetch<{ ok: boolean }>(`/devices/${id}/vpn-credential/${enabled ? "enable" : "disable"}`, { method: "POST" })
+export const setDeviceVpnPassword = (
+  id: string,
+  input: { mode: "auto" | "manual"; password?: string },
+) =>
+  apiFetch<{ ok: boolean; username: string; password?: string; password_status: string }>(
+    `/devices/${id}/vpn-credential/password`,
+    { method: "POST", body: JSON.stringify(input) },
+  )
 
 export const unlockDeviceVpnCredential = (id: string) =>
   apiFetch<{ ok: boolean }>(`/devices/${id}/vpn-credential/unlock`, { method: "POST" })
@@ -151,12 +159,31 @@ export const createClientPackageLink = (input: {
 }) => apiFetch<{ package: ApiClientPackage }>("/client-packages/link", { method: "POST", body: JSON.stringify(input) })
 
 export const listDeviceRequests = () => apiFetch<{ items: ApiDeviceRequest[]; next_cursor?: string }>("/device-requests")
-export const reviewDeviceRequest = (id: string, action: "approve" | "reject") =>
-  apiFetch<{ ok: boolean; state: string; operation_id?: string; issue_error?: string }>(`/device-requests/${id}/${action}`, { method: "POST" })
+export const reviewDeviceRequest = (
+  id: string,
+  action: "approve" | "reject",
+  config?: Record<string, unknown>,
+) =>
+  apiFetch<{ ok: boolean; state: string; operation_id?: string; issue_error?: string }>(`/device-requests/${id}/${action}`, {
+    method: "POST",
+    body: config ? JSON.stringify(config) : undefined,
+  })
 
 export type CertificateAction = "renew" | "rotate" | "revoke"
-export const certificateAction = (id: string, action: CertificateAction) =>
-  apiFetch<{ operation_id: string; operation: ApiOperation }>(`/certificates/${id}/${action}`, { method: "POST" })
+export type CertificateActionInput = {
+  validity_days?: number
+  vpn_credential_mode?: "keep" | "auto" | "manual"
+  vpn_password?: string
+}
+export const certificateAction = (
+  id: string,
+  action: CertificateAction,
+  input?: CertificateActionInput,
+) =>
+  apiFetch<{ operation_id: string; operation: ApiOperation }>(`/certificates/${id}/${action}`, {
+    method: "POST",
+    body: input ? JSON.stringify(input) : undefined,
+  })
 
 export const restartServer = () =>
   apiFetch<{ operation_id: string; operation: ApiOperation }>("/server/restart", { method: "POST" })
@@ -258,7 +285,7 @@ export const applyNetworkDefaults = (deviceIds: string[]) =>
     body: JSON.stringify({ device_ids: deviceIds }),
   })
 
-export const issueCertificate = (input: {
+export type CertificateIssueInput = {
   user_id?: string | null
   device_id?: string | null
   name: string
@@ -266,19 +293,19 @@ export const issueCertificate = (input: {
   policy?: Record<string, unknown>
   fixed_ip?: string
   purpose?: string
-}) =>
+  validity_days?: number
+  vpn_credential_mode?: "auto" | "manual"
+  vpn_password?: string
+  policy_revision_id?: string
+  requested_route_cidrs?: string[]
+  coverage_exception_note?: string
+}
+export const issueCertificate = (input: CertificateIssueInput) =>
   apiFetch<{ operation_id: string; operation: ApiOperation }>("/certificates/issue", {
     method: "POST",
     body: JSON.stringify(input),
   })
-export const issuancePreview = (input: {
-  user_id?: string | null
-  device_id?: string | null
-  name: string
-  platform?: string
-  policy?: Record<string, unknown>
-  fixed_ip?: string
-}) =>
+export const issuancePreview = (input: Omit<CertificateIssueInput, "purpose">) =>
   apiFetch<{ blockers: string[]; policy: Record<string, unknown>; quota: { limit: number } }>(
     "/certificates/issuance-preview",
     { method: "POST", body: JSON.stringify(input) },

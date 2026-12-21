@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Activity,
   ArrowDown,
@@ -14,7 +14,7 @@ import { Banner, EmptyState, LoadingBlock } from "../../ds/feedback";
 import { ConfirmDialog, Drawer } from "../../ds/overlay";
 import { DataTable, FilterBar, type Column } from "../../ds/table";
 import { Bytes, Freshness, OpStatusTag, Tag } from "../../ds/status";
-import { useOps } from "../../state/ops";
+import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
 import { useRouter, Link } from "../../lib/router";
 import { fmtDateTime, fmtDuration, TZ_LABEL } from "../../lib/format";
 import { listSessions, listSessionHistory, disconnectSession } from "../../api/admin";
@@ -49,7 +49,7 @@ function Pair({ up, down, rate = false }: { up?: number; down?: number; rate?: b
 
 export default function Connections() {
   const { users, devices, stale, sample, refresh } = useInventory();
-  const { openOp } = useOps();
+  const { openOp, upsertOperation } = useOps();
   const { path, navigate } = useRouter();
   const initialId = new URLSearchParams(path.split("?")[1]).get("id");
   const [tab, choose] = useState<"live" | "history" | "stats">("live");
@@ -81,10 +81,11 @@ export default function Connections() {
     }
   };
 
-  useState(() => {
+  useRefreshOnOpsComplete(() => load());
+  useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  });
+  }, []);
 
   const realtime = tab === "live",
     stats = tab === "stats";
@@ -278,8 +279,21 @@ export default function Connections() {
     if (!focus || busy) return;
     setBusy(true);
     try {
-      await disconnectSession(focus.id);
+      const result = await disconnectSession(focus.id);
       ask([]);
+      upsertOperation({
+        id: result.operation_id,
+        title: "断开会话",
+        category: "连接",
+        target: "session · " + focus.id,
+        initiator: "管理员",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        status: "queued",
+        currentStep: 0,
+        attempts: 0,
+        steps: [],
+      });
       await load();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "断开任务创建失败");

@@ -15,7 +15,8 @@ import { Banner } from "../../ds/feedback";
 import { Modal, ConfirmDialog } from "../../ds/overlay";
 import { Tag } from "../../ds/status";
 import { DataTable } from "../../ds/table";
-import { useOps } from "../../state/ops";
+import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
+import { useConfig } from "../ConfigStore";
 import { fmtDateTime } from "../../lib/format";
 import {
   getNetworkDefaults,
@@ -38,6 +39,7 @@ import type { ApiNetworkDefaults, ApiPoolUsage, ApiHostProbeResult } from "../..
 import type { ApiNatStatus } from "../../api/admin";
 
 const blankDefaults = (): ApiNetworkDefaults => ({
+  mode: "full_tunnel",
   route_cidrs: [],
   dns_servers: [],
   allowed_routes: [],
@@ -57,6 +59,7 @@ function normalizeDefaults(value: unknown): ApiNetworkDefaults {
   const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
   const base = blankDefaults();
   return {
+    mode: raw.mode === "split_tunnel" ? "split_tunnel" : "full_tunnel",
     route_cidrs: stringList(raw.route_cidrs),
     dns_servers: stringList(raw.dns_servers),
     allowed_routes: stringList(raw.allowed_routes),
@@ -78,6 +81,7 @@ function cidrList(value: string): string[] {
 /* ---------------- 网络管理 ---------------- */
 function NetworkPanel() {
   const { refresh } = useOps();
+  const { refreshDefaults } = useConfig();
   const [defaults, setDefaults] = useState<ApiNetworkDefaults>(blankDefaults());
   const [loading, setLoading] = useState(true);
   const [pool, setPool] = useState<ApiPoolUsage | null>(null);
@@ -111,6 +115,7 @@ function NetworkPanel() {
       setLoading(false);
     }
   };
+  useRefreshOnOpsComplete(() => load());
   useEffect(() => {
     void load();
     void loadProbe();
@@ -122,6 +127,7 @@ function NetworkPanel() {
     setError("");
     try {
       await saveNetworkDefaults(defaults);
+      await refreshDefaults();
       setSaved(true);
       await load();
     } catch (cause) {
@@ -210,17 +216,32 @@ function NetworkPanel() {
   return (
     <div className="space-y-4">
       {error && <Banner tone="bad">{error}</Banner>}
-      {saved && <Banner tone="ok">网络默认值已保存。已签发证书不会回写，新签发设备将使用新默认值。</Banner>}
+      {saved && <Banner tone="ok">网络默认值已保存。已签发证书的路由策略在签发时已冻结为快照，不会随本次修改回写；新签发设备将使用新默认值。</Banner>}
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader
             title="默认路由与 DNS"
-            desc="签发时“继承服务端默认”的来源；保存后不回写已签发证书。"
+            desc="签发时“继承服务端默认”的来源；修改默认值不会回写已签发证书。"
           />
           <div className="space-y-4 px-4 py-4">
+            <Field label="默认路由模式" hint="全流量模式会下发 redirect-gateway，指定网段模式只推送下方业务网段">
+              <Select
+                value={defaults.mode}
+                onChange={(e) =>
+                  setDefaults({
+                    ...defaults,
+                    mode: e.target.value === "split_tunnel" ? "split_tunnel" : "full_tunnel",
+                    route_cidrs: e.target.value === "full_tunnel" ? [] : defaults.route_cidrs,
+                  })
+                }
+              >
+                <option value="full_tunnel">转发全部 IPv4 流量</option>
+                <option value="split_tunnel">仅转发指定网段</option>
+              </Select>
+            </Field>
             <Field
               label="默认推送路由（IPv4 CIDR，每行一个）"
-              hint="留空表示不额外推送业务网段，仅保留 VPN 内网可达"
+              hint={defaults.mode === "full_tunnel" ? "全流量模式下无需配置，保存时会自动清空" : "仅转发指定网段模式下生效"}
             >
               <textarea
                 className="min-h-24 w-full rounded-md border border-line-strong bg-surface px-2.5 py-2 font-mono text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
@@ -546,6 +567,7 @@ function ServicePanel() {
       setLoading(false);
     }
   };
+  useRefreshOnOpsComplete(() => load());
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps

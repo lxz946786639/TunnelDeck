@@ -21,17 +21,27 @@ import (
 // IssueInput is the frozen payload of a certificate_issue operation. It is
 // validated at request time and never re-read from the HTTP request.
 type IssueInput struct {
-	CommonName  string               `json:"common_name"`
-	Purpose     string               `json:"purpose"`
-	Policy      domain.RoutingPolicy `json:"policy"`
-	FixedIP     string               `json:"fixed_ip,omitempty"`
-	ActorID     *uuid.UUID           `json:"actor_id,omitempty"`
-	Device      IssueTarget          `json:"device"`
-	RenewedFrom *string              `json:"renewed_from_cn,omitempty"`
-	Rotation    *string              `json:"rotation_from_cn,omitempty"`
+	ValidityDays         int                  `json:"validity_days,omitempty"`
+	VpnCredentialMode    string               `json:"vpn_credential_mode,omitempty"`
+	VpnPasswordHash      string               `json:"vpn_password_hash,omitempty"`
+	VpnPasswordEncrypted string               `json:"vpn_password_encrypted,omitempty"`
+	VpnPasswordSource    string               `json:"vpn_password_source,omitempty"`
+	CommonName           string               `json:"common_name"`
+	Purpose              string               `json:"purpose"`
+	Policy               domain.RoutingPolicy `json:"policy"`
+	FixedIP              string               `json:"fixed_ip,omitempty"`
+	ActorID              *uuid.UUID           `json:"actor_id,omitempty"`
+	Device               IssueTarget          `json:"device"`
+	RenewedFrom          *string              `json:"renewed_from_cn,omitempty"`
+	Rotation             *string              `json:"rotation_from_cn,omitempty"`
 	// RequestID links the issuance to an approved device request so the
 	// generated one-time password can be delivered to the applicant.
 	RequestID *uuid.UUID `json:"request_id,omitempty"`
+	// PolicyRevisionID freezes an existing routing policy revision instead of
+	// creating another policy snapshot for the same device.
+	PolicyRevisionID      *uuid.UUID `json:"policy_revision_id,omitempty"`
+	RequestedRouteCIDRs   []string   `json:"requested_route_cidrs,omitempty"`
+	CoverageExceptionNote string     `json:"coverage_exception_note,omitempty"`
 }
 
 // IssueTarget selects device ownership at orchestration time.
@@ -67,9 +77,18 @@ var issueSteps = []string{
 }
 
 // ErrConfigNotReady marks an operation where the certificate was issued but
-// the CCD write or read-back failed. Config download stays disabled and a
-// compensation retry is required.
+// the CCD write or read-back failed. The issued certificate is revoked as part
+// of the compensating rollback and config download stays disabled.
 var ErrConfigNotReady = errors.New("config not ready after certificate issuance")
+
+// ErrIssuanceRolledBack marks an operation whose partially issued certificate
+// and configuration were revoked after a later step failed.
+var ErrIssuanceRolledBack = errors.New("certificate issuance rolled back after partial success")
+
+var (
+	errPolicyRevisionUnhealthy     = errors.New("policy revision is unhealthy")
+	errPolicyRouteCoverageRequired = errors.New("policy route coverage required")
+)
 
 // CertificateIssuer orchestrates the full certificate issuance flow against
 // the store and the agent RPC. It implements Executor.
@@ -84,20 +103,36 @@ type CertificateIssuer struct {
 var _ Executor = (*CertificateIssuer)(nil)
 
 // Execute runs the orchestration for one certificate_issue operation.
-func (c *CertificateIssuer) Execute(ctx context.Context, op domain.Operation, input json.RawMessage) (any, error) {
+func (c *CertificateIssuer) Execute(ctx context.Context, op domain.Operation, input json.RawMessage) (result any, err error) {
 	var in IssueInput
 	if len(input) > 0 && string(input) != "null" {
 		if err := json.Unmarshal(input, &in); err != nil {
 			return nil, fmt.Errorf("operation input is invalid: %w", err)
 		}
 	}
+	if in.RequestID != nil {
+		defer func() {
+			if err != nil {
+				_ = c.Store.ClearRequestCredentialDelivery(ctx, *in.RequestID)
+			} else {
+				_ = c.Store.MarkRequestCredentialReady(ctx, *in.RequestID)
+			}
+		}()
+	}
 	if in.CommonName == "" {
 		return nil, errors.New("common_name is required")
+	}
+	in, err = NormalizeIssueInput(in)
+	if err != nil {
+		return nil, err
 	}
 	if err := validateIssueInput(in); err != nil {
 		return nil, err
 	}
 	state := issueState{issuer: c, op: op, in: in}
+	if err := state.prepareVpnCredential(); err != nil {
+		return nil, err
+	}
 	return state.run(ctx)
 }
 
@@ -109,12 +144,13 @@ type issueState struct {
 	policy domain.PolicyRevision
 	cert   domain.Certificate
 	ip     string
-	// vpnUsername/vpnPassword carry the freshly generated credential.
-	// The plaintext lives only in memory and is written back to an approved
-	// device request row for one-time delivery; it never enters the
-	// operation result, logs or audits.
-	vpnUsername string
-	vpnPassword string
+	// The password plaintext is prepared before any PKI mutation, then
+	// discarded after hashing. It never enters the operation input, result,
+	// logs or audits.
+	vpnUsername          string
+	vpnPasswordHash      string
+	vpnPasswordEncrypted string
+	vpnPasswordSource    string
 }
 
 func validateIssueInput(in IssueInput) error {
@@ -132,6 +168,70 @@ func validateIssueInput(in IssueInput) error {
 	if in.Purpose == string(domain.PurposeRecovery) && in.Device.New {
 		return errors.New("recovery cannot create a new device")
 	}
+	return nil
+}
+
+// NormalizeIssueInput applies request-time defaults to an issuance payload.
+func NormalizeIssueInput(in IssueInput) (IssueInput, error) {
+	days, err := NormalizeValidityDays(in.ValidityDays)
+	if err != nil {
+		return in, err
+	}
+	in.ValidityDays = days
+	mode, err := NormalizeIssueCredentialMode(in.VpnCredentialMode)
+	if err != nil {
+		return in, err
+	}
+	in.VpnCredentialMode = mode
+	if mode == "manual" {
+		if err := ValidateManualVpnPasswordHash(in.VpnPasswordHash); err != nil {
+			return in, err
+		}
+	}
+	return in, nil
+}
+
+// prepareVpnCredential produces the password hash and safe ciphertext before
+// the certificate is issued. This makes a missing encryption key or an
+// undecryptable manual password fail early, leaving the device unchanged.
+func (st *issueState) prepareVpnCredential() error {
+	if st.issuer.Auth == nil {
+		return errors.New("vpn credential service is not configured")
+	}
+	var password, source, encrypted string
+	if st.in.VpnCredentialMode == "manual" {
+		source = "manual"
+		encrypted = st.in.VpnPasswordEncrypted
+		if encrypted == "" {
+			return errors.New("encrypted initial password is required for manual issuance")
+		}
+		var err error
+		password, err = st.issuer.Auth.DecryptVpnSecret(encrypted)
+		if err != nil {
+			return fmt.Errorf("initial password decrypt failed: %w", err)
+		}
+		if err := ValidateManualVpnPassword(password); err != nil {
+			return err
+		}
+	} else {
+		source = "auto"
+		var err error
+		password, err = auth.GenerateVpnPassword()
+		if err != nil {
+			return fmt.Errorf("vpn credential generation failed: %w", err)
+		}
+		encrypted, err = st.issuer.Auth.EncryptVpnSecret(password)
+		if err != nil {
+			return fmt.Errorf("initial password encryption failed: %w", err)
+		}
+	}
+	hash, err := st.issuer.Auth.HashPassword(password)
+	if err != nil {
+		return fmt.Errorf("vpn password hash failed: %w", err)
+	}
+	st.vpnPasswordHash = hash
+	st.vpnPasswordEncrypted = encrypted
+	st.vpnPasswordSource = source
 	return nil
 }
 
@@ -176,7 +276,11 @@ func (st *issueState) run(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	st.ip, _ = ip.(string)
+	if allocation, ok := ip.(map[string]any); ok {
+		if address, ok := allocation["address"].(string); ok {
+			st.ip = address
+		}
+	}
 
 	if err := st.runIssueSteps(ctx); err != nil {
 		return nil, err
@@ -218,8 +322,7 @@ func (st *issueState) runIssueSteps(ctx context.Context) error {
 		// did not complete successfully. On the happy path the enable step
 		// has already marked the policy applied and the device config ready.
 		if issued && !succeeded {
-			_ = st.issuer.Store.MarkPolicyRevisionFailed(ctx, st.policy.ID)
-			_ = st.issuer.Store.SetDeviceConfigReady(ctx, st.device.ID, false, "")
+			st.rollback(ctx)
 		}
 	}()
 
@@ -272,7 +375,7 @@ func (st *issueState) runIssueSteps(ctx context.Context) error {
 	}
 
 	if _, err := st.step(ctx, StepVpnCredential, func() (any, error) {
-		return st.ensureVpnCredential(ctx)
+		return st.storeVpnCredential(ctx)
 	}); err != nil {
 		return err
 	}
@@ -341,45 +444,77 @@ func (st *issueState) checkQuota(ctx context.Context) (any, error) {
 }
 
 func (st *issueState) freezePolicy(ctx context.Context) (domain.PolicyRevision, error) {
-	policy := st.in.Policy
-	if policy.Mode == "" {
-		policy.Mode = domain.PolicyFullTunnel
+	var revision domain.PolicyRevision
+	if st.in.PolicyRevisionID != nil {
+		found, err := st.issuer.Store.FindPolicyRevisionByID(ctx, *st.in.PolicyRevisionID)
+		if err != nil {
+			return domain.PolicyRevision{}, fmt.Errorf("policy revision lookup failed: %w", err)
+		}
+		if found.DeviceID != st.device.ID {
+			return domain.PolicyRevision{}, errors.New("policy revision does not belong to the device")
+		}
+		switch found.Result {
+		case "pending", "applied", "":
+		default:
+			return domain.PolicyRevision{}, fmt.Errorf("policy revision is %s: %w", found.Result, errPolicyRevisionUnhealthy)
+		}
+		// A frozen revision is authoritative. Any policy payload in the request
+		// is ignored so the UI cannot bypass the device's active policy.
+		revision = found
+	} else {
+		policy := st.in.Policy
+		if policy.Mode == "" {
+			policy.Mode = domain.PolicyFullTunnel
+		}
+		source := domain.PolicySourceAdminCustom
+		if policy.Source == "server_default" || policy.Inherited {
+			source = domain.PolicySourceServerDefault
+		}
+		// Normalize validates CIDR syntax, duplicates, overlaps and VPN conflicts.
+		// Use the same allowlists as the HTTP layer (adjustRoutingPolicy /
+		// previewRoutingPolicy) so issuance and policy adjustment enforce identical
+		// semantics: empty allowlist = unrestricted, configured list = strict.
+		defaults, _ := st.issuer.Store.LatestNetworkDefaults(ctx)
+		normalized, err := policy.Normalize(parsePrefixes(defaults.AllowedRoutes), parsePrefixes(defaults.AllowedDNS), netip.Prefix{})
+		if err != nil {
+			return domain.PolicyRevision{}, err
+		}
+		// Reuse an existing revision when the same policy is submitted again.
+		// The UNIQUE(device_id, canonical_digest) index makes this safe.
+		if existing, err := st.issuer.Store.FindPolicyRevisionByDigest(ctx, st.device.ID, normalized.CanonicalID); err == nil {
+			revision = existing
+		} else {
+			created, err := st.issuer.Store.CreatePolicyRevision(ctx, store.IssuePolicyRevisionInput{
+				DeviceID:    st.device.ID,
+				Mode:        normalized.Mode,
+				RouteCIDRs:  normalized.RouteCIDRs,
+				DNSServers:  normalized.DNSServers,
+				BypassDHCP:  normalized.BypassDHCP,
+				Inherited:   normalized.Inherited,
+				Source:      source,
+				CanonicalID: normalized.CanonicalID,
+				CreatedBy:   st.in.ActorID,
+			})
+			if err != nil {
+				return domain.PolicyRevision{}, fmt.Errorf("policy revision failed: %w", err)
+			}
+			revision = created
+		}
 	}
-	source := domain.PolicySourceAdminCustom
-	if policy.Source == "server_default" || policy.Inherited {
-		source = domain.PolicySourceServerDefault
-	}
-	// Normalize validates CIDR syntax, duplicates, overlaps and VPN conflicts.
-	// Use the same allowlists as the HTTP layer (adjustRoutingPolicy /
-	// previewRoutingPolicy) so issuance and policy adjustment enforce identical
-	// semantics: empty allowlist = unrestricted, configured list = strict.
-	defaults, _ := st.issuer.Store.LatestNetworkDefaults(ctx)
-	normalized, err := policy.Normalize(parsePrefixes(defaults.AllowedRoutes), parsePrefixes(defaults.AllowedDNS), netip.Prefix{})
-	if err != nil {
-		return domain.PolicyRevision{}, err
-	}
-	// Reuse an existing revision when the same policy is submitted again.
-	// The UNIQUE(device_id, canonical_digest) index makes this safe.
-	if existing, err := st.issuer.Store.FindPolicyRevisionByDigest(ctx, st.device.ID, normalized.CanonicalID); err == nil {
-		return existing, nil
-	}
-	revision, err := st.issuer.Store.CreatePolicyRevision(ctx, store.IssuePolicyRevisionInput{
-		DeviceID:    st.device.ID,
-		Mode:        normalized.Mode,
-		RouteCIDRs:  normalized.RouteCIDRs,
-		DNSServers:  normalized.DNSServers,
-		BypassDHCP:  normalized.BypassDHCP,
-		Inherited:   normalized.Inherited,
-		Source:      source,
-		CanonicalID: normalized.CanonicalID,
-		CreatedBy:   st.in.ActorID,
-	})
-	if err != nil {
-		return domain.PolicyRevision{}, fmt.Errorf("policy revision failed: %w", err)
+	if len(st.in.RequestedRouteCIDRs) > 0 {
+		coverage := domain.CompareRequestedRoutes(st.in.RequestedRouteCIDRs, domain.RoutingPolicy{
+			Mode:       revision.Mode,
+			RouteCIDRs: revision.RouteCIDRs,
+			DNSServers: revision.DNSServers,
+		})
+		if coverage.Status == domain.RouteCoverageInvalid || domain.RouteCoverageRequiresReview(coverage.Status) {
+			if strings.TrimSpace(st.in.CoverageExceptionNote) == "" {
+				return domain.PolicyRevision{}, fmt.Errorf("%w: %s", errPolicyRouteCoverageRequired, coverage.Status)
+			}
+		}
 	}
 	return revision, nil
 }
-
 func (st *issueState) reserveIP(ctx context.Context) (any, error) {
 	if st.in.FixedIP == "" {
 		if existing, ok, err := st.issuer.Store.FindActiveIPAllocation(ctx, st.device.ID); err != nil {
@@ -397,10 +532,12 @@ func (st *issueState) reserveIP(ctx context.Context) (any, error) {
 }
 
 type agentIssueResult struct {
-	CommonName  string `json:"common_name"`
-	Serial      string `json:"serial"`
-	Fingerprint string `json:"fingerprint"`
-	Output      string `json:"output_digest"`
+	CommonName  string    `json:"common_name"`
+	Serial      string    `json:"serial"`
+	Fingerprint string    `json:"fingerprint"`
+	Output      string    `json:"output_digest"`
+	NotBefore   time.Time `json:"not_before,omitempty"`
+	NotAfter    time.Time `json:"not_after,omitempty"`
 }
 
 func (st *issueState) issueCertificate(ctx context.Context) (any, error) {
@@ -412,11 +549,11 @@ func (st *issueState) issueCertificate(ctx context.Context) (any, error) {
 		if st.in.Rotation != nil {
 			oldCN = *st.in.Rotation
 		}
-		result, err = st.issuer.Agent.RotateCertificate(ctx, st.op.RequestID, oldCN, st.in.CommonName)
+		result, err = st.issuer.Agent.RotateCertificate(ctx, st.op.RequestID, oldCN, st.in.CommonName, st.in.ValidityDays)
 	case domain.PurposeRenew, domain.PurposeReissue, domain.PurposeRecovery:
-		result, err = st.issuer.Agent.RenewCertificate(ctx, st.op.RequestID, st.in.CommonName)
+		result, err = st.issuer.Agent.RenewCertificate(ctx, st.op.RequestID, st.in.CommonName, st.in.ValidityDays)
 	default:
-		result, err = st.issuer.Agent.IssueCertificate(ctx, st.op.RequestID, st.in.CommonName)
+		result, err = st.issuer.Agent.IssueCertificate(ctx, st.op.RequestID, st.in.CommonName, st.in.ValidityDays)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("certificate issuance failed: %w", err)
@@ -425,15 +562,23 @@ func (st *issueState) issueCertificate(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	record, err := st.issuer.Store.CreateCertificateRecord(ctx, store.IssueCertificateInput{
-		DeviceID:       st.device.ID,
+	issuedAt := time.Now().UTC()
+	notBefore := parsed.NotBefore
+	if notBefore.IsZero() {
+		notBefore = issuedAt
+	}
+	notAfter := parsed.NotAfter
+	if notAfter.IsZero() {
+		notAfter = issuedAt.Add(time.Duration(st.in.ValidityDays) * 24 * time.Hour)
+	}
+	record, err := st.issuer.Store.CreateCertificateRecord(ctx, store.IssueCertificateInput{DeviceID: st.device.ID,
 		CommonName:     parsed.CommonName,
 		Serial:         parsed.Serial,
 		Fingerprint:    parsed.Fingerprint,
 		IssuedPolicyID: st.policy.ID,
 		OperationID:    st.op.ID,
-		NotBefore:      time.Now().UTC(),
-		NotAfter:       time.Now().UTC().AddDate(1, 0, 0),
+		NotBefore:      notBefore,
+		NotAfter:       notAfter,
 		RenewedFromID:  nil,
 		Metadata:       map[string]any{"purpose": st.in.Purpose, "fixed_ip": st.ip, "renewed_from_cn": st.in.RenewedFrom},
 	})
@@ -486,7 +631,7 @@ func (st *issueState) writeCCD(ctx context.Context) (any, error) {
 	payload := map[string]any{
 		"common_name": st.in.CommonName,
 		"addresses":   []string{},
-		"dns_servers": st.in.Policy.DNSServers,
+		"dns_servers": st.policy.DNSServers,
 	}
 	if st.ip != "" {
 		payload["addresses"] = []string{st.ip + " 255.255.255.255"}
@@ -515,10 +660,10 @@ func (st *issueState) readBackCCD(ctx context.Context) (any, error) {
 	if !parsed.Exists {
 		return nil, errors.New("ccd file is missing after write")
 	}
-	if st.in.Policy.Mode == domain.PolicyFullTunnel && parsed.Content == "" {
+	if st.policy.Mode == domain.PolicyFullTunnel && parsed.Content == "" {
 		return map[string]any{"exists": true, "verified": true, "note": "full tunnel without push directives"}, nil
 	}
-	if len(st.in.Policy.DNSServers) > 0 && !strings.Contains(parsed.Content, "dhcp-option DNS") {
+	if len(st.policy.DNSServers) > 0 && !strings.Contains(parsed.Content, "dhcp-option DNS") {
 		return nil, errors.New("ccd read-back does not contain DNS push directives")
 	}
 	if st.ip != "" && !strings.Contains(parsed.Content, "ifconfig-push") {
@@ -558,34 +703,45 @@ func (st *issueState) enableDownload(ctx context.Context) (any, error) {
 	return map[string]any{"config_ready": true}, nil
 }
 
-// ensureVpnCredential generates the device VPN password after a successful
-// issuance. The credential row keeps only the Argon2ID hash; the plaintext
-// password is delivered exclusively through an approved device request row
-// (one-time reveal) and never enters the operation result, logs or audits.
-// When the issuance was not triggered by a device request, the plaintext is
-// dropped and the administrator must use the reset endpoint instead.
-func (st *issueState) ensureVpnCredential(ctx context.Context) (any, error) {
-	if st.issuer.Auth == nil {
-		return nil, errors.New("vpn credential service is not configured")
+// storeVpnCredential persists the credential prepared before issuance. By the
+// time this step runs, the certificate, CCD and CRL are already in place, so a
+// database failure here triggers the same compensating revocation as any
+// other failed issuance step.
+func (st *issueState) storeVpnCredential(ctx context.Context) (any, error) {
+	if st.vpnPasswordHash == "" || st.vpnPasswordEncrypted == "" {
+		return nil, errors.New("prepared VPN credential is missing")
 	}
-	password, err := st.issuer.Auth.ResetVpnPassword(ctx, st.device.ID)
+	cred, err := st.issuer.Store.SetVpnCredentialInitial(ctx, st.device.ID, store.GenerateVpnUsername(st.device.ID), st.vpnPasswordHash, st.vpnPasswordEncrypted, st.vpnPasswordSource)
 	if err != nil {
-		return nil, fmt.Errorf("vpn credential generation failed: %w", err)
-	}
-	cred, err := st.issuer.Store.FindVpnCredentialByDevice(ctx, st.device.ID)
-	if err != nil {
-		return nil, fmt.Errorf("vpn credential lookup failed: %w", err)
+		return nil, fmt.Errorf("vpn credential update failed: %w", err)
 	}
 	st.vpnUsername = cred.Username
-	st.vpnPassword = password
 	if st.in.RequestID != nil {
-		if err := st.issuer.Store.SetRequestVpnCredential(ctx, *st.in.RequestID, cred.Username, password); err != nil {
+		if err := st.issuer.Store.SetRequestVpnCredential(ctx, *st.in.RequestID, cred.Username, st.vpnPasswordEncrypted); err != nil {
 			return nil, fmt.Errorf("device request credential delivery failed: %w", err)
 		}
 	}
-	return map[string]any{"credential_id": cred.ID, "username": cred.Username, "must_reset": cred.MustReset, "request_delivery": st.in.RequestID != nil}, nil
+	return map[string]any{"credential_id": cred.ID, "username": cred.Username, "password_status": cred.PasswordStatus, "request_delivery": st.in.RequestID != nil}, nil
 }
 
+// rollback revokes a partially issued certificate and removes the ready state
+// that would otherwise make it usable. Rollback failures are deliberately
+// non-fatal: the original failure is preserved and the operation is marked for
+// manual recovery.
+func (st *issueState) rollback(ctx context.Context) {
+	rollbackCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := st.issuer.Agent.RevokeCertificate(rollbackCtx, st.op.RequestID, st.in.CommonName); err != nil {
+		_ = st.issuer.Store.InsertAudit(ctx, st.in.ActorID, "certificate.rollback_revocation_failed", "device", &st.device.ID, st.op.RequestID, "orchestrator", "failed", map[string]any{"common_name": st.in.CommonName})
+	}
+	if _, err := st.issuer.Agent.GenerateAndPublishCRL(rollbackCtx, st.op.RequestID); err != nil {
+		_ = st.issuer.Store.InsertAudit(ctx, st.in.ActorID, "certificate.rollback_crl_failed", "device", &st.device.ID, st.op.RequestID, "orchestrator", "failed", nil)
+	}
+	_ = st.issuer.Store.MarkCertificateRevoked(ctx, st.in.CommonName)
+	_ = st.issuer.Store.SetDeviceConfigReady(ctx, st.device.ID, false, "")
+	_ = st.issuer.Store.DisableVpnCredentialsForDevice(ctx, st.device.ID)
+	_ = st.issuer.Store.MarkPolicyRevisionFailed(ctx, st.policy.ID)
+}
 func (st *issueState) writeAudit(ctx context.Context) (any, error) {
 	err := st.issuer.Store.InsertAudit(ctx, st.in.ActorID, "certificate.issued", "device", &st.device.ID, st.op.RequestID, "orchestrator", "succeeded", map[string]any{
 		"common_name": st.in.CommonName,

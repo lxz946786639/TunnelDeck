@@ -48,6 +48,7 @@ type Config struct {
 	// OpenVPN second-factor (auth-user-pass-verify) settings. The shared
 	// secret authenticates the restricted internal auth endpoint used by the
 	// OpenVPN verification script.
+	VpnCredentialSecret string
 	VpnAuthSharedSecret string
 	VpnAuthFailLimit    int
 	VpnAuthLock         time.Duration
@@ -69,6 +70,9 @@ func Load() (Config, error) {
 	}
 	if c.Environment != "development" && c.Environment != "staging" && c.BootstrapPassword == "" {
 		return Config{}, errors.New("TUNNELDECK_BOOTSTRAP_PASSWORD is required outside development")
+	}
+	if c.VpnCredentialSecret == "" {
+		return Config{}, errors.New("TUNNELDECK_VPN_CREDENTIAL_SECRET is required")
 	}
 	return c, nil
 }
@@ -110,6 +114,7 @@ func load() Config {
 		Environment:             env("TUNNELDECK_ENV", "production"),
 		DockerSocket:            env("TUNNELDECK_DOCKER_SOCKET", "/var/run/docker.sock"),
 		CSRFSecret:              csrfSecret(),
+		VpnCredentialSecret:     os.Getenv("TUNNELDECK_VPN_CREDENTIAL_SECRET"),
 		VpnAuthSharedSecret:     os.Getenv("TUNNELDECK_VPN_AUTH_SHARED_SECRET"),
 		VpnAuthFailLimit:        envInt("TUNNELDECK_VPN_AUTH_FAIL_LIMIT", 5),
 		VpnAuthLock:             envDuration("TUNNELDECK_VPN_AUTH_LOCK", 15*time.Minute),

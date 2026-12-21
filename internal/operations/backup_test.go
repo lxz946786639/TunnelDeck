@@ -16,7 +16,7 @@ func TestValidateTypeCoversP0P1(t *testing.T) {
 		"certificate_rotate", "certificate_revoke", "crl_publish", "ccd_write",
 		"ccd_read", "session_disconnect", "certificate_policy_apply",
 		"server_config_apply", "server_config_rollback", "network_apply",
-		"server_restart", "backup_create",
+		"server_restart", "backup_create", "device_delete",
 	} {
 		if err := ValidateType(kind); err != nil {
 			t.Fatalf("expected %s to be valid, got %v", kind, err)

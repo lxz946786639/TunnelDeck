@@ -28,10 +28,7 @@ const (
 )
 
 // TerminalStates lists operation states that stop further processing.
-var TerminalStates = []string{
-	StateSucceeded, StateFailed, StateRolledBack, StatePartiallyFailed,
-	StateManualRecoveryRequired, StateCancelled,
-}
+var TerminalStates = domain.OperationTerminalStates
 
 type Executor interface {
 	Execute(context.Context, domain.Operation, json.RawMessage) (any, error)
@@ -69,7 +66,7 @@ func (w *Worker) execute(ctx context.Context, op domain.Operation, input json.Ra
 	if op.Type == "certificate_issue" && w.Issuer != nil {
 		return w.Issuer.Execute(ctx, op, input)
 	}
-	if (op.Type == "certificate_renew" || op.Type == "certificate_rotate" || op.Type == "certificate_revoke" || op.Type == "crl_publish") && w.Lifecycle != nil {
+	if (op.Type == "certificate_renew" || op.Type == "certificate_rotate" || op.Type == "certificate_revoke" || op.Type == "crl_publish" || op.Type == "device_delete") && w.Lifecycle != nil {
 		return w.Lifecycle.Execute(ctx, op, input)
 	}
 	if op.Type == "certificate_policy_apply" && w.PolicyApply != nil {
@@ -251,7 +248,7 @@ func safeError(err error) string {
 
 func ValidateType(operationType string) error {
 	switch operationType {
-	case "agent_health", "agent_status", "certificate_issue", "certificate_renew", "certificate_rotate", "certificate_revoke", "crl_publish", "ccd_write", "ccd_read", "session_disconnect", "certificate_policy_apply", "server_config_apply", "server_config_rollback", "network_apply", "network_nat_apply", "server_restart", "backup_create":
+	case "agent_health", "agent_status", "certificate_issue", "certificate_renew", "certificate_rotate", "certificate_revoke", "crl_publish", "ccd_write", "ccd_read", "session_disconnect", "certificate_policy_apply", "server_config_apply", "server_config_rollback", "network_apply", "network_nat_apply", "server_restart", "backup_create", "device_delete":
 		return nil
 	default:
 		return fmt.Errorf("unsupported operation type: %s", operationType)

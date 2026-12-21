@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react"
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { getOperation, listOperations, watchOperation, type ApiOperation } from "../api/admin"
 import type { OpStatus } from "../ds/status"
 
@@ -142,6 +142,12 @@ function fromApiOperation(op: ApiOperation): Operation {
   }
 }
 
+function opSignature(op: Operation) {
+  return [op.id, op.status, op.updatedAt, op.currentStep, JSON.stringify(op.result ?? null)].join("|")
+}
+
+export type OperationRefreshFilter = (op: Operation) => boolean
+
 type Ctx = {
   ops: Operation[]
   loading: boolean
@@ -154,6 +160,8 @@ type Ctx = {
   openedId: string | null
   centerOpen: boolean
   setCenterOpen: (value: boolean) => void
+  completedVersion: number
+  lastCompletedOp: Operation | null
 }
 
 const OpsCtx = createContext<Ctx>(null as unknown as Ctx)
@@ -164,7 +172,25 @@ export function OpsProvider({ children }: { children: ReactNode }) {
   const [centerOpen, setCenterOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
+  const [completedVersion, setCompletedVersion] = useState(0)
+  const [lastCompletedOp, setLastCompletedOp] = useState<Operation | null>(null)
   const stopped = useRef(false)
+  const known = useRef(new Map<string, Operation>())
+
+  const applyRemote = (remote: Operation[]) => {
+    const previous = known.current
+    const completed = remote.filter(
+      (op) => TERMINAL.includes(op.status) && previous.get(op.id) && !TERMINAL.includes(previous.get(op.id)!.status),
+    )
+    const before = [...previous.values()].map(opSignature).join(";")
+    const after = remote.map(opSignature).join(";")
+    known.current = new Map(remote.map((op) => [op.id, op]))
+    if (after !== before) setOps(remote)
+    if (completed.length) {
+      setLastCompletedOp(completed[completed.length - 1])
+      setCompletedVersion((value) => value + 1)
+    }
+  }
 
   useEffect(() => {
     stopped.current = false
@@ -173,15 +199,11 @@ export function OpsProvider({ children }: { children: ReactNode }) {
       try {
         const result = await listOperations()
         if (stopped.current) return
-        const remote = result.items
-        setOps(remote.map(fromApiOperation))
+        applyRemote(result.items.map(fromApiOperation))
         setError("")
-        const pending = remote.filter((op) => !TERMINAL.includes(op.state))
-        if (pending.length) {
-          timer = setTimeout(load, 1500)
-        } else {
-          setLoading(false)
-        }
+        const pending = result.items.filter((op) => !TERMINAL.includes(op.state))
+        timer = setTimeout(load, pending.length ? 1500 : 5000)
+        if (!pending.length) setLoading(false)
       } catch (cause) {
         if (stopped.current) return
         setError(cause instanceof Error ? cause.message : "任务列表读取失败")
@@ -193,11 +215,12 @@ export function OpsProvider({ children }: { children: ReactNode }) {
       stopped.current = true
       if (timer) clearTimeout(timer)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const refresh = async () => {
     const result = await listOperations()
-    setOps(result.items.map(fromApiOperation))
+    applyRemote(result.items.map(fromApiOperation))
     setError("")
   }
 
@@ -209,14 +232,19 @@ export function OpsProvider({ children }: { children: ReactNode }) {
     setOps((current) => current.map((op) => (op.id === id ? { ...op, ...patch } : op)))
     if (id === openedId) {
       void getOperation(id).then((result) => {
-        setOps((current) => current.map((op) => (op.id === id ? fromApiOperation(result.operation) : op)))
+        const op = fromApiOperation(result.operation)
+        const prior = known.current.get(id)
+        known.current.set(id, op)
+        setOps((current) => current.map((item) => (item.id === id ? op : item)))
+        if (TERMINAL.includes(op.status) && prior && !TERMINAL.includes(prior.status)) {
+          setLastCompletedOp(op)
+          setCompletedVersion((value) => value + 1)
+        }
       }).catch(() => undefined)
     }
   }
-
-  // upsertOperation inserts or updates a task in the local list so callers can
-  // surface a freshly created operation without waiting for the next poll.
   const upsertOperation = (op: Operation) => {
+    known.current.set(op.id, op)
     setOps((current) => {
       const index = current.findIndex((item) => item.id === op.id)
       if (index === -1) return [op, ...current]
@@ -227,8 +255,15 @@ export function OpsProvider({ children }: { children: ReactNode }) {
   }
 
   const startWatch = (id: string) => {
-    const stop = watchOperation(id, (remote) => {
-      setOps((current) => current.map((op) => (op.id === remote.id ? fromApiOperation(remote) : op)))
+    const stop = watchOperation(id, (remoteApi) => {
+      const remote = fromApiOperation(remoteApi)
+      const prior = known.current.get(remote.id)
+      known.current.set(remote.id, remote)
+      setOps((current) => current.map((op) => (op.id === remote.id ? remote : op)))
+      if (TERMINAL.includes(remote.status) && prior && !TERMINAL.includes(prior.status)) {
+        setLastCompletedOp(remote)
+        setCompletedVersion((value) => value + 1)
+      }
     })
     return stop
   }
@@ -237,15 +272,49 @@ export function OpsProvider({ children }: { children: ReactNode }) {
     if (!openedId || TERMINAL.includes(ops.find((op) => op.id === openedId)?.status || "")) return
     const stop = startWatch(openedId)
     return stop
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openedId, ops])
 
-  return (
-    <OpsCtx.Provider
-      value={{ ops, loading, error, refresh, submit, syncRemote, upsertOperation, openOp: setOpenedId, openedId, centerOpen, setCenterOpen }}
-    >
-      {children}
-    </OpsCtx.Provider>
+  const value = useMemo(
+    () => ({
+      ops,
+      loading,
+      error,
+      refresh,
+      submit,
+      syncRemote,
+      upsertOperation,
+      openOp: setOpenedId,
+      openedId,
+      centerOpen,
+      setCenterOpen,
+      completedVersion,
+      lastCompletedOp,
+    }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ops, loading, error, openedId, centerOpen, completedVersion, lastCompletedOp],
   )
+
+  return <OpsCtx.Provider value={value}>{children}</OpsCtx.Provider>
 }
 
+// 门户等场景只复用本模块的纯工具（如 useRefreshOnOpsComplete），
+// 没有任务中心 Provider 时返回 null，避免解引用崩溃。
 export const useOps = () => useContext(OpsCtx)
+
+export function useRefreshOnOpsComplete(
+  refresh: () => void | Promise<void>,
+  filter?: OperationRefreshFilter,
+) {
+  const { completedVersion, lastCompletedOp } = useOps()
+  const refreshRef = useRef(refresh)
+  const filterRef = useRef(filter)
+  refreshRef.current = refresh
+  filterRef.current = filter
+
+  useEffect(() => {
+    if (!completedVersion || !lastCompletedOp) return
+    if (filterRef.current && !filterRef.current(lastCompletedOp)) return
+    void refreshRef.current()
+  }, [completedVersion, lastCompletedOp])
+}

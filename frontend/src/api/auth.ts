@@ -22,6 +22,11 @@ export async function logout() {
 }
 
 export async function changePassword(currentPassword: string, newPassword: string) {
-  return apiFetch<{ ok: boolean }>("/me/password", { method: "POST", body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }) })
+  // The backend rotates the session on success and returns the new CSRF token;
+  // update the in-memory token so subsequent writes keep working without a
+  // page reload or re-login.
+  const result = await apiFetch<{ ok: boolean; csrf_token?: string }>("/me/password", { method: "POST", body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }) })
+  if (result.csrf_token) setCsrfToken(result.csrf_token)
+  return result
 }
 

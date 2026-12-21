@@ -1,5 +1,5 @@
 import { useRouter } from "../../lib/router";
-import { useOps } from "../../state/ops";
+import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
 import { useCallback, useEffect, useState } from "react";
 import { ShieldCheck, Hourglass, LockKeyhole } from "lucide-react";
 import {
@@ -116,6 +116,7 @@ function Journal({ request }: { request: string }) {
       setLoading(false);
     }
   }, []);
+  useRefreshOnOpsComplete(() => reload());
   useEffect(() => {
     void reload();
   }, [reload]);

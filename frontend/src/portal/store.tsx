@@ -1,15 +1,18 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import type { Session } from "../state/session";
 import {
+  changeMyDeviceVpnPassword,
   myDeviceCertificates,
   myDeviceRequests,
   myDevices,
   mySessions,
   myTraffic,
   renameMyDevice,
+  revealRequestPassword,
   submitDeviceRequest,
+  type SubmitDeviceRequestInput,
 } from "../api/portal";
-import type { ApiDevice, ApiDeviceCertificate, ApiOneTimeCredential, ApiSession, ApiTrafficSummary } from "../api/types";
+import type { ApiDevice, ApiDeviceCertificate, ApiSession, ApiTrafficSummary } from "../api/types";
+import type { Session } from "../state/session";
 
 export type PortalConnection = {
   id: string;
@@ -36,6 +39,13 @@ export type PortalRequest = {
   createdAt: string;
   vpnUsername?: string;
   passwordRevealedAt?: string;
+  validityDays: number;
+  fixedIp: string;
+  requestedIp?: string;
+  requestedRoutes?: string[];
+  coverageExceptionNote?: string;
+  vpnCredentialMode: string;
+  credentialDeliveryReady: boolean;
 };
 
 // 一次性 VPN 凭据：仅在申请界面揭示一次，服务端随即清空明文。
@@ -68,13 +78,15 @@ type PersonalData = {
   error: string;
   refresh: () => Promise<void>;
   renameDevice: (id: string, name: string) => Promise<void>;
-  addRequest: (input: {
+  addRequest: (input: Omit<SubmitDeviceRequestInput, "kind" | "device_id" | "device_name" | "platform" | "reason"> & {
     kind: string;
     deviceId?: string;
     deviceName: string;
     platform: string;
     reason: string;
   }) => Promise<void>;
+  revealRequestPassword: (id: string) => Promise<void>;
+  changeDeviceVpnPassword: (id: string, currentPassword: string, newPassword: string, confirmPassword: string) => Promise<void>;
 };
 
 function usePersonalData(session: Session): PersonalData {
@@ -154,17 +166,15 @@ function usePersonalData(session: Session): PersonalData {
         createdAt: item.created_at,
         vpnUsername: item.vpn_username,
         passwordRevealedAt: item.password_revealed_at,
+        validityDays: item.validity_days,
+        fixedIp: item.fixed_ip,
+        requestedIp: item.requested_fixed_ip,
+        requestedRoutes: item.requested_route_cidrs ?? [],
+        coverageExceptionNote: item.coverage_exception_note,
+        vpnCredentialMode: item.vpn_credential_mode,
+        credentialDeliveryReady: item.credential_delivery_ready,
       })),
     );
-    // 一次性凭据：服务端在响应中返回本次揭示的明文（每个申请仅一次）。
-    const creds = (requestResult as { credentials?: ApiOneTimeCredential[] }).credentials;
-    if (Array.isArray(creds) && creds.length > 0) {
-      setOneTimeCredentials((prev) => {
-        const known = new Set(prev.map((c) => c.requestId));
-        const fresh = creds.filter((c) => !known.has(c.request_id));
-        return [...prev, ...fresh.map((c) => ({ requestId: c.request_id, vpnUsername: c.vpn_username, vpnPassword: c.vpn_password }))];
-      });
-    }
     setTraffic(trafficResult.summary);
     setSample(new Date().toISOString());
     setStale(false);
@@ -181,9 +191,14 @@ function usePersonalData(session: Session): PersonalData {
       });
     void load();
     const timer = window.setInterval(load, 30000);
+    const onVisible = () => { if (document.visibilityState === "visible") load(); };
+    window.addEventListener("focus", onVisible);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       active = false;
       window.clearInterval(timer);
+      window.removeEventListener("focus", onVisible);
+      document.removeEventListener("visibilitychange", onVisible);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.userId]);
@@ -193,25 +208,58 @@ function usePersonalData(session: Session): PersonalData {
     await refresh();
   };
 
-  const addRequest = async (input: {
-    kind: string;
-    deviceId?: string;
-    deviceName: string;
-    platform: string;
-    reason: string;
-  }) => {
+  const addRequest: PersonalData["addRequest"] = async (input) => {
     await submitDeviceRequest({
       kind: input.kind,
       device_id: input.deviceId,
       device_name: input.deviceName,
       platform: input.platform,
       reason: input.reason,
+      validity_days: input.validity_days,
+      vpn_credential_mode: input.vpn_credential_mode,
+      vpn_password: input.vpn_password,
+      fixed_ip: input.fixed_ip,
+      requested_fixed_ip: input.requested_fixed_ip,
+      requested_route_cidrs: input.requested_route_cidrs,
+    });
+    await refresh();
+  };
+
+  const revealOneTimePassword = async (id: string) => {
+    const credential = await revealRequestPassword(id);
+    setOneTimeCredentials((prev) => {
+      const known = new Set(prev.map((c) => c.requestId));
+      if (known.has(credential.request_id)) return prev;
+      return [...prev, {
+        requestId: credential.request_id,
+        vpnUsername: credential.vpn_username,
+        vpnPassword: credential.password,
+      }];
+    });
+    await refresh();
+  };
+
+  const changeDeviceVpnPassword = async (
+    id: string,
+    currentPassword: string,
+    newPassword: string,
+    confirmPassword: string,
+  ) => {
+    await changeMyDeviceVpnPassword(id, {
+      current_password: currentPassword,
+      new_password: newPassword,
+      confirm_password: confirmPassword,
     });
     await refresh();
   };
 
   return useMemo(
-    () => ({ sample, devices, sessions, requests, oneTimeCredentials, traffic, stale, error, refresh, renameDevice, addRequest }),
+    () => ({
+      sample, devices, sessions, requests, oneTimeCredentials, traffic, stale, error,
+      refresh, renameDevice, addRequest,
+      revealRequestPassword: revealOneTimePassword,
+      changeDeviceVpnPassword,
+    }),
     [sample, devices, sessions, requests, oneTimeCredentials, traffic, stale, error],
   );
 }

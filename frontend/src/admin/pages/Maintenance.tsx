@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { DatabaseBackup, Download, RotateCcw, ShieldCheck, Upload } from "lucide-react";
-import { changeLock, TERMINAL, useOps, type Operation } from "../../state/ops";
+import { changeLock, TERMINAL, useOps, useRefreshOnOpsComplete, type Operation } from "../../state/ops";
 import { Banner } from "../../ds/feedback";
 import { Modal, ConfirmDialog } from "../../ds/overlay";
 import { Card, CardHeader, Button, Field, DescList, Input } from "../../ds/primitives";
@@ -140,6 +140,7 @@ export default function Backups() {
       setLoading(false);
     }
   };
+  useRefreshOnOpsComplete(() => load());
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps

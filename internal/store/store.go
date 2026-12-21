@@ -238,9 +238,9 @@ func (s *Store) ListDevices(ctx context.Context, userID *uuid.UUID, limit int) (
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
-	query, args := "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.state, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.device_id, v.username, v.mode, v.enabled, v.must_reset, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM devices d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificates WHERE device_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN device_vpn_credentials v ON v.device_id = d.id WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT $1", []any{limit}
+	query, args := "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.state, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.device_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM devices d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificates WHERE device_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN device_vpn_credentials v ON v.device_id = d.id WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT $1", []any{limit}
 	if userID != nil {
-		query = "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.state, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.device_id, v.username, v.mode, v.enabled, v.must_reset, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM devices d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificates WHERE device_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN device_vpn_credentials v ON v.device_id = d.id WHERE d.deleted_at IS NULL AND d.user_id = $1 ORDER BY d.created_at DESC LIMIT $2"
+		query = "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.state, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.device_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM devices d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificates WHERE device_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN device_vpn_credentials v ON v.device_id = d.id WHERE d.deleted_at IS NULL AND d.user_id = $1 ORDER BY d.created_at DESC LIMIT $2"
 		args = []any{*userID, limit}
 	}
 	return s.listDevicesQuery(ctx, query, args...)
@@ -250,7 +250,7 @@ func (s *Store) ListDevicesAfter(ctx context.Context, userID *uuid.UUID, after t
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	query := "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.state, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.device_id, v.username, v.mode, v.enabled, v.must_reset, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM devices d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificates WHERE device_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN device_vpn_credentials v ON v.device_id = d.id WHERE d.deleted_at IS NULL AND (d.created_at, d.id) < ($1, $2)"
+	query := "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.state, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.device_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM devices d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificates WHERE device_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN device_vpn_credentials v ON v.device_id = d.id WHERE d.deleted_at IS NULL AND (d.created_at, d.id) < ($1, $2)"
 	args := []any{after, afterID}
 	if userID != nil {
 		query += " AND user_id = $3"
@@ -296,14 +296,23 @@ func scanDeviceWithExtras(rows *sql.Rows) (domain.Device, error) {
 	var credMode sql.NullString
 	var credEnabled sql.NullBool
 	var credMustReset sql.NullBool
+	var credInitialSource sql.NullString
+	var credPasswordStatus sql.NullString
+	var credPasswordChangedAt sql.NullTime
 	var credFailed sql.NullInt64
 	var credLockedUntil sql.NullTime
 	var credLastSuccess sql.NullTime
 	var credCreatedAt sql.NullTime
 	var credUpdatedAt sql.NullTime
-	if err := rows.Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.CurrentCN, &state, &d.Note, &d.ConfigReady, &d.LastSeenAt, &d.CreatedAt, &d.PolicyRevision,
+	var polMode sql.NullString
+	var polRoutes []byte
+	var polDNS []byte
+	var polBypassDHCP sql.NullBool
+	var polInherited sql.NullBool
+	var polSource sql.NullString
+	if err := rows.Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.CurrentCN, &state, &d.Note, &d.ConfigReady, &d.LastSeenAt, &d.CreatedAt, &d.PolicyRevision, &polMode, &polRoutes, &polDNS, &polBypassDHCP, &polInherited, &polSource,
 		&certID, &certSerial, &certState, &certNotAfter, &certConfigReady,
-		&credID, &credDeviceID, &credUsername, &credMode, &credEnabled, &credMustReset, &credFailed, &credLockedUntil, &credLastSuccess, &credCreatedAt, &credUpdatedAt); err != nil {
+		&credID, &credDeviceID, &credUsername, &credMode, &credEnabled, &credMustReset, &credInitialSource, &credPasswordStatus, &credPasswordChangedAt, &credFailed, &credLockedUntil, &credLastSuccess, &credCreatedAt, &credUpdatedAt); err != nil {
 		return domain.Device{}, err
 	}
 	d.State = domain.DeviceState(state)
@@ -321,8 +330,14 @@ func scanDeviceWithExtras(rows *sql.Rows) (domain.Device, error) {
 		}
 		d.Certificate = &brief
 	}
+	if polMode.Valid {
+		policy := domain.DevicePolicyBrief{Mode: domain.PolicyMode(polMode.String), Source: domain.PolicySource(polSource.String), BypassDHCP: polBypassDHCP.Bool, Inherited: polInherited.Bool}
+		_ = json.Unmarshal(polRoutes, &policy.RouteCIDRs)
+		_ = json.Unmarshal(polDNS, &policy.DNSServers)
+		d.Policy = &policy
+	}
 	if credID.Valid {
-		cred := domain.DeviceVpnCredential{Mode: credMode.String, Enabled: credEnabled.Bool, MustReset: credMustReset.Bool}
+		cred := domain.DeviceVpnCredential{Mode: credMode.String, Enabled: credEnabled.Bool, MustReset: credMustReset.Bool, InitialPasswordSource: credInitialSource.String, PasswordStatus: credPasswordStatus.String}
 		if id, err := uuid.Parse(credID.String); err == nil {
 			cred.ID = id
 		}
@@ -331,6 +346,9 @@ func scanDeviceWithExtras(rows *sql.Rows) (domain.Device, error) {
 		}
 		cred.Username = credUsername.String
 		cred.FailedAttempts = int(credFailed.Int64)
+		if credPasswordChangedAt.Valid {
+			cred.PasswordChangedAt = &credPasswordChangedAt.Time
+		}
 		if credLockedUntil.Valid {
 			cred.LockedUntil = &credLockedUntil.Time
 		}
@@ -382,7 +400,44 @@ func (s *Store) FindDevice(ctx context.Context, id uuid.UUID) (domain.Device, er
 		return domain.Device{}, err
 	}
 	d.State = domain.DeviceState(state)
+	if err := s.attachLatestCertificateBrief(ctx, &d); err != nil {
+		return domain.Device{}, err
+	}
 	return d, nil
+}
+
+// attachLatestCertificateBrief fills Device.Certificate with the newest
+// certificate projection (same selection as the device list lateral join),
+// so single-device fetches carry the same certificate state the list rows do.
+func (s *Store) attachLatestCertificateBrief(ctx context.Context, d *domain.Device) error {
+	var (
+		certID          string
+		certSerial      string
+		certState       string
+		certNotAfter    sql.NullTime
+		certConfigReady sql.NullBool
+	)
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT id, serial, state, not_after, config_ready
+		FROM certificates WHERE device_id = $1
+		ORDER BY issued_at DESC, id DESC LIMIT 1`,
+	d.ID).
+		Scan(&certID, &certSerial, &certState, &certNotAfter, &certConfigReady)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	brief := domain.DeviceCertificateBrief{ConfigReady: certConfigReady.Bool, Serial: certSerial, State: domain.CertificateState(certState)}
+	if id, err := uuid.Parse(certID); err == nil {
+		brief.ID = id
+	}
+	if certNotAfter.Valid {
+		brief.NotAfter = &certNotAfter.Time
+	}
+	d.Certificate = &brief
+	return nil
 }
 
 func (s *Store) SetDeviceState(ctx context.Context, id uuid.UUID, state domain.DeviceState) error {
@@ -512,6 +567,42 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit int) ([]AuditEvent, e
 			_ = json.Unmarshal(diff, &event.Diff)
 		}
 		result = append(result, event)
+	}
+	return result, rows.Err()
+}
+
+// ActiveDeviceOperation is the minimal projection needed to reject a device
+// action while certificate lifecycle work or a delete is already queued.
+type ActiveDeviceOperation struct {
+	ID    uuid.UUID `json:"id"`
+	Type  string    `json:"type"`
+	State string    `json:"state"`
+}
+
+// ListActiveDeviceOperations returns unfinished certificate and device-delete
+// operations whose target is the device (or whose input carries device_id).
+func (s *Store) ListActiveDeviceOperations(ctx context.Context, deviceID uuid.UUID, limit int) ([]ActiveDeviceOperation, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id, type, state
+		FROM operations
+		WHERE type IN ('certificate_issue','certificate_renew','certificate_rotate','certificate_revoke','device_delete')
+		  AND NOT (state = ANY($2::text[]))
+		  AND (target_id = $1 OR input->>'device_id' = $1::text)
+		ORDER BY created_at DESC, id DESC LIMIT $3`, deviceID, domain.OperationTerminalStates, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]ActiveDeviceOperation, 0)
+	for rows.Next() {
+		var op ActiveDeviceOperation
+		if err := rows.Scan(&op.ID, &op.Type, &op.State); err != nil {
+			return nil, err
+		}
+		result = append(result, op)
 	}
 	return result, rows.Err()
 }

@@ -31,16 +31,39 @@ func (c Client) ReadHookEvents(ctx context.Context, requestID string) (any, erro
 	return c.call(ctx, requestID, "ReadHookEvents", map[string]any{})
 }
 
-func (c Client) IssueCertificate(ctx context.Context, requestID, commonName string) (any, error) {
-	return c.call(ctx, requestID, "IssueCertificate", map[string]string{"common_name": commonName})
+func certificatePayload(commonName, oldCommonName string, days int, notAfter time.Time) map[string]any {
+	payload := map[string]any{"common_name": commonName, "days": days}
+	if oldCommonName != "" {
+		payload["old_common_name"] = oldCommonName
+	}
+	if !notAfter.IsZero() {
+		payload["not_after"] = notAfter.UTC().Format(time.RFC3339)
+	}
+	return payload
 }
 
-func (c Client) RenewCertificate(ctx context.Context, requestID, commonName string) (any, error) {
-	return c.call(ctx, requestID, "RenewCertificate", map[string]string{"common_name": commonName})
+func (c Client) IssueCertificate(ctx context.Context, requestID, commonName string, days int) (any, error) {
+	return c.IssueUntil(ctx, requestID, commonName, days, time.Time{})
 }
 
-func (c Client) RotateCertificate(ctx context.Context, requestID, oldCommonName, newCommonName string) (any, error) {
-	return c.call(ctx, requestID, "RotateCertificate", map[string]string{"old_common_name": oldCommonName, "common_name": newCommonName})
+func (c Client) IssueUntil(ctx context.Context, requestID, commonName string, days int, notAfter time.Time) (any, error) {
+	return c.call(ctx, requestID, "IssueCertificate", certificatePayload(commonName, "", days, notAfter))
+}
+
+func (c Client) RenewCertificate(ctx context.Context, requestID, commonName string, days int) (any, error) {
+	return c.RenewUntil(ctx, requestID, commonName, days, time.Time{})
+}
+
+func (c Client) RenewUntil(ctx context.Context, requestID, commonName string, days int, notAfter time.Time) (any, error) {
+	return c.call(ctx, requestID, "RenewCertificate", certificatePayload(commonName, "", days, notAfter))
+}
+
+func (c Client) RotateCertificate(ctx context.Context, requestID, oldCommonName, newCommonName string, days int) (any, error) {
+	return c.RotateUntil(ctx, requestID, oldCommonName, newCommonName, days, time.Time{})
+}
+
+func (c Client) RotateUntil(ctx context.Context, requestID, oldCommonName, newCommonName string, days int, notAfter time.Time) (any, error) {
+	return c.call(ctx, requestID, "RotateCertificate", certificatePayload(newCommonName, oldCommonName, days, notAfter))
 }
 
 func (c Client) RevokeCertificate(ctx context.Context, requestID, commonName string) (any, error) {

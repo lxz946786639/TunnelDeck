@@ -7,10 +7,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -27,25 +29,122 @@ type Result struct {
 	Serial       string    `json:"serial,omitempty"`
 	Fingerprint  string    `json:"fingerprint,omitempty"`
 	OutputDigest string    `json:"output_digest,omitempty"`
+	NotBefore    time.Time `json:"not_before,omitempty"`
+	NotAfter     time.Time `json:"not_after,omitempty"`
 	CompletedAt  time.Time `json:"completed_at"`
 }
 
-func (a Adapter) Issue(ctx context.Context, cn string) (Result, error) {
-	return a.run(ctx, "build-client-full", cn, "nopass")
+func (a Adapter) Issue(ctx context.Context, cn string, days int) (Result, error) {
+	return a.IssueUntil(ctx, cn, days, time.Time{})
 }
-func (a Adapter) Renew(ctx context.Context, cn string) (Result, error) {
-	return a.run(ctx, "renew", cn, "nopass")
+
+func (a Adapter) Renew(ctx context.Context, cn string, days int) (Result, error) {
+	return a.RenewUntil(ctx, cn, days, time.Time{})
 }
-func (a Adapter) Rotate(ctx context.Context, oldCN, newCN string) (Result, error) {
+
+func (a Adapter) Rotate(ctx context.Context, oldCN, newCN string, days int) (Result, error) {
+	return a.RotateUntil(ctx, oldCN, newCN, days, time.Time{})
+}
+
+func (a Adapter) IssueUntil(ctx context.Context, cn string, days int, notAfter time.Time) (Result, error) {
+	days = normalizeDays(days, notAfter)
+	return a.issueWithNotAfter(ctx, cn, days, notAfter)
+}
+
+func (a Adapter) RenewUntil(ctx context.Context, cn string, days int, notAfter time.Time) (Result, error) {
+	days = normalizeDays(days, notAfter)
+	return a.renewWithNotAfter(ctx, cn, days, notAfter)
+}
+
+func (a Adapter) RotateUntil(ctx context.Context, oldCN, newCN string, days int, notAfter time.Time) (Result, error) {
+	days = normalizeDays(days, notAfter)
+	return a.rotateWithNotAfter(ctx, oldCN, newCN, days, notAfter)
+}
+
+func (a Adapter) issueWithNotAfter(ctx context.Context, cn string, days int, notAfter time.Time) (Result, error) {
+	return a.runCert(ctx, []string{"build-client-full", cn, "--days", strconv.Itoa(days), "nopass"}, cn, notAfter)
+}
+
+func (a Adapter) renewWithNotAfter(ctx context.Context, cn string, days int, notAfter time.Time) (Result, error) {
+	return a.runCert(ctx, []string{"renew", cn, "--days", strconv.Itoa(days)}, cn, notAfter)
+}
+
+func (a Adapter) rotateWithNotAfter(ctx context.Context, oldCN, newCN string, days int, notAfter time.Time) (Result, error) {
 	if _, err := a.run(ctx, "revoke", oldCN); err != nil {
-		return Result{}, err
+		return Result{}, fmt.Errorf("revoke old certificate failed: %w", err)
 	}
-	return a.run(ctx, "build-client-full", newCN, "nopass")
+	return a.runCert(ctx, []string{"build-client-full", newCN, "--days", strconv.Itoa(days), "nopass"}, newCN, notAfter)
 }
+
+func normalizeDays(days int, notAfter time.Time) int {
+	if days > 0 {
+		return days
+	}
+	if notAfter.IsZero() {
+		return 365
+	}
+	remaining := time.Until(notAfter)
+	if remaining <= 0 {
+		return 1
+	}
+	return int(math.Ceil(remaining.Hours() / 24))
+}
+
+func (a Adapter) runCert(ctx context.Context, args []string, cn string, notAfter time.Time) (Result, error) {
+	result, err := a.run(ctx, args...)
+	if err != nil {
+		return result, err
+	}
+	notBefore, actualNotAfter, readErr := readCertValidity(a.PKIDir, cn)
+	if readErr != nil {
+		if !notAfter.IsZero() {
+			return result, fmt.Errorf("read certificate validity failed: %w", readErr)
+		}
+		return result, nil
+	}
+	result.NotBefore, result.NotAfter = notBefore, actualNotAfter
+	if !notAfter.IsZero() && actualNotAfter.Before(notAfter.Add(-24*time.Hour)) {
+		return result, fmt.Errorf("certificate expiry %s is earlier than requested %s", actualNotAfter.Format(time.RFC3339), notAfter.Format(time.RFC3339))
+	}
+	return result, nil
+}
+
 func (a Adapter) Revoke(ctx context.Context, cn string) (Result, error) {
 	return a.run(ctx, "revoke", cn)
 }
-func (a Adapter) GenerateCRL(ctx context.Context) error { _, err := a.run(ctx, "gen-crl"); return err }
+
+func (a Adapter) GenerateCRL(ctx context.Context) error {
+	_, err := a.run(ctx, "gen-crl")
+	return err
+}
+
+func readCertValidity(pkiDir, cn string) (time.Time, time.Time, error) {
+	certPath := filepath.Join(pkiDir, "issued", cn+".crt")
+	if _, err := os.Stat(certPath); err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	out, err := exec.Command("openssl", "x509", "-in", certPath, "-noout", "-startdate", "-enddate", "-dateopt", "iso_8601").Output()
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	var notBefore, notAfter time.Time
+	for _, line := range strings.Split(string(out), "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "notBefore="):
+			notBefore, err = time.Parse(time.RFC3339, strings.TrimPrefix(line, "notBefore="))
+		case strings.HasPrefix(line, "notAfter="):
+			notAfter, err = time.Parse(time.RFC3339, strings.TrimPrefix(line, "notAfter="))
+		}
+		if err != nil {
+			return time.Time{}, time.Time{}, fmt.Errorf("parse certificate validity: %w", err)
+		}
+	}
+	if notBefore.IsZero() || notAfter.IsZero() {
+		return time.Time{}, time.Time{}, errors.New("openssl returned incomplete certificate validity")
+	}
+	return notBefore.UTC(), notAfter.UTC(), nil
+}
 
 func (a Adapter) run(ctx context.Context, args ...string) (Result, error) {
 	if !filepath.IsAbs(a.Binary) || !filepath.IsAbs(a.PKIDir) {
@@ -59,14 +158,8 @@ func (a Adapter) run(ctx context.Context, args ...string) (Result, error) {
 	}
 	command := exec.CommandContext(ctx, a.Binary, args...)
 	command.Dir = a.PKIDir
-	// Easy-RSA 3.2.5 layout rules (verified against the 3.2.5 script):
-	//   - Without --tmp-dir it fails with "easyrsa_mktemp - Temporary
-	//     session undefined", so pass an explicit scratch dir.
-	//   - default_vars() derives EASYRSA_PKI as "$EASYRSA/pki" where
-	//     EASYRSA defaults to $PWD, so a relative or doubled path breaks
-	//     the temp-file move. Point EASYRSA at the PKI's parent and pass
-	//     the absolute PKI path via --pki-dir so the derived default
-	//     resolves to the same directory.
+	// Easy-RSA 3.2.5 needs an explicit temporary directory and a consistent
+	// EASYRSA root when invoked from an arbitrary working directory.
 	tmpDir := filepath.Join(a.PKIDir, "tmp")
 	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
 		return Result{}, fmt.Errorf("easyrsa tmp dir unavailable: %w", err)
@@ -95,12 +188,8 @@ func (a Adapter) run(ctx context.Context, args ...string) (Result, error) {
 }
 
 // parseSerialFingerprint extracts the certificate serial and SHA256
-// fingerprint from easyrsa output. Easy-RSA 3 prints lines such as:
-//   "The certificate serial is: 4A3B..."
-//   "SHA256 Fingerprint=AB:CD:EF:..."
-// Easy-RSA 3.2.5 does not print the serial for build-client-full, so the
-// caller also passes the PKI directory and we fall back to reading the
-// certificate file with openssl when the output does not contain the values.
+// fingerprint from easyrsa output, falling back to reading the issued
+// certificate with openssl when Easy-RSA does not print them.
 func parseSerialFingerprint(output, cn, pkiDir string) (serial, fingerprint string, ok bool) {
 	serialPattern := regexp.MustCompile(`(?i)serial\s+is:?\s*([0-9A-Fa-f]{2,})`)
 	fingerprintPattern := regexp.MustCompile(`(?i)SHA256 Fingerprint=([0-9A-Fa-f:]{16,})`)
@@ -124,19 +213,16 @@ func parseSerialFingerprint(output, cn, pkiDir string) (serial, fingerprint stri
 	return serial, fingerprint, ok
 }
 
-// readCertSerialFingerprint reads the serial and SHA256 fingerprint from the
-// issued certificate file using openssl. This is the reliable fallback for
-// Easy-RSA 3.2.5 where build-client-full output does not include the serial.
 func readCertSerialFingerprint(pkiDir, cn string) (serial, fingerprint string, err error) {
 	certPath := filepath.Join(pkiDir, "issued", cn+".crt")
 	if _, statErr := os.Stat(certPath); statErr != nil {
 		return "", "", statErr
 	}
-	serialOut, serialErr := exec.CommandContext(context.Background(), "openssl", "x509", "-in", certPath, "-noout", "-serial").Output()
+	serialOut, serialErr := exec.Command("openssl", "x509", "-in", certPath, "-noout", "-serial").Output()
 	if serialErr == nil {
 		serial = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(string(serialOut)), "serial="))
 	}
-	fpOut, fpErr := exec.CommandContext(context.Background(), "openssl", "x509", "-in", certPath, "-noout", "-fingerprint", "-sha256").Output()
+	fpOut, fpErr := exec.Command("openssl", "x509", "-in", certPath, "-noout", "-fingerprint", "-sha256").Output()
 	if fpErr == nil {
 		line := strings.TrimSpace(string(fpOut))
 		if idx := strings.Index(line, "="); idx >= 0 {
@@ -151,17 +237,24 @@ func readCertSerialFingerprint(pkiDir, cn string) (serial, fingerprint string, e
 
 func validateArgs(args []string) error {
 	for _, arg := range args {
-		if strings.ContainsFunc(arg, func(r rune) bool { return r < 32 || r == 127 }) || arg == "" {
+		if arg == "" || strings.ContainsFunc(arg, func(r rune) bool { return r < 32 || r == 127 }) {
 			return errors.New("invalid PKI argument")
 		}
 	}
 	for i, arg := range args {
-		if (arg == "build-client-full" || arg == "renew" || arg == "revoke") && i+1 < len(args) && !commonNamePattern.MatchString(args[i+1]) {
+		if (arg == "build-client-full" || arg == "renew" || arg == "revoke") && i+1 >= len(args) {
+			return errors.New("common name is missing")
+		}
+		if (arg == "build-client-full" || arg == "renew" || arg == "revoke") && !commonNamePattern.MatchString(args[i+1]) {
 			return errors.New("invalid common name")
+		}
+		if arg == "--days" && (i+1 >= len(args) || !regexp.MustCompile(`^[0-9]+$`).MatchString(args[i+1])) {
+			return errors.New("invalid validity days")
 		}
 	}
 	return nil
 }
+
 func findCN(args []string) string {
 	for i, arg := range args {
 		if (arg == "build-client-full" || arg == "renew" || arg == "revoke") && i+1 < len(args) {

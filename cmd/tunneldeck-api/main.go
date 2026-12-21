@@ -50,7 +50,7 @@ func main() {
 	agentClient := agentclient.Client{Network: "unix", Address: cfg.AgentSocket, Timeout: 15 * time.Second}
 	worker := operations.NewWorker(db, operations.AgentExecutor{Agent: agentClient}, cfg.OperationPoll, cfg.OperationLease)
 	worker.Issuer = &operations.CertificateIssuer{Store: db, Agent: agentClient, Auth: authService}
-	worker.Lifecycle = &operations.LifecycleExecutor{Store: db, Agent: agentClient}
+	worker.Lifecycle = &operations.LifecycleExecutor{Store: db, Agent: agentClient, Auth: authService}
 	worker.PolicyApply = &operations.PolicyApplyExecutor{Store: db, Agent: agentClient}
 	worker.ServerConfigApply = &operations.ServerConfigApplyExecutor{Store: db, Agent: agentClient}
 	worker.ServerConfigRollback = &operations.ServerConfigRollbackExecutor{Store: db, Agent: agentClient}

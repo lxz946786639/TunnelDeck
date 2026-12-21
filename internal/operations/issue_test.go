@@ -2,9 +2,12 @@ package operations
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"ovpn-admin/internal/auth"
+	"ovpn-admin/internal/config"
 )
 
 func TestValidateIssueInput(t *testing.T) {
@@ -83,4 +86,29 @@ func TestErrConfigNotReady(t *testing.T) {
 
 func TestCertificateIssuerImplementsExecutor(t *testing.T) {
 	var _ Executor = (*CertificateIssuer)(nil)
+}
+
+func TestPrepareVpnCredentialAuto(t *testing.T) {
+	issuer := &CertificateIssuer{Auth: &auth.Service{Config: config.Config{VpnCredentialSecret: "test-credential-secret"}}}
+	state := issueState{issuer: issuer, in: IssueInput{CommonName: "td-dev-test01", VpnCredentialMode: "auto"}}
+	if err := state.prepareVpnCredential(); err != nil {
+		t.Fatalf("prepare auto credential failed: %v", err)
+	}
+	if state.vpnPasswordSource != "auto" || state.vpnPasswordHash == "" || state.vpnPasswordEncrypted == "" {
+		t.Fatalf("prepared credential is incomplete: %+v", state)
+	}
+	if strings.Contains(state.vpnPasswordEncrypted, "Tun-") {
+		t.Fatal("encrypted password contains plaintext marker")
+	}
+	if !strings.HasPrefix(state.vpnPasswordHash, "$argon2id$") {
+		t.Fatalf("unexpected password hash: %s", state.vpnPasswordHash)
+	}
+}
+
+func TestPrepareVpnCredentialWithoutSecret(t *testing.T) {
+	issuer := &CertificateIssuer{Auth: &auth.Service{}}
+	state := issueState{issuer: issuer, in: IssueInput{CommonName: "td-dev-test01", VpnCredentialMode: "auto"}}
+	if err := state.prepareVpnCredential(); err == nil {
+		t.Fatal("missing credential secret must fail before certificate issuance")
+	}
 }

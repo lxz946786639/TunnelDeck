@@ -5,16 +5,25 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/google/uuid"
 	"ovpn-admin/internal/agentclient"
 	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/store"
 )
 
 // PolicyApplyExecutor applies a frozen routing policy revision to a device by
 // writing the CCD through the agent and marking the revision applied.
+type policyApplyStore interface {
+	FindPolicyRevisionByID(context.Context, uuid.UUID) (domain.PolicyRevision, error)
+	FindDevice(context.Context, uuid.UUID) (domain.Device, error)
+	SetDeviceActivePolicy(context.Context, uuid.UUID, uuid.UUID) error
+	MarkPolicyRevisionApplied(context.Context, uuid.UUID) error
+}
 type PolicyApplyExecutor struct {
-	Store *store.Store
+	Store policyApplyStore
 	Agent agentclient.Client
+	// WriteCCD is used by tests to observe CCD writes without starting the
+	// agent. Production leaves it nil and uses the configured client.
+	WriteCCD func(ctx context.Context, requestID string, payload map[string]any) (any, error)
 }
 
 func (e *PolicyApplyExecutor) Execute(ctx context.Context, op domain.Operation, input json.RawMessage) (any, error) {
@@ -30,8 +39,21 @@ func (e *PolicyApplyExecutor) Execute(ctx context.Context, op domain.Operation, 
 	if err != nil {
 		return nil, fmt.Errorf("device not found: %w", err)
 	}
+	if err := e.Store.SetDeviceActivePolicy(ctx, in.DeviceID, in.PolicyRevisionID); err != nil {
+		return nil, fmt.Errorf("set device policy failed: %w", err)
+	}
+	// An unissued device has no CCD file yet. Freeze the immutable policy
+	// revision as the device target and let certificate issuance write the CCD
+	// and mark the revision applied. This keeps the apply task successful
+	// without pretending that the policy is already active on the VPN server.
 	if device.CurrentCN == "" {
-		return nil, fmt.Errorf("device has no certificate issued")
+		return map[string]any{
+			"device_id":               in.DeviceID,
+			"policy_revision_id":      in.PolicyRevisionID,
+			"mode":                    revision.Mode,
+			"applied":                 false,
+			"deferred_until_issuance": true,
+		}, nil
 	}
 	// CCD push entries: routes become "route CIDR" push directives and DNS
 	// becomes "push dns-server" entries. The agent writes these into the CCD
@@ -42,11 +64,12 @@ func (e *PolicyApplyExecutor) Execute(ctx context.Context, op domain.Operation, 
 		"dns_servers": revision.DNSServers,
 		"routes":      revision.RouteCIDRs,
 	}
-	if _, err := e.Agent.WriteCCD(ctx, op.RequestID, payload); err != nil {
-		return nil, fmt.Errorf("ccd write failed: %w", err)
+	writeCCD := e.WriteCCD
+	if writeCCD == nil {
+		writeCCD = e.Agent.WriteCCD
 	}
-	if err := e.Store.SetDeviceActivePolicy(ctx, in.DeviceID, in.PolicyRevisionID); err != nil {
-		return nil, fmt.Errorf("set device policy failed: %w", err)
+	if _, err := writeCCD(ctx, op.RequestID, payload); err != nil {
+		return nil, fmt.Errorf("ccd write failed: %w", err)
 	}
 	if err := e.Store.MarkPolicyRevisionApplied(ctx, in.PolicyRevisionID); err != nil {
 		return nil, fmt.Errorf("mark revision applied failed: %w", err)

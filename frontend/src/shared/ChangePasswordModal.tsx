@@ -36,7 +36,7 @@ export default function ChangePasswordModal({ open, onClose }: { open: boolean; 
       open={open}
       onClose={onClose}
       title="修改密码"
-      desc="修改成功后当前会话将失效，需使用新密码重新登录。"
+      desc="修改成功后将自动保持登录，无需重新输入密码。"
       width={440}
       footer={
         <>

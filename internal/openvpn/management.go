@@ -52,6 +52,7 @@ func parseRealAddress(field string) (ip string, port int) {
 	}
 	return field, 0
 }
+
 type Snapshot struct {
 	Epoch      string    `json:"epoch"`
 	Version    string    `json:"version"`
