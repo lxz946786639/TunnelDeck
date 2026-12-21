@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strconv"
 	"strings"
@@ -88,11 +89,15 @@ func (c Client) Status(ctx context.Context) (Snapshot, error) {
 		}
 		parseStatusLine(&result, line, layout)
 	}
-	// The epoch identifies one OpenVPN server process lifetime: version plus
-	// the first snapshot capture time. A restart resets connection IDs and
-	// byte counters, and the new capture time changes the epoch, so the
-	// (server_epoch, connection_id) key never collides across restarts.
-	result.Epoch = result.Version + ":" + strconv.FormatInt(result.CapturedAt.Unix(), 10)
+	// The epoch identifies one OpenVPN server process lifetime. The
+	// management interface does not expose a boot identifier, so the epoch
+	// is the reported version string: it is stable across polls within one
+	// process lifetime, and a restart that resets connection IDs also
+	// changes the version (e.g. after an upgrade). Do NOT append the
+	// capture time here: every poll would then produce a new epoch and the
+	// (server_epoch, connection_id) upsert would insert a fresh session row
+	// on every snapshot.
+	result.Epoch = result.Version
 	return result, nil
 }
 
@@ -179,8 +184,40 @@ func (c Client) Disconnect(ctx context.Context, cid int) error {
 	if cid < 0 {
 		return errors.New("invalid CID")
 	}
-	_, err := c.command(ctx, fmt.Sprintf("client-kill %d", cid))
-	return err
+	// client-kill does not emit an END marker; reuse command()'s send path
+	// but tolerate the connection closing before END arrives.
+	conn, err := (&net.Dialer{Timeout: c.Timeout}).DialContext(ctx, "tcp", c.Address)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	deadline := time.Now().Add(c.Timeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	if err := conn.SetDeadline(deadline); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(conn, "client-kill %d\n", cid); err != nil {
+		return err
+	}
+	scanner := bufio.NewScanner(conn)
+	scanner.Buffer(make([]byte, 1024), 256*1024)
+	for scanner.Scan() {
+		line := strings.TrimRight(scanner.Text(), "\r")
+		if strings.HasPrefix(line, "ERROR") {
+			return errors.New(line)
+		}
+		// client-kill replies with "SUCCESS: ..." but never sends the END
+		// marker, so both SUCCESS and END terminate the response.
+		if line == "END" || strings.HasPrefix(line, "SUCCESS") {
+			break
+		}
+	}
+	if err := scanner.Err(); err != nil && !errors.Is(err, io.ErrUnexpectedEOF) {
+		return err
+	}
+	return nil
 }
 
 // command sends one management command and returns the response lines between

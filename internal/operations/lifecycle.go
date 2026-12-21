@@ -323,7 +323,7 @@ func (e *LifecycleExecutor) disconnectSessions(ctx context.Context, requestID, c
 			return err
 		}
 	}
-	return e.Store.EndSessionByCN(ctx, cn, "certificate_lifecycle")
+	return e.Store.EndSessionByCN(ctx, cn, "certificate_lifecycle", time.Now().UTC())
 }
 
 // deleteDevice hides a device that has already been cleared of active
