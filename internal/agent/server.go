@@ -219,9 +219,19 @@ func (s Server) writeCCD(ctx context.Context, payload ccdPayload) (any, error) {
 	}
 	var lines []string
 	for _, route := range payload.Routes {
-		if _, ipNet, err := net.ParseCIDR(route); err == nil && ipNet != nil {
-			lines = append(lines, "push \"route "+route+"\"")
+		ip, ipNet, err := net.ParseCIDR(route)
+		if err != nil || ipNet == nil {
+			return nil, fmt.Errorf("invalid CCD route CIDR %q", route)
 		}
+		if ip.To4() == nil {
+			return nil, fmt.Errorf("unsupported non-IPv4 CCD route CIDR %q", route)
+		}
+		_, bits := ipNet.Mask.Size()
+		if bits != 32 {
+			return nil, fmt.Errorf("unsupported non-IPv4 CCD route CIDR %q", route)
+		}
+		mask := net.IP(ipNet.Mask).String()
+		lines = append(lines, "push \"route "+ipNet.IP.String()+" "+mask+"\"")
 	}
 	for _, address := range payload.Addresses {
 		parts := strings.Fields(address)
@@ -241,7 +251,10 @@ func (s Server) writeCCD(ctx context.Context, payload ccdPayload) (any, error) {
 		lines = append(lines, "push \"dhcp-option DNS "+dns+"\"")
 	}
 	content := strings.Join(lines, "\n") + "\n"
-	if err := os.MkdirAll(s.Config.CCDPath, 0750); err != nil {
+	// OpenVPN drops privileges to nobody:nogroup and must be able to read the
+	// client-specific directory and files. The agent owns these files, while
+	// world-read is sufficient because CCD contains only routing/push config.
+	if err := os.MkdirAll(s.Config.CCDPath, 0755); err != nil {
 		return nil, err
 	}
 	tmp, err := os.CreateTemp(s.Config.CCDPath, ".tunneldeck-ccd-*")
@@ -250,7 +263,7 @@ func (s Server) writeCCD(ctx context.Context, payload ccdPayload) (any, error) {
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0600); err != nil {
+	if err := tmp.Chmod(0644); err != nil {
 		_ = tmp.Close()
 		return nil, err
 	}

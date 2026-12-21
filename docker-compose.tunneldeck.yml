@@ -92,11 +92,27 @@ services:
     image: tunneldeck-openvpn:local
     container_name: tunneldeck-openvpn
     restart: unless-stopped
+    # Privileged init container: applies the sysctls below with the container's
+    # own /proc/sys writable, so per-interface knobs stick before OpenVPN drops
+    # privileges. OpenVPN itself runs unprivileged inside this container.
+    init: true
     environment:
       TUNNELDECK_VPN_AUTH_SHARED_SECRET: ${TUNNELDECK_VPN_AUTH_SHARED_SECRET:?set TUNNELDECK_VPN_AUTH_SHARED_SECRET in .env}
       TUNNELDECK_VPN_AUTH_URL: http://tunneldeck-api:18084/api/v1/openvpn/auth
     cap_add:
       - NET_ADMIN
+    sysctls:
+      - net.ipv4.ip_forward=1
+      - net.ipv4.conf.all.forwarding=1
+      - net.ipv4.conf.default.forwarding=1
+      - net.ipv4.conf.all.rp_filter=0
+      - net.ipv4.conf.default.rp_filter=0
+      # Per-interface knobs: eth0 exists at sysctl-apply time; tun0 is created
+      # later by OpenVPN and inherits default.* (default.rp_filter=0 above).
+      # Without these the kernel's strict RPF drops all tun0->eth0 forwarded
+      # VPN traffic even though all/default rp_filter are already 0.
+      - net.ipv4.conf.eth0.rp_filter=0
+      - net.ipv4.conf.eth0.forwarding=1
     devices:
       - /dev/net/tun:/dev/net/tun
     ports:

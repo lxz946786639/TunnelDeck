@@ -3,6 +3,7 @@ package profile
 import (
 	"errors"
 	"fmt"
+	"net"
 	"regexp"
 	"strings"
 )
@@ -142,10 +143,22 @@ func Build(opts Options) ([]byte, error) {
 		b.WriteString("redirect-gateway def1\n")
 	}
 	for _, route := range opts.RouteCIDRs {
-		fmt.Fprintf(&b, "route %s\n", route)
+		fmt.Fprintf(&b, "route %s\n", openVPNRouteArg(route))
 	}
 	for _, dns := range opts.DNSServers {
 		fmt.Fprintf(&b, "push \"dhcp-option DNS %s\"\n", dns)
 	}
 	return []byte(b.String()), nil
+}
+
+func openVPNRouteArg(route string) string {
+	_, ipNet, err := net.ParseCIDR(route)
+	if err != nil || ipNet == nil {
+		return route
+	}
+	_, bits := ipNet.Mask.Size()
+	if bits != 32 {
+		return route
+	}
+	return ipNet.IP.String() + " " + net.IP(ipNet.Mask).String()
 }

@@ -32,7 +32,7 @@ func TestBuild(t *testing.T) {
 			t.Errorf("profile must not contain %q", forbidden)
 		}
 	}
-	for _, want := range []string{"client\n", "auth-user-pass\n", "remote vpn.example.com 11194\n", "proto tcp\n", "cipher AES-256-GCM\n", "<ca>\n", "<tls-crypt>\n", "<cert>\n", "<key>\n", "route 192.168.1.0/24\n", "push \"dhcp-option DNS 1.1.1.1\"\n", "topology subnet\n"} {
+	for _, want := range []string{"client\n", "auth-user-pass\n", "remote vpn.example.com 11194\n", "proto tcp\n", "cipher AES-256-GCM\n", "<ca>\n", "<tls-crypt>\n", "<cert>\n", "<key>\n", "route 192.168.1.0 255.255.255.0\n", "push \"dhcp-option DNS 1.1.1.1\"\n", "topology subnet\n"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -99,7 +99,7 @@ func TestBuildSplitTunnelDoesNotAddDefaultGateway(t *testing.T) {
 	if strings.Contains(s, "redirect-gateway") {
 		t.Error("split tunnel profile must not redirect the default gateway")
 	}
-	if !strings.Contains(s, "route 172.16.0.0/12\n") {
+	if !strings.Contains(s, "route 172.16.0.0 255.240.0.0\n") {
 		t.Error("split tunnel profile is missing its route")
 	}
 }

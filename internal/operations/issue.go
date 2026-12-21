@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"strings"
 	"time"
@@ -628,9 +629,14 @@ func (st *issueState) verifyCertificate(ctx context.Context) (any, error) {
 }
 
 func (st *issueState) writeCCD(ctx context.Context) (any, error) {
+	routes := []string{}
+	if st.policy.Mode == domain.PolicySplitTunnel {
+		routes = append(routes, st.policy.RouteCIDRs...)
+	}
 	payload := map[string]any{
 		"common_name": st.in.CommonName,
 		"addresses":   []string{},
+		"routes":      routes,
 		"dns_servers": st.policy.DNSServers,
 	}
 	if st.ip != "" {
@@ -662,6 +668,22 @@ func (st *issueState) readBackCCD(ctx context.Context) (any, error) {
 	}
 	if st.policy.Mode == domain.PolicyFullTunnel && parsed.Content == "" {
 		return map[string]any{"exists": true, "verified": true, "note": "full tunnel without push directives"}, nil
+	}
+	if st.policy.Mode == domain.PolicySplitTunnel {
+		for _, route := range st.policy.RouteCIDRs {
+			_, ipNet, err := net.ParseCIDR(route)
+			if err != nil || ipNet == nil {
+				return nil, fmt.Errorf("invalid policy route CIDR: %s", route)
+			}
+			_, bits := ipNet.Mask.Size()
+			if bits != 32 {
+				return nil, fmt.Errorf("unsupported non-IPv4 policy route CIDR: %s", route)
+			}
+			expected := "push \"route " + ipNet.IP.String() + " " + net.IP(ipNet.Mask).String() + "\""
+			if !strings.Contains(parsed.Content, expected) {
+				return nil, fmt.Errorf("ccd read-back does not contain route push directive: %s", expected)
+			}
+		}
 	}
 	if len(st.policy.DNSServers) > 0 && !strings.Contains(parsed.Content, "dhcp-option DNS") {
 		return nil, errors.New("ccd read-back does not contain DNS push directives")
