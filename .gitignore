@@ -26,3 +26,6 @@ packrd/
 .build/
 # 本地临时脚本与构建产物（不入库）
 .tmp/
+
+# 本地编译的 API 可执行文件（部署用，不入库）
+tunneldeck-api.exe
