@@ -81,7 +81,7 @@ TunnelDeck 本地账号与 OpenVPN 客户端证书是两套凭据。客户端 CN
 
 | 菜单 | 主要内容 |
 |---|---|
-| 工作台 | OpenVPN/代理/数据库状态及新鲜度、在线设备和人数、流量趋势、证书到期、告警、失败任务、常用安全操作 |
+| 工作台 | OpenVPN/代理/数据库状态及新鲜度、在线设备和人数、流量趋势、今日流量 Top 5 排行（用户/设备证书切换）、证书到期、未处理告警、异常任务、常用安全操作；告警与异常任务各显示最近更新的前 5 条，并通过“更多”进入对应业务列表，点击单条打开详情 |
 | 用户管理 | 本地账号、角色、有效期、临时账号、启停、密码重置、批量导入、备注及设备概览 |
 | 设备与证书 | 绑定用户的设备及独立设备、状态、系统信息、证书生命周期、设备 VPN 密码状态、路由策略、固定 IP、证书下载和连接概况 |
 | VPN 连接 | 实时会话、历史会话、断开指定设备、用户/设备/时间流量统计和排行 |
@@ -202,7 +202,8 @@ graph LR
 3. **对账：**代理以状态快照校准 session 集合。钩子提供的 CN、来源地址、虚拟地址和时间等信息需与 management 快照关联；若同一设备可有并发/重连实例且钩子不提供可对应的 CID，关联可能有歧义。先验证目标配置的重复 CN 策略和事件字段；存在歧义时保留未归属事件或标记推断，不强行绑定。代理重启、钩子缺失或短会话也可能产生推断开始/结束时间；记录 `source` 和 `confidence`，不伪称精确事件。事件 ID 与状态差分具有幂等键。OpenVPN 状态可能按 CN 汇总或在连接参数变更，状态解析必须以该版实际输出列头为准。
 4. **累计流量：**在线期间使用 management 状态快照的 OpenVPN 字节计数。区分客户端接收/发送与管理台“上传/下载”的定义（按 VPN 服务端视角统一换算并在 UI 标注）。session 开始时建基线；进程重启/计数归零形成新 epoch，避免负增量。
 5. **速率：**仅由相邻有效样本字节差除以实际时间间隔计算；出现负差、过期采样、断线或换 epoch 时显示空/未知，不计算负速率。刷新周期与 UI 的实时含义一并披露。
-6. **日/周/月、排行和均值：**以持久 session 与 `traffic_samples` 聚合；站点配置一个统计时区，按该时区的日界线、周一周界和自然月边界统计，页面同时显示时区，跨夏令时按当地日历日而非固定 24 小时计算。重复连接/重连分别保留；平均时长只对有可信开始和结束时间的样本计算。长时汇总可由 PostgreSQL 查询/物化汇总任务产生，不需额外分析库。
+6. **日/周/月、排行和均值：**以持久 session 与 `traffic_samples` 聚合；统一使用北京时间（`Asia/Shanghai`，UTC+08:00）自然日、周一开始的自然周和自然月边界，页面显示统计时区，跨夏令时按当地日历日而非固定 24 小时计算。窗口起点取该会话在起点前最近一条样本作为累计计数基线，仅计算窗口内的相邻样本增量，避免跨日会话把旧累计字节误计为新流量。趋势“今日”按北京时间小时分桶，“本周/本月”按北京时间自然日分桶并补齐无流量桶；横轴按北京时间显示。重复连接/重连在会话明细中分别保留；平均时长只对有可信开始和结束时间的样本计算。长时汇总可由 PostgreSQL 查询/物化汇总任务产生，不需额外分析库。
+7. **首页流量排行：**在所选时间窗口内先按统计对象汇总上下行字节和会话数，再按总流量倒序取前 5 条，同一证书的重连/多会话必须合并为一项。默认“设备证书”模式按证书 ID 聚合，缺失证书 ID 时通过证书 CN 补齐已有会话关联，展示设备名与证书 CN；切换“用户”模式按账号汇总，未归属用户的设备统一归入“独立设备”。无流量显示空状态，接口读取失败显示错误状态与重试入口，不把读取失败误报为无数据。
 
 在线和历史字段：用户名、设备名/CN、设备 ID、服务 epoch/CID、VPN IP、来源 IP、开始/结束、在线时长、上传/下载累计字节和速率、结束原因、采集来源及可信度。未映射证书显示为“待归属”，不能错误挂给同名管理账号。历史默认保留建议 180 天；样本/原始事件可按统计需求缩短或按月汇总，须由公司确认。
 
@@ -330,7 +331,7 @@ API 使用 `/api/v1`、JSON、统一分页/错误格式、request ID、服务端
 | 证书 | `GET /certificates`、`POST /certificates/issuance-preview`、`POST /certificates`、`POST /certificates/{id}/{action}`（续期/轮换/吊销）、`POST /certificates/batch` | 仅管理员；`POST /certificates` 可指定已有 `device_id` 或携带新建独立设备信息，`user_id` 可空；请求体包含路由/DNS策略，业务动作任务化 |
 | 路由策略 | `GET /devices/{id}/routing-policy`、`POST /devices/{id}/routing-policy/{action}`（预览/应用） | 仅管理员；只接受结构化模式/CIDR/DNS 字段；预览结果和任务 ID，不接受原始 CCD/OpenVPN 指令 |
 | 配置下载 | `GET /me/devices/{id}/profile`、`POST /devices/{id}/profile-download` | 用户仅限本人有效设备；管理员可受审计下载任一有效设备（含独立设备）；不返回已吊销、过期或停用设备 |
-| 在线/连接历史 | `GET /sessions/active`、`GET /sessions`、`GET /traffic/summary`、`POST /sessions/{id}/disconnect` | 管理员全局；普通用户仅本人；断开后重查状态 |
+| 在线/连接历史与流量 | `GET /sessions/active`、`GET /sessions`、`GET /traffic/summary`、`GET /traffic/series`、`GET /traffic/ranks`、`POST /sessions/{id}/disconnect` | 管理员全局；普通用户仅本人；断开后重查状态。`summary` 与 `series` 接受 `window=day|week|month`（北京时间自然日/周一自然周/自然月）；`series` 返回补零后的按小时或按日流量点。`ranks` 接受 `window`、`group_by=certificate|user`（默认 `certificate`）与 `limit`（首页取 5）；返回 `key`、`label`、可选 `subtitle`、`bytes_in`、`bytes_out`、`sessions`，非法 `group_by` 返回 400 |
 | IP/地址池 | `GET /network/pool`、`GET/PUT /devices/{id}/ip-allocation` | 管理员；固定 IP 与设备绑定，返回预览/operation；独立设备同样适用 |
 | NAT/服务配置 | `GET /network/nat`、`POST /network/nat/{action}`（校验/应用）、`GET /server/config/revisions`、`POST /server/config/{action}`（校验/应用/回滚） | 管理员；字段白名单、版本并发校验 |
 | 健康/告警/运维 | `GET /health`、`GET/PATCH /alerts`、`GET /logs`、`GET /operations/{id}`、`POST /server/restart` | 详细信息/运维仅管理员；重启返回任务 ID |
