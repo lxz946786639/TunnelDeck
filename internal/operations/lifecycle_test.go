@@ -68,3 +68,11 @@ func TestLifecycleDeleteDeviceRequiresDeviceID(t *testing.T) {
 		t.Fatalf("expected device_id validation error, got %v", err)
 	}
 }
+
+func TestLifecycleDeleteUserRequiresUserID(t *testing.T) {
+	e := &LifecycleExecutor{}
+	_, err := e.Execute(context.Background(), domain.Operation{ID: uuid.New(), Type: "user_delete"}, json.RawMessage("{}"))
+	if err == nil || !strings.Contains(err.Error(), "user_id is required") {
+		t.Fatalf("expected user_id validation error, got %v", err)
+	}
+}

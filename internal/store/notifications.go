@@ -46,6 +46,9 @@ WITH derived AS (
 	FROM device_requests r
 	JOIN users u ON u.id = r.user_id
 	WHERE r.state = 'pending'
+	  AND u.deleted_at IS NULL
+	  AND u.deleted_state IS NULL
+	  AND (r.device_id IS NULL OR EXISTS (SELECT 1 FROM devices d WHERE d.id = r.device_id AND d.deleted_at IS NULL))
 	UNION ALL
 	SELECT 'alert', a.id::text,
 		CASE

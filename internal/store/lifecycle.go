@@ -158,11 +158,6 @@ func (s *Store) SoftDeleteDevice(ctx context.Context, deviceID uuid.UUID) error 
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE device_requests SET device_id = NULL
-		WHERE device_id = $1 AND state = 'pending'`, deviceID); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `
 		UPDATE devices SET deleted_at = now(), disabled_at = now(), config_ready = false,
 			state = 'disabled', current_cn = NULL
 		WHERE id = $1 AND deleted_at IS NULL`, deviceID); err != nil {
@@ -174,4 +169,12 @@ func (s *Store) SoftDeleteDevice(ctx context.Context, deviceID uuid.UUID) error 
 		return err
 	}
 	return tx.Commit()
+}
+
+func (s *Store) BeginDeviceDeletion(ctx context.Context, deviceID uuid.UUID) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE devices SET state = 'disabled', disabled_at = COALESCE(disabled_at, now()), config_ready = false, current_cn = NULL WHERE id = $1 AND deleted_at IS NULL`, deviceID)
+	if err != nil {
+		return err
+	}
+	return s.DisableVpnCredentialsForDevice(ctx, deviceID)
 }

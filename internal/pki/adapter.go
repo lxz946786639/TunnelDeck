@@ -1,6 +1,7 @@
 package pki
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -112,7 +113,49 @@ func (a Adapter) runCert(ctx context.Context, args []string, cn string, notAfter
 }
 
 func (a Adapter) Revoke(ctx context.Context, cn string) (Result, error) {
+	if !commonNamePattern.MatchString(cn) {
+		return Result{}, errors.New("invalid common name")
+	}
+	revoked, err := certificateRevokedInIndex(a.PKIDir, cn)
+	if err != nil {
+		return Result{}, err
+	}
+	if revoked {
+		return Result{CommonName: cn, CompletedAt: time.Now().UTC()}, nil
+	}
 	return a.run(ctx, "revoke", cn)
+}
+
+func certificateRevokedInIndex(pkiDir, cn string) (bool, error) {
+	index, err := os.Open(filepath.Join(pkiDir, "index.txt"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer index.Close()
+	scanner := bufio.NewScanner(index)
+	found, valid := false, false
+	for scanner.Scan() {
+		fields := strings.Split(scanner.Text(), "	")
+		if len(fields) < 6 {
+			continue
+		}
+		for _, part := range strings.Split(fields[5], "/") {
+			if strings.HasPrefix(part, "CN=") && strings.TrimPrefix(part, "CN=") == cn {
+				found = true
+				if fields[0] == "V" {
+					valid = true
+				}
+				break
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return false, err
+	}
+	return found && !valid, nil
 }
 
 func (a Adapter) GenerateCRL(ctx context.Context) error {
@@ -328,6 +371,3 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 	_, _ = b.Buffer.Write(p)
 	return n, nil
 }
-
-
-

@@ -31,6 +31,7 @@ var _ Executor = (*LifecycleExecutor)(nil)
 type lifecycleInput struct {
 	CommonName        string     `json:"common_name"`
 	DeviceID          *uuid.UUID `json:"device_id,omitempty"`
+	UserID            *uuid.UUID `json:"user_id,omitempty"`
 	OldCommonName     string     `json:"old_common_name,omitempty"`
 	NewCommonName     string     `json:"new_common_name,omitempty"`
 	PublishCRL        bool       `json:"publish_crl"`
@@ -96,6 +97,8 @@ func (e *LifecycleExecutor) Execute(ctx context.Context, op domain.Operation, in
 		return e.publishCRL(ctx, op, in)
 	case "device_delete":
 		return e.deleteDevice(ctx, op, in)
+	case "user_delete":
+		return e.deleteUser(ctx, op, in)
 	default:
 		return nil, fmt.Errorf("unsupported lifecycle operation: %s", op.Type)
 	}
@@ -307,12 +310,12 @@ func (e *LifecycleExecutor) applyRotateCredential(ctx context.Context, in lifecy
 	return nil
 }
 func (e *LifecycleExecutor) disconnectSessions(ctx context.Context, requestID, cn string) error {
-	sessions, err := e.Store.ActiveVPNSessions(ctx, 200)
+	sessions, err := e.Store.ActiveVPNSessionsByCommonName(ctx, cn)
 	if err != nil {
 		return err
 	}
 	for _, session := range sessions {
-		if session.CommonName != cn || strings.TrimSpace(session.ConnectionID) == "" {
+		if strings.TrimSpace(session.ConnectionID) == "" {
 			continue
 		}
 		var cid int
@@ -326,10 +329,9 @@ func (e *LifecycleExecutor) disconnectSessions(ctx context.Context, requestID, c
 	return e.Store.EndSessionByCN(ctx, cn, "certificate_lifecycle", time.Now().UTC())
 }
 
-// deleteDevice hides a device that has already been cleared of active
-// certificates. It rechecks eligibility at execution time, disconnects any
-// stale sessions for expired/revoked CNs, and disables VPN credentials.
-// It never revokes certificates or publishes a CRL.
+// deleteDevice disables the device before queueing, then revokes every live
+// certificate, publishes the CRL, disconnects sessions and only then moves it
+// into the recycle bin.
 func (e *LifecycleExecutor) deleteDevice(ctx context.Context, op domain.Operation, in lifecycleInput) (any, error) {
 	if in.DeviceID == nil {
 		return nil, errors.New("device_id is required")
@@ -342,19 +344,6 @@ func (e *LifecycleExecutor) deleteDevice(ctx context.Context, op domain.Operatio
 		}
 		return nil, err
 	}
-	cert, err := e.Store.FindLatestCertificateByDevice(ctx, deviceID)
-	hasCertificate := err == nil
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
-	}
-	var brief *domain.DeviceCertificateBrief
-	if hasCertificate {
-		brief = &domain.DeviceCertificateBrief{ID: cert.ID, State: cert.State, NotAfter: cert.NotAfter}
-	}
-	eligibility := domain.CanDeleteDevice(brief, time.Now().UTC())
-	if !eligibility.Allowed {
-		return nil, fmt.Errorf("device delete blocked: certificate state %s", eligibility.CertState)
-	}
 	active, err := e.Store.ListActiveDeviceOperations(ctx, deviceID, 50)
 	if err != nil {
 		return nil, err
@@ -363,23 +352,102 @@ func (e *LifecycleExecutor) deleteDevice(ctx context.Context, op domain.Operatio
 		if other.ID == op.ID {
 			continue
 		}
-		if other.Type == "certificate_issue" || other.Type == "certificate_renew" || other.Type == "certificate_rotate" || other.Type == "certificate_revoke" || other.Type == "device_delete" {
+		if other.Type == "certificate_issue" || other.Type == "certificate_renew" || other.Type == "certificate_rotate" || other.Type == "certificate_revoke" || other.Type == "device_delete" || other.Type == "user_delete" {
 			return nil, fmt.Errorf("device delete blocked by operation %s (%s)", other.ID, other.Type)
 		}
 	}
-	if hasCertificate && cert.CommonName != "" {
-		if err := e.disconnectSessions(ctx, op.RequestID, cert.CommonName); err != nil {
+	if err := e.revokeAndDisconnectDevice(ctx, op, deviceID, in.ActorID); err != nil {
+		return nil, err
+	}
+	if err := e.Store.FinishDeviceDeletion(ctx, deviceID); err != nil {
+		return nil, err
+	}
+	_ = e.Store.InsertAudit(ctx, in.ActorID, "device.deleted", "device", &deviceID, op.RequestID, "orchestrator", "succeeded", map[string]any{
+		"device_name":         device.Name,
+		"certificate_revoked": true,
+	})
+	return map[string]any{"device_id": deviceID, "deleted": true, "certificate_revoked": true}, nil
+}
+
+func (e *LifecycleExecutor) deleteUser(ctx context.Context, op domain.Operation, in lifecycleInput) (any, error) {
+	if in.UserID == nil {
+		return nil, errors.New("user_id is required")
+	}
+	userID := *in.UserID
+	if _, err := e.Store.FindUserAny(ctx, userID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return map[string]any{"user_id": userID, "deleted": true, "already_missing": true}, nil
+		}
+		return nil, err
+	}
+	deviceIDs, err := e.Store.ListUserDeviceIDs(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	for _, deviceID := range deviceIDs {
+		active, err := e.Store.ListActiveDeviceOperations(ctx, deviceID, 100)
+		if err != nil {
 			return nil, err
 		}
+		for _, other := range active {
+			if other.ID != op.ID && (other.Type == "certificate_issue" || other.Type == "certificate_renew" || other.Type == "certificate_rotate" || other.Type == "certificate_revoke" || other.Type == "device_delete" || other.Type == "user_delete") {
+				return nil, fmt.Errorf("user delete blocked by operation %s (%s)", other.ID, other.Type)
+			}
+		}
+		if err := e.revokeAndDisconnectDevice(ctx, op, deviceID, in.ActorID); err != nil {
+			return nil, fmt.Errorf("device %s cleanup failed: %w", deviceID, err)
+		}
 	}
-	if err := e.Store.SoftDeleteDevice(ctx, deviceID); err != nil {
+	if err := e.Store.FinishUserDeletion(ctx, userID); err != nil {
 		return nil, err
 	}
-	if err := e.Store.InsertAudit(ctx, in.ActorID, "device.deleted", "device", &deviceID, op.RequestID, "orchestrator", "succeeded", map[string]any{
-		"device_name":         device.Name,
-		"certificate_revoked": false,
-	}); err != nil {
-		return nil, err
+	_ = e.Store.InsertAudit(ctx, in.ActorID, "user.deleted", "user", &userID, op.RequestID, "orchestrator", "succeeded", map[string]any{"devices": len(deviceIDs)})
+	return map[string]any{"user_id": userID, "deleted": true, "devices": len(deviceIDs)}, nil
+}
+
+func (e *LifecycleExecutor) revokeAndDisconnectDevice(ctx context.Context, op domain.Operation, deviceID uuid.UUID, actorID *uuid.UUID) error {
+	certs, err := e.Store.ListDeviceCertificatesForDeletion(ctx, deviceID)
+	if err != nil {
+		return err
 	}
-	return map[string]any{"device_id": deviceID, "deleted": true, "certificate_revoked": false}, nil
+	commonNames := make([]string, 0, len(certs))
+	seen := map[string]bool{}
+	revokedCN := map[string]bool{}
+	for _, cert := range certs {
+		if cert.CommonName != "" && !seen[cert.CommonName] {
+			seen[cert.CommonName] = true
+			commonNames = append(commonNames, cert.CommonName)
+		}
+		if cert.State == domain.CertificatePending {
+			return fmt.Errorf("certificate %s is pending and must finish issuance before deletion", cert.Serial)
+		}
+		live := cert.State == domain.CertificateValid || cert.State == domain.CertificateExpiring || cert.State == domain.CertificateRevoking
+		if cert.NotAfter != nil && !cert.NotAfter.After(time.Now().UTC()) {
+			live = false
+		}
+		if !live {
+			continue
+		}
+		if cert.CommonName == "" {
+			return fmt.Errorf("certificate %s is missing its common name", cert.Serial)
+		}
+		if !revokedCN[cert.CommonName] {
+			if _, err := e.Agent.RevokeCertificate(ctx, op.RequestID+"-revoke-"+cert.ID.String(), cert.CommonName); err != nil {
+				return fmt.Errorf("revoke certificate %s failed: %w", cert.Serial, err)
+			}
+			revokedCN[cert.CommonName] = true
+			if err := e.Store.MarkCertificatesRevokedByCN(ctx, cert.CommonName, actorID, deviceID, op.RequestID); err != nil {
+				return err
+			}
+		}
+	}
+	for _, cn := range commonNames {
+		if err := e.disconnectSessions(ctx, op.RequestID, cn); err != nil {
+			return err
+		}
+	}
+	if _, err := e.Agent.GenerateAndPublishCRL(ctx, op.RequestID+"-crl-"+deviceID.String()); err != nil {
+		return fmt.Errorf("crl publish after deletion revoke failed: %w", err)
+	}
+	return nil
 }

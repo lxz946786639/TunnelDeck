@@ -70,11 +70,23 @@ func (s *Server) checkActiveOperation(r *http.Request, deviceID uuid.UUID) error
 		return err
 	}
 	for _, op := range ops {
-		if op.Type == "device_delete" || op.Type == "certificate_issue" || op.Type == "certificate_renew" || op.Type == "certificate_rotate" || op.Type == "certificate_revoke" {
+		if op.Type == "device_delete" || op.Type == "user_delete" || op.Type == "certificate_issue" || op.Type == "certificate_renew" || op.Type == "certificate_rotate" || op.Type == "certificate_revoke" {
 			return activeOperationConflict(op)
 		}
 	}
 	return nil
+}
+
+func (s *Server) verifyDeviceDeleteQueueable(w http.ResponseWriter, r *http.Request, deviceID uuid.UUID) bool {
+	err := s.checkActiveOperation(r, deviceID)
+	if err == nil {
+		return true
+	}
+	if writeActiveOperationConflictFromError(w, r, err) {
+		return false
+	}
+	writeError(w, r, http.StatusInternalServerError, "DEVICE_OPERATION_CHECK_FAILED", "设备任务状态读取失败", nil)
+	return false
 }
 
 func (s *Server) deviceDeleteEligibility(r *http.Request, deviceID uuid.UUID) (domain.DeviceDeleteEligibility, error) {

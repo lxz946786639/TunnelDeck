@@ -79,6 +79,17 @@ func (s *Server) deviceRequestAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusNotFound, "DEVICE_REQUEST_NOT_FOUND", "申请不存在", nil)
 		return
 	}
+	if request.DeviceID != nil {
+		device, err := s.Store.FindDevice(r.Context(), *request.DeviceID)
+		if err != nil {
+			writeError(w, r, http.StatusConflict, "DEVICE_REQUEST_TARGET_DELETED", "申请关联的设备已删除", nil)
+			return
+		}
+		if device.State == domain.DeviceDisabled {
+			writeError(w, r, http.StatusConflict, "DEVICE_REQUEST_TARGET_DISABLED", "申请关联的设备已停用", nil)
+			return
+		}
+	}
 	if state == "approved" {
 		var body map[string]json.RawMessage
 		if !decodeJSON(w, r, &body) {

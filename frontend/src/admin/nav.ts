@@ -9,6 +9,7 @@ import {
   Settings,
   SlidersHorizontal,
   Users,
+  Trash2,
   Wrench,
   type LucideIcon,
 } from 'lucide-react'
@@ -95,6 +96,14 @@ export const adminNav: NavItem[] = [
     group: '运维',
     desc: '后台任务、服务运维与人工恢复',
     scope: ['全部 operation 任务与分步进度', '人工恢复登记', '服务状态采集与健康检查', '服务日志摘要（脱敏）'],
+  },
+  {
+    path: '/admin/trash',
+    label: '回收站',
+    icon: Trash2,
+    group: '运维',
+    desc: '恢复或永久清除已删除的用户与设备',
+    scope: ['查看用户和设备删除记录', '恢复账号与设备资料', '永久删除业务数据并保留匿名化证书历史'],
   },
   {
     path: '/admin/system',

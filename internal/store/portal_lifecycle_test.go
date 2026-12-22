@@ -28,7 +28,7 @@ import (
 // A second test covers the submission lifecycle: CreateDeviceWithRequest links
 // a real pending device to its request, approval synchronizes the edited
 // profile in the same transaction, rejection preserves the device as rejected,
-// and soft deletion unlinks the pending request.
+// and soft deletion hides the linked request until the device is restored.
 func TestPortalCertificateLifecycleWithDB(t *testing.T) {
 	dsn := os.Getenv("TUNNELDECK_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -433,8 +433,36 @@ func TestDeviceRequestSubmissionApprovalRejectionAndDeleteWithDB(t *testing.T) {
 		SELECT COUNT(*) FROM device_requests WHERE id = $1 AND device_id IS NOT NULL`, pendingDeleteID).Scan(&pendingRequests); err != nil {
 		t.Fatalf("count linked request after delete: %v", err)
 	}
-	if pendingRequests != 0 {
-		t.Fatal("soft deletion must unlink the pending request")
+	if pendingRequests != 1 {
+		t.Fatal("soft deletion must preserve the request association for restore")
+	}
+	visibleRequests, err := s.ListDeviceRequests(ctx, nil, 100)
+	if err != nil {
+		t.Fatalf("list requests: %v", err)
+	}
+	for _, item := range visibleRequests {
+		if item.ID == pendingDeleteID {
+			t.Fatal("request for a deleted device must be hidden from normal lists")
+		}
+	}
+	if err := s.RestoreTrash(ctx, "device", deviceID); err != nil {
+		t.Fatalf("restore device: %v", err)
+	}
+	visibleRequests, err = s.ListDeviceRequests(ctx, nil, 100)
+	if err != nil {
+		t.Fatalf("list restored requests: %v", err)
+	}
+	foundRequest := false
+	for _, item := range visibleRequests {
+		if item.ID == pendingDeleteID {
+			foundRequest = true
+		}
+	}
+	if !foundRequest {
+		t.Fatal("restoring device must restore its pending request visibility")
+	}
+	if err := s.SoftDeleteDevice(ctx, deviceID); err != nil {
+		t.Fatalf("delete device after request restore: %v", err)
 	}
 	if _, err := s.FindOwnedDevice(ctx, userID, deviceID); err == nil {
 		t.Fatal("deleted device must not remain visible to its owner")

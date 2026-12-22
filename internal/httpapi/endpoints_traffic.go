@@ -133,7 +133,7 @@ func (s *Server) myDeviceDelete(w http.ResponseWriter, r *http.Request, id uuid.
 		writeError(w, r, http.StatusConflict, "DEVICE_DELETE_BLOCKED", "仅待审批或已拒绝的设备可删除", nil)
 		return
 	}
-	if !s.verifyDeviceDeletable(w, r, id) {
+	if !s.verifyDeviceDeleteQueueable(w, r, id) {
 		return
 	}
 	now := time.Now().UTC()
@@ -141,6 +141,10 @@ func (s *Server) myDeviceDelete(w http.ResponseWriter, r *http.Request, id uuid.
 	key := "portal-device-delete:" + id.String() + ":" + op.RequestID
 	if existing, err := s.Store.FindOperationByIdempotencyKey(r.Context(), key); err == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"operation_id": existing.ID, "operation": existing, "replayed": true})
+		return
+	}
+	if err := s.Store.BeginDeviceDeletion(r.Context(), id); err != nil {
+		writeError(w, r, http.StatusInternalServerError, "DEVICE_DELETE_PREPARE_FAILED", "设备停用失败", nil)
 		return
 	}
 	input := map[string]any{"device_id": id, "actor_id": session.User.ID}

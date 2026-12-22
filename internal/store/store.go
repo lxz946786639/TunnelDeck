@@ -98,7 +98,7 @@ func (s *Store) Migrate(ctx context.Context, dir string) error {
 }
 
 func (s *Store) FindUserByUsername(ctx context.Context, username string) (domain.User, string, error) {
-	row := s.DB.QueryRowContext(ctx, "SELECT id, username, display_name, role, account_type, state, valid_from, valid_until, temporary, note, password_hash, must_change_password, created_at, updated_at FROM users WHERE username = $1", username)
+	row := s.DB.QueryRowContext(ctx, "SELECT id, username, display_name, role, account_type, state, valid_from, valid_until, temporary, note, password_hash, must_change_password, created_at, updated_at FROM users WHERE username = $1 AND deleted_at IS NULL", username)
 	var u domain.User
 	var passwordHash, role, state string
 	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &role, &u.AccountType, &state, &u.ValidFrom, &u.ValidUntil, &u.Temporary, &u.Note, &passwordHash, &u.MustChangePassword, &u.CreatedAt, &u.UpdatedAt); err != nil {
@@ -109,10 +109,10 @@ func (s *Store) FindUserByUsername(ctx context.Context, username string) (domain
 }
 
 func (s *Store) FindUser(ctx context.Context, id uuid.UUID) (domain.User, error) {
-	row := s.DB.QueryRowContext(ctx, "SELECT id, username, display_name, role, account_type, state, valid_from, valid_until, temporary, note, must_change_password, created_at, updated_at FROM users WHERE id = $1", id)
+	row := s.DB.QueryRowContext(ctx, "SELECT id, username, display_name, role, account_type, state, valid_from, valid_until, temporary, note, must_change_password, created_at, updated_at, deleted_state IS NOT NULL FROM users WHERE id = $1 AND deleted_at IS NULL", id)
 	var u domain.User
 	var role, state string
-	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &role, &u.AccountType, &state, &u.ValidFrom, &u.ValidUntil, &u.Temporary, &u.Note, &u.MustChangePassword, &u.CreatedAt, &u.UpdatedAt); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &role, &u.AccountType, &state, &u.ValidFrom, &u.ValidUntil, &u.Temporary, &u.Note, &u.MustChangePassword, &u.CreatedAt, &u.UpdatedAt, &u.DeletePending); err != nil {
 		return domain.User{}, err
 	}
 	u.Role, u.State = domain.Role(role), domain.AccountState(state)
@@ -123,7 +123,7 @@ func (s *Store) ListUsers(ctx context.Context, limit int) ([]domain.User, error)
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	rows, err := s.DB.QueryContext(ctx, "SELECT id, username, display_name, role, account_type, state, valid_from, valid_until, temporary, note, must_change_password, created_at, updated_at FROM users ORDER BY created_at DESC, id DESC LIMIT $1", limit)
+	rows, err := s.DB.QueryContext(ctx, "SELECT id, username, display_name, role, account_type, state, valid_from, valid_until, temporary, note, must_change_password, created_at, updated_at, deleted_state IS NOT NULL FROM users WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT $1", limit)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func (s *Store) ListUsers(ctx context.Context, limit int) ([]domain.User, error)
 	for rows.Next() {
 		var u domain.User
 		var role, state string
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &role, &u.AccountType, &state, &u.ValidFrom, &u.ValidUntil, &u.Temporary, &u.Note, &u.MustChangePassword, &u.CreatedAt, &u.UpdatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &role, &u.AccountType, &state, &u.ValidFrom, &u.ValidUntil, &u.Temporary, &u.Note, &u.MustChangePassword, &u.CreatedAt, &u.UpdatedAt, &u.DeletePending); err != nil {
 			return nil, err
 		}
 		u.Role, u.State = domain.Role(role), domain.AccountState(state)
@@ -147,7 +147,7 @@ func (s *Store) CreateUser(ctx context.Context, u domain.User, passwordHash stri
 }
 
 func (s *Store) SetUserState(ctx context.Context, id uuid.UUID, state domain.AccountState) error {
-	_, err := s.DB.ExecContext(ctx, "UPDATE users SET state = $2, updated_at = now() WHERE id = $1", id, state)
+	_, err := s.DB.ExecContext(ctx, "UPDATE users SET state = $2, deleted_state = CASE WHEN $2 = 'disabled' THEN deleted_state ELSE NULL END, updated_at = now() WHERE id = $1 AND deleted_at IS NULL", id, state)
 	return err
 }
 
@@ -647,9 +647,9 @@ func (s *Store) ListActiveDeviceOperations(ctx context.Context, deviceID uuid.UU
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, type, state
 		FROM operations
-		WHERE type IN ('certificate_issue','certificate_renew','certificate_rotate','certificate_revoke','device_delete')
+		WHERE type IN ('certificate_issue','certificate_renew','certificate_rotate','certificate_revoke','device_delete','user_delete')
 		  AND NOT (state = ANY($2::text[]))
-		  AND (target_id = $1 OR input->>'device_id' = $1::text)
+		  AND (target_id = $1 OR input->>'device_id' = $1::text OR (type = 'user_delete' AND input->>'user_id' = (SELECT user_id::text FROM devices WHERE id=$1)))
 		ORDER BY created_at DESC, id DESC LIMIT $3`, deviceID, domain.OperationTerminalStates, limit)
 	if err != nil {
 		return nil, err

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FileUp, UserPlus, KeyRound, Ban, RotateCcw } from "lucide-react";
+import { FileUp, UserPlus, KeyRound, Ban, RotateCcw, Trash2 } from "lucide-react";
 import {
   Button,
   Card,
@@ -19,17 +19,20 @@ import { Filter, Status, useInventory, type Account } from "../Inventory";
 import ImportUsers from "./ImportUsers";
 import {
   createUser,
+  deleteUser,
   disableUser,
   resetUserPassword,
   restoreUser,
 } from "../../api/admin";
 import { useSystemSettings } from "../../state/systemSettings";
+import { useOps } from "../../state/ops";
 
 const usernamePattern = /^[A-Za-z][A-Za-z0-9._-]{1,31}$/;
 const future = (days = 7) => new Date(Date.now() + days * 86400000).toISOString();
 
 export default function Users() {
   const { users, devices, refresh } = useInventory();
+  const { openOp, upsertOperation, setCenterOpen } = useOps();
   const settings = useSystemSettings();
   const [q, setQ] = useState("");
   const [role, setRole] = useState("");
@@ -40,6 +43,7 @@ export default function Users() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirmDisable, setConfirmDisable] = useState<Account>();
+  const [confirmDelete, setConfirmDelete] = useState<Account>();
   const [resetTarget, setResetTarget] = useState<Account>();
   const [resetPassword, setResetPassword] = useState("");
   const [cLogin, setCLogin] = useState("");
@@ -142,6 +146,25 @@ export default function Users() {
     }
   };
 
+  const doDelete = async (u: Account) => {
+    setBusy(true);
+    setError("");
+    try {
+      const result = await deleteUser(u.id);
+      const now = new Date().toISOString();
+      upsertOperation({ id: result.operation_id, title: "删除用户", category: "账号", target: u.login, initiator: "管理员", createdAt: now, updatedAt: now, status: "queued", currentStep: 0, attempts: 0, steps: [] });
+      openOp(result.operation_id);
+      setCenterOpen(true);
+      setConfirmDelete(undefined);
+      show(undefined);
+      await refresh();
+    } catch (cause) {
+      setError(requestFailureMessage(cause, "用户删除任务创建失败"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <>
       <PageHeader
@@ -215,10 +238,10 @@ export default function Users() {
               title: "操作",
               render: (u) => (
                 <div className="flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
-                  <Button size="sm" icon={<KeyRound size={13} />} onClick={() => setResetTarget(u)}>
-                    重置密码
-                  </Button>
-                  {u.status === "disabled" ? (
+                  {!u.deletePending && <Button size="sm" icon={<KeyRound size={13} />} onClick={() => setResetTarget(u)}>重置密码</Button>}
+                  {u.deletePending ? (
+                    <><Tag tone="warn" noIcon>删除待处理</Tag><Button size="sm" icon={<RotateCcw size={13} />} onClick={() => void doRestore(u)}>恢复</Button></>
+                  ) : u.status === "disabled" ? (
                     <Button size="sm" icon={<RotateCcw size={13} />} onClick={() => void doRestore(u)}>
                       恢复
                     </Button>
@@ -227,6 +250,7 @@ export default function Users() {
                       停用
                     </Button>
                   )}
+                  <Button size="sm" variant="danger-outline" icon={<Trash2 size={13} />} onClick={() => setConfirmDelete(u)}>{u.deletePending ? "重试删除" : "删除"}</Button>
                 </div>
               ),
             },
@@ -249,10 +273,12 @@ export default function Users() {
             ]}
           />
           <div className="mt-6 flex flex-wrap gap-2 border-t border-line pt-4">
-            <Button icon={<KeyRound size={14} />} onClick={() => setResetTarget(detail)}>
+            {!detail.deletePending && <Button icon={<KeyRound size={14} />} onClick={() => setResetTarget(detail)}>
               重置密码
-            </Button>
-            {detail.status === "disabled" ? (
+            </Button>}
+            {detail.deletePending ? (
+              <><Tag tone="warn" noIcon>删除待处理</Tag><Button icon={<RotateCcw size={14} />} onClick={() => void doRestore(detail)}>恢复账号</Button></>
+            ) : detail.status === "disabled" ? (
               <Button icon={<RotateCcw size={14} />} onClick={() => void doRestore(detail)}>
                 恢复账号
               </Button>
@@ -261,6 +287,7 @@ export default function Users() {
                 停用账号
               </Button>
             )}
+            <Button variant="danger-outline" icon={<Trash2 size={14} />} onClick={() => setConfirmDelete(detail)}>{detail.deletePending ? "重试删除" : "删除账号"}</Button>
           </div>
         </Drawer>
       )}
@@ -353,6 +380,20 @@ export default function Users() {
         }}
         onCancel={() => setConfirmDisable(undefined)}
         onConfirm={() => confirmDisable && void doDisable(confirmDisable)}
+        busy={busy}
+      />
+      <ConfirmDialog
+        open={!!confirmDelete}
+        spec={{
+          title: "删除用户及其设备",
+          target: confirmDelete ? confirmDelete.login + "（" + confirmDelete.displayName + "）" : "",
+          impact: ["账号将立即停用并吊销全部登录会话。", "名下设备凭据立即停用；后台逐张吊销有效证书、断开连接并发布 CRL。", "完成后用户和设备进入回收站；恢复的设备保持停用，需重新签发证书。"],
+          interruption: "证书或 CRL 操作失败时，账号和设备保持停用并留在普通列表，任务可在运维管理中查看。",
+          danger: true,
+          confirmLabel: "提交删除任务",
+        }}
+        onCancel={() => setConfirmDelete(undefined)}
+        onConfirm={() => confirmDelete && void doDelete(confirmDelete)}
         busy={busy}
       />
       {importOpen && (

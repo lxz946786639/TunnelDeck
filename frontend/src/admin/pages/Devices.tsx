@@ -1284,9 +1284,9 @@ export default function Devices() {
           title: "删除设备",
           target: confirmDelete ? confirmDelete.name : "",
           impact: [
-            "仅未签发、已过期或已吊销证书的设备可删除；有效证书需先吊销或等待过期。",
-            "删除任务不会自动吊销证书，也不会发布 CRL；请先自行处理有效证书。",
-            "设备将被软删除并从列表隐藏，VPN 凭据被禁用，证书与审计历史保留。",
+            "设备及 VPN 凭据立即停用，所有仍有效的证书由后台逐张吊销。",
+            "后台将断开连接并发布 CRL；全部成功后设备才进入回收站。",
+            "恢复后设备仍保持停用，需重新签发证书才能连接。",
             "固定 IP 占用关系保留在设备记录中，不会自动释放。",
           ],
           interruption: "提交任务仅表示已受理；设备删除由后台任务执行，可在任务中心查看进度。",
@@ -1295,7 +1295,7 @@ export default function Devices() {
         }}
         onCancel={() => setConfirmDelete(undefined)}
         onConfirm={() => confirmDelete && void doDelete(confirmDelete)}
-        blocked={confirmDelete && !canDelete(confirmDelete) ? "请先吊销或等待证书过期" : ""}
+        blocked={confirmDelete && !canDelete(confirmDelete) ? "请等待设备当前证书任务完成" : ""}
         busy={busy}
       />
       <ConfirmDialog
