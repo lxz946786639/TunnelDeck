@@ -107,6 +107,15 @@ ssh app227 'cd /opt/docker-data/TunnelDeck && ./deploy/deploy-tunneldeck.sh api 
 3. 若发现历史数据仍显示证书有效但任务失败，先撤销该 serial、发布 CRL、重置设备为待签发并禁用凭据，然后重新签发；不要直接把旧任务改为成功。
 4. 重新签发后核验：证书 `valid`、`config_ready=true`、凭据 `enabled=true`、密码状态为 `initial` 或 `changed`，且所有 operation steps 均成功。
 
+## 全局策略（系统设置）与自动清理
+
+- 新增 `017_system_settings.sql`：单例行 `system_settings`（`id = true`），首次迁移自动播种默认值；API 启动时预热缓存并运行迁移，无需手工写入初始行。
+- 管理端 `GET/PUT /api/v1/system/settings`（仅管理员）提供完整策略的读写，严格校验入参并写 `system.settings_updated` 审计；门户 `GET /api/v1/me/system-settings` 仅返回密码最小长度供输入校验。
+- 可编辑项及默认值：默认账号类型 `long`、临时账号默认 7 天、每用户设备上限 3、密码最小长度 6（范围 6–128）、证书提醒梯度 `[30,14,7,1]`、会话空闲 30 / 绝对 720 分钟、登录失败 5 次锁定 15 分钟、审计/连接/备份保留 180/90/30 天（0 表示禁用清理）、RPO/RTO 说明（仅保存展示）。
+- 设备上限、密码最小长度、会话时长、登录锁定、证书提醒梯度全部从缓存读取并即时生效；不再使用 `TUNNELDECK_SESSION_*` / `TUNNELDECK_LOGIN_*` 环境变量作为第二配置源。
+- `RetentionWorker` 每小时按保留期清理过期 `audit_events`、`vpn_sessions`（级联连接事件/流量样本）以及超期且非 `running` 的 `backup_records` 与 `BackupPath/<id>/` 归档目录，并写 `system.retention_cleanup` 审计；将保留期设为 0 可禁用对应清理。
+- 前端「系统管理 → 全局策略」以及「网络管理」「服务配置」「客户端接入」页统一使用底部全局操作栏 `FormActionBar`（左侧状态提示 + 右侧重置/主操作）；通过 Dockerfile 重建前端时记得同步 `frontend/src`，不能只复制 `frontend/static`。
+
 ## 用户与设备回收站
 
 - 新增 `019_recycle_bin.sql`：用户增加 `deleted_at`、`deleted_state`、`purged_at`，设备增加 `purged_at`；重启 API 自动执行。
