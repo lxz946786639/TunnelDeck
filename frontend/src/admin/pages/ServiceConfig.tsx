@@ -5,6 +5,7 @@ import {
   Card,
   CardHeader,
   Field,
+  FormActionBar,
   Input,
   PageHeader,
   Select,
@@ -197,28 +198,6 @@ export default function ServiceConfig() {
           <CardHeader
             title="服务参数"
             desc="结构化编辑，不提供原始指令或路径输入；修改需预检后应用"
-            extra={
-              <div className="flex gap-2">
-                <Button
-                  size="sm"
-                  icon={<Undo2 size={14} />}
-                  disabled={changedKeys.length === 0 && restoredDefaults === null}
-                  onClick={() => setConfirmRestore(true)}
-                >
-                  恢复默认值
-                </Button>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  icon={<Server size={14} />}
-                  loading={busy}
-                  disabled={changedKeys.length === 0}
-                  onClick={() => void doPreview()}
-                >
-                  预检并生成版本
-                </Button>
-              </div>
-            }
           />
           <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
             {serviceFields.map((f) => (
@@ -360,6 +339,20 @@ export default function ServiceConfig() {
           />
         </Card>
       </div>
+      <FormActionBar
+        changed={changedKeys.length > 0}
+        saving={busy}
+        saveLabel="预检并生成版本"
+        saveIcon={<Server size={14} />}
+        onSave={() => void doPreview()}
+        savedHint="当前为已应用的服务配置。"
+        dirtyHint={changedKeys.length > 0 ? `已修改 ${changedKeys.length} 项：${changedKeys.join("、")}。预检通过后确认应用。` : "当前为已应用的服务配置。"}
+        extra={
+          <Button size="sm" icon={<Undo2 size={14} />} disabled={changedKeys.length === 0 && restoredDefaults === null} onClick={() => setConfirmRestore(true)}>
+            恢复默认值
+          </Button>
+        }
+      />
       <ConfirmDialog
         open={confirmApply}
         spec={{
