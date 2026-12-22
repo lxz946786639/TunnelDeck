@@ -39,7 +39,7 @@ OpenVPN fixture 使用 openvpn profile，并保持停用状态，直到阶段 0 
 - 缺失行为：API 启动失败；签发和审批入口在运行时也会拒绝缺少密钥的请求，避免生成证书后再写凭据失败。
 - 管理门户登录密码与设备 VPN 用户名密码是两套独立凭据，不能混用。
 
-`deploy/env.template` 和 `docker-compose.tunneldeck.yml` 已包含该变量。迁移包括 `004_device_vpn_credentials.sql`、`007_certificate_validity_password_delivery.sql`、`008_certificate_password_request_config.sql` 和 `009_request_credential_delivery_ciphertext.sql`。API 启动时自动执行尚未应用的 migration；数据库迁移失败时启动失败。
+`deploy/env.template` 和 `docker-compose.tunneldeck.yml` 已包含该变量。迁移包括 `004_device_vpn_credentials.sql`、`007_certificate_validity_password_delivery.sql`、`008_certificate_password_request_config.sql`、`009_request_credential_delivery_ciphertext.sql` 和 `019_recycle_bin.sql`。API 启动时自动执行尚未应用的 migration；数据库迁移失败时启动失败。
 
 ## API 模式前端
 
@@ -49,7 +49,9 @@ OpenVPN fixture 使用 openvpn profile，并保持停用状态，直到阶段 0 
 
 ### 已实现（阶段 1-10）
 
-**认证与账号**：登录、登出、当前用户、改密、用户列表/创建/编辑/停用/恢复、重置密码、CSV 导入预览/应用、最后管理员保护、登录限速。
+**认证与账号**：登录、登出、当前用户、改密、用户列表/创建/编辑/删除/停用/恢复、重置密码、CSV 导入预览/应用、最后管理员保护、登录限速。用户删除进入后台安全删除流程，成功后可在回收站恢复或永久删除。
+
+**回收站**：`GET /api/v1/trash`、`POST /api/v1/trash/{user|device}/{id}/restore`、`DELETE /api/v1/trash/{user|device}/{id}`。仅管理员可访问；恢复用户连带恢复设备资料但设备保持停用，永久删除清除业务数据并保留匿名化 PKI/审计历史。
 
 **设备与证书**：设备列表/详情/创建/停用/恢复、独立设备支持、13 步证书签发编排、续期/轮换/吊销/CRL 发布、配置未就绪状态、管理员和用户按证书归属下载有效配置。13 步为凭据准备、预览、签发、回读、CCD 写入、CCD 回读、CRL、启用、VPN 凭据、策略、审计等步骤；凭据密钥和初始密码必须在证书签发前准备，签发后任一必需步骤失败时执行补偿回滚，避免“证书已生效但任务失败”。
 
