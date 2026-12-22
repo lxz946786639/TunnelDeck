@@ -22,6 +22,8 @@ import (
 	"ovpn-admin/internal/domain"
 )
 
+var ErrOperationLeaseLost = errors.New("operation lease was lost")
+
 type Store struct {
 	DB *sql.DB
 	// systemSettings caches the singleton policy row for hot paths. It is
@@ -207,19 +209,29 @@ func (s *Store) CreateSession(ctx context.Context, id, userID uuid.UUID, token, 
 	return err
 }
 
-func (s *Store) FindSession(ctx context.Context, token string, idleDuration time.Duration) (uuid.UUID, uuid.UUID, string, error) {
+// ValidateSession verifies a cookie token without extending its idle window.
+// Long-lived streams use this for periodic reauthorization.
+func (s *Store) ValidateSession(ctx context.Context, token string, idleDuration time.Duration) (uuid.UUID, uuid.UUID, string, time.Time, error) {
 	tokenHash := sha256.Sum256([]byte(token))
 	var sessionID, userID uuid.UUID
 	var csrfHash []byte
 	var idle, absolute time.Time
 	if err := s.DB.QueryRowContext(ctx, "SELECT id, user_id, csrf_hash, idle_expires_at, absolute_expires_at FROM auth_sessions WHERE token_hash = $1 AND revoked_at IS NULL", tokenHash[:]).Scan(&sessionID, &userID, &csrfHash, &idle, &absolute); err != nil {
+		return uuid.Nil, uuid.Nil, "", time.Time{}, err
+	}
+	if time.Now().UTC().After(idle) || time.Now().UTC().After(absolute) {
+		_ = s.RevokeSession(ctx, sessionID)
+		return uuid.Nil, uuid.Nil, "", time.Time{}, sql.ErrNoRows
+	}
+	return sessionID, userID, hex.EncodeToString(csrfHash), absolute, nil
+}
+
+func (s *Store) FindSession(ctx context.Context, token string, idleDuration time.Duration) (uuid.UUID, uuid.UUID, string, error) {
+	sessionID, userID, csrf, absolute, err := s.ValidateSession(ctx, token, idleDuration)
+	if err != nil {
 		return uuid.Nil, uuid.Nil, "", err
 	}
 	now := time.Now().UTC()
-	if now.After(idle) || now.After(absolute) {
-		_ = s.RevokeSession(ctx, sessionID)
-		return uuid.Nil, uuid.Nil, "", sql.ErrNoRows
-	}
 	nextIdle := now.Add(idleDuration)
 	if nextIdle.After(absolute) {
 		nextIdle = absolute
@@ -227,7 +239,7 @@ func (s *Store) FindSession(ctx context.Context, token string, idleDuration time
 	if _, err := s.DB.ExecContext(ctx, "UPDATE auth_sessions SET last_seen_at = now(), idle_expires_at = $2 WHERE id = $1", sessionID, nextIdle); err != nil {
 		return uuid.Nil, uuid.Nil, "", err
 	}
-	return sessionID, userID, hex.EncodeToString(csrfHash), nil
+	return sessionID, userID, csrf, nil
 }
 
 func (s *Store) RevokeSession(ctx context.Context, id uuid.UUID) error {
@@ -428,7 +440,7 @@ func (s *Store) attachLatestCertificateBrief(ctx context.Context, d *domain.Devi
 		SELECT id, serial, state, not_after, config_ready
 		FROM certificates WHERE device_id = $1
 		ORDER BY issued_at DESC, id DESC LIMIT 1`,
-	d.ID).
+		d.ID).
 		Scan(&certID, &certSerial, &certState, &certNotAfter, &certConfigReady)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
@@ -523,10 +535,27 @@ func (s *Store) listOperationSteps(ctx context.Context, operationID uuid.UUID) (
 	return steps, rows.Err()
 }
 
-func (s *Store) UpdateOperation(ctx context.Context, id uuid.UUID, state string, step int, errCode, errMessage string, result any) error {
+// UpdateOperationLeased writes an operation state only while the caller still
+// owns the current fencing token. A zero row count means another instance has
+// taken over (or the operation is no longer running).
+func (s *Store) UpdateOperationLeased(ctx context.Context, id uuid.UUID, leaseToken int64, state string, step int, errCode, errMessage string, result any) error {
 	body, _ := json.Marshal(result)
-	_, err := s.DB.ExecContext(ctx, "UPDATE operations SET state = $2, current_step = $3, lease_until = CASE WHEN $2 IN ('succeeded','failed','rolled_back','partially_failed','manual_recovery_required','cancelled') THEN NULL ELSE lease_until END, error_code = NULLIF($4,''), error_message = NULLIF($5,''), result = $6, updated_at = now() WHERE id = $1", id, state, step, errCode, errMessage, body)
-	return err
+	res, err := s.DB.ExecContext(ctx, `UPDATE operations
+		SET state = $3, current_step = $4,
+		    lease_until = CASE WHEN $3 IN ('succeeded','failed','rolled_back','partially_failed','manual_recovery_required','cancelled') THEN NULL ELSE lease_until END,
+		    error_code = NULLIF($5,''), error_message = NULLIF($6,''), result = $7, updated_at = now()
+		WHERE id = $1 AND lease_token = $2 AND state = 'running'`, id, leaseToken, state, step, errCode, errMessage, body)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return ErrOperationLeaseLost
+	}
+	return nil
 }
 
 func (s *Store) InsertAudit(ctx context.Context, actorID *uuid.UUID, action, targetType string, targetID *uuid.UUID, requestID, source, result string, diff any) error {
