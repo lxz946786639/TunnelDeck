@@ -107,10 +107,11 @@ ssh app227 'cd /opt/docker-data/TunnelDeck && ./deploy/deploy-tunneldeck.sh api 
 3. 若发现历史数据仍显示证书有效但任务失败，先撤销该 serial、发布 CRL、重置设备为待签发并禁用凭据，然后重新签发；不要直接把旧任务改为成功。
 4. 重新签发后核验：证书 `valid`、`config_ready=true`、凭据 `enabled=true`、密码状态为 `initial` 或 `changed`，且所有 operation steps 均成功。
 
-## 设备删除门禁
+## 用户与设备回收站
 
-- 设备删除已改为先解除有效证书再删除：未签发、证书已过期或已吊销可删除；有效/即将到期、签发中、吊销中、失败待处理或存在进行中的证书任务时返回 `409 DEVICE_DELETE_BLOCKED` 或 `409 DEVICE_OPERATION_IN_PROGRESS`。
-- 删除任务不会自动吊销证书，也不会发布 CRL，只做逻辑删除、禁用凭据、断开残留会话并保留证书 serial、会话、审计和固定 IP 占用。
+- 新增 `019_recycle_bin.sql`：用户增加 `deleted_at`、`deleted_state`、`purged_at`，设备增加 `purged_at`；重启 API 自动执行。
+- 用户管理和设备管理删除会先撤销会话并停用凭据，后台任务逐张吊销有效证书、断开会话、发布 CRL，成功后对象进入“运维 → 回收站”。证书吊销或 CRL 失败时对象保持不可连接并留在普通列表，operation 保留失败步骤。
+- 回收站支持恢复和永久删除。恢复用户会还原删除前账号状态并连带恢复设备资料，设备保持停用且需重新签发；恢复单台设备不恢复证书或 VPN 凭据。永久删除清除业务数据、释放用户名，并保留匿名化 PKI/审计历史。
 - 删除任务进行中时，新签发、续期、轮换、吊销和申请审批后的自动签发会被拒绝。
 
 ## 注意事项
