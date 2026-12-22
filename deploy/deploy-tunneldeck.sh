@@ -18,6 +18,11 @@ DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$DEPLOY_DIR"
 COMPOSE="docker compose -f docker-compose.tunneldeck.yml"
 API_PORT="${TUNNELDECK_API_PORT:-18084}"
+# Resolve the host socket group at deploy time; never bake one host's gid into
+# the image. This also supports a socket owned by gid 0.
+if [ -z "${TUNNELDECK_DOCKER_GID:-}" ] && [ -S /var/run/docker.sock ]; then
+  export TUNNELDECK_DOCKER_GID="$(stat -c '%g' /var/run/docker.sock)"
+fi
 
 HOST_GO=false
 PREBUILT=false
@@ -116,11 +121,17 @@ build_api() {
     cat > .build/Dockerfile.api.prebuilt <<'EOF'
 FROM docker.m.daocloud.io/library/debian:bookworm-slim
 RUN useradd --system --home-dir /var/lib/tunneldeck --create-home --shell /usr/sbin/nologin tunneldeck
-# The host docker group owns /var/run/docker.sock (read-only mounted for the
-# one-shot host network probe). Add the numeric gid so the tunneldeck user can
-# reach the Docker Engine API; matches the main Dockerfile.tunneldeck.
-RUN groupadd --system --gid 981 dockerhost 2>/dev/null || true \
- && usermod -aG dockerhost tunneldeck
+# Host socket group is supplied at build time so no environment-specific gid is hardcoded.
+ARG DOCKER_GID=""
+RUN if [ -n "$DOCKER_GID" ]; then \
+      group_name="$(getent group "$DOCKER_GID" | cut -d: -f1 || true)"; \
+      if [ -z "$group_name" ]; then \
+        groupadd --system --gid "$DOCKER_GID" dockerhost; \
+        group_name=dockerhost; \
+      fi; \
+      usermod -aG "$group_name" tunneldeck; \
+    fi
+RUN install -d -o tunneldeck -g tunneldeck -m 0700 /var/lib/tunneldeck/client-packages
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client && rm -rf /var/lib/apt/lists/*
 COPY .build/tunneldeck-api /app/tunneldeck-api
@@ -149,11 +160,17 @@ EOF
     cat > .build/Dockerfile.api.host <<'EOF'
 FROM docker.m.daocloud.io/library/debian:bookworm-slim
 RUN useradd --system --home-dir /var/lib/tunneldeck --create-home --shell /usr/sbin/nologin tunneldeck
-# The host docker group owns /var/run/docker.sock (read-only mounted for the
-# one-shot host network probe). Add the numeric gid so the tunneldeck user can
-# reach the Docker Engine API; matches the main Dockerfile.tunneldeck.
-RUN groupadd --system --gid 981 dockerhost 2>/dev/null || true \
- && usermod -aG dockerhost tunneldeck
+# Host socket group is supplied at build time so no environment-specific gid is hardcoded.
+ARG DOCKER_GID=""
+RUN if [ -n "$DOCKER_GID" ]; then \
+      group_name="$(getent group "$DOCKER_GID" | cut -d: -f1 || true)"; \
+      if [ -z "$group_name" ]; then \
+        groupadd --system --gid "$DOCKER_GID" dockerhost; \
+        group_name=dockerhost; \
+      fi; \
+      usermod -aG "$group_name" tunneldeck; \
+    fi
+RUN install -d -o tunneldeck -g tunneldeck -m 0700 /var/lib/tunneldeck/client-packages
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client && rm -rf /var/lib/apt/lists/*
 COPY .build/tunneldeck-api /app/tunneldeck-api

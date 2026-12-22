@@ -46,6 +46,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.tunneldeck
+      args:
+        DOCKER_GID: ${TUNNELDECK_DOCKER_GID:-}
     image: tunneldeck-api:local
     container_name: tunneldeck-api
     restart: unless-stopped
@@ -58,6 +60,7 @@ services:
       TUNNELDECK_MIGRATIONS_PATH: /app/migrations
       TUNNELDECK_AGENT_SOCKET: /run/tunneldeck/agent.sock
       TUNNELDECK_BACKUP_PATH: /var/lib/tunneldeck/backups
+      TUNNELDECK_CLIENT_PACKAGE_PATH: /var/lib/tunneldeck/client-packages
       TUNNELDECK_CLIENT_PROFILE_PROTOCOL: tcp
       TUNNELDECK_CLIENT_PROFILE_CIPHER: AES-256-GCM
       TUNNELDECK_CLIENT_PROFILE_TOPOLOGY: subnet
@@ -70,6 +73,7 @@ services:
     volumes:
       - tunneldeck-socket:/run/tunneldeck
       - tunneldeck-backups:/var/lib/tunneldeck/backups
+      - tunneldeck-client-packages:/var/lib/tunneldeck/client-packages
       # Read-only Docker Engine API socket: used exclusively by the host
       # network probe (one-shot netprobe collector). No other code path may
       # touch it; see internal/hostprobe.
@@ -149,3 +153,5 @@ volumes:
     name: tunneldeck-openvpn-log
   tunneldeck-backups:
     name: tunneldeck-backups
+  tunneldeck-client-packages:
+    name: tunneldeck-client-packages

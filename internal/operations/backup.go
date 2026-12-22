@@ -27,6 +27,7 @@ import (
 	"ovpn-admin/internal/agentclient"
 	"ovpn-admin/internal/config"
 	"ovpn-admin/internal/domain"
+	"ovpn-admin/internal/pathsafe"
 	"ovpn-admin/internal/store"
 )
 
@@ -411,12 +412,9 @@ func validatePlainBackupArchive(archive string) error {
 	return nil
 }
 func (e *BackupRestoreExecutor) backupRoot() (string, error) {
-	root := filepath.Clean(e.Config.BackupPath)
-	if root == "." || root == string(filepath.Separator) || !strings.HasPrefix(root, "/var/lib/tunneldeck/") {
-		return "", errors.New("backup path is outside the restricted directory")
-	}
-	if err := os.MkdirAll(root, 0700); err != nil {
-		return "", err
+	root, err := pathsafe.EnsureDir(e.Config.BackupPath)
+	if err != nil {
+		return "", fmt.Errorf("backup directory is unavailable: %w", err)
 	}
 	return root, nil
 }

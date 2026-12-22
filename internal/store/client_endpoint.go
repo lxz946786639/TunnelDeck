@@ -17,28 +17,17 @@ type ClientEndpoint struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
-// Default values seed the row on first boot and match the 227 deployment.
-const (
-	defaultClientEndpointHost = "172.16.30.227"
-	defaultClientEndpointPort = 11194
-)
+var ErrClientEndpointUnconfigured = errors.New("client endpoint is not configured")
 
-// GetClientEndpoint returns the current client endpoint row. When the table is
-// empty it seeds the deployment defaults once and returns them, so the API and
-// profile builder never observe a missing row.
+// GetClientEndpoint returns the explicitly configured deployment endpoint.
+// New installations start unconfigured and must choose their own address.
 func (s *Store) GetClientEndpoint(ctx context.Context) (ClientEndpoint, error) {
 	var endpoint ClientEndpoint
 	err := s.DB.QueryRowContext(ctx, `
 		SELECT remote_host, remote_port, updated_at FROM client_endpoints WHERE id = TRUE`).
 		Scan(&endpoint.RemoteHost, &endpoint.RemotePort, &endpoint.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		if _, err := s.DB.ExecContext(ctx, `
-			INSERT INTO client_endpoints(id, remote_host, remote_port) VALUES (TRUE, $1, $2)
-			ON CONFLICT (id) DO NOTHING`, defaultClientEndpointHost, defaultClientEndpointPort); err != nil {
-			return ClientEndpoint{}, err
-		}
-		endpoint = ClientEndpoint{RemoteHost: defaultClientEndpointHost, RemotePort: defaultClientEndpointPort}
-		return endpoint, nil
+		return ClientEndpoint{}, ErrClientEndpointUnconfigured
 	}
 	if err != nil {
 		return ClientEndpoint{}, err

@@ -3,9 +3,15 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
+	"io"
 	"net/http"
 	"time"
+)
+
+var (
+	notificationUpdateInterval    = 15 * time.Second
+	notificationKeepAliveInterval = 10 * time.Second
 )
 
 // notificationsStream pushes the admin notification inbox as Server-Sent Events.
@@ -22,8 +28,13 @@ func (s *Server) notificationsStream(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
 		return
 	}
-	flusher, ok := w.(http.Flusher)
-	if !ok {
+	controller := http.NewResponseController(w)
+	// A stream outlives ordinary request budgets. Clear both deadlines for the
+	// lifetime of this response and let write errors or context cancellation
+	// terminate it.
+	_ = controller.SetReadDeadline(time.Time{})
+	_ = controller.SetWriteDeadline(time.Time{})
+	if _, ok := w.(http.Flusher); !ok {
 		writeError(w, r, http.StatusInternalServerError, "STREAM_UNSUPPORTED", "当前服务不支持实时通知流", nil)
 		return
 	}
@@ -32,45 +43,66 @@ func (s *Server) notificationsStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
-	flusher.Flush()
+	if err := controller.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		return
+	}
 
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	ticker := time.NewTicker(15 * time.Second)
-	keepAlive := time.NewTicker(15 * time.Second)
-	defer ticker.Stop()
+	updates := time.NewTicker(notificationUpdateInterval)
+	keepAlive := time.NewTicker(notificationKeepAliveInterval)
+	defer updates.Stop()
 	defer keepAlive.Stop()
 
 	var previous string
-	send := func() {
+	writeFrame := func(frame string) bool {
+		if _, err := io.WriteString(w, frame); err != nil {
+			return false
+		}
+		if err := controller.Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			return false
+		}
+		return true
+	}
+	send := func() bool {
 		items, unread, err := s.Store.ListNotifications(ctx, session.User.ID, 100)
 		if err != nil {
 			// A transient database error must not terminate the stream; the
 			// client keeps its last state and the next tick retries.
-			return
+			return true
 		}
 		payload, err := json.Marshal(map[string]any{"items": items, "unread_count": unread})
 		if err != nil {
-			return
+			return true
 		}
 		current := string(payload)
 		if current == previous {
-			return
+			return true
 		}
 		previous = current
-		_, _ = fmt.Fprintf(w, "event: notifications\ndata: %s\n\n", current)
-		flusher.Flush()
+		return writeFrame("event: notifications\ndata: " + current + "\n\n")
 	}
-	send()
+	if !send() {
+		return
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			send()
+		case <-updates.C:
+			if _, err := s.Auth.RevalidateRequest(ctx, session.Token); err != nil {
+				return
+			}
+			if !send() {
+				return
+			}
 		case <-keepAlive.C:
-			_, _ = fmt.Fprint(w, ": keep-alive\n\n")
-			flusher.Flush()
+			if _, err := s.Auth.RevalidateRequest(ctx, session.Token); err != nil {
+				return
+			}
+			if !writeFrame(": keep-alive\n\n") {
+				return
+			}
 		}
 	}
 }

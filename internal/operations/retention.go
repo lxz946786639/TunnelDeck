@@ -7,9 +7,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
+	"ovpn-admin/internal/pathsafe"
 	"ovpn-admin/internal/store"
 )
 
@@ -107,13 +107,12 @@ func (w *RetentionWorker) cleanupBackups(ctx context.Context, days int) (int64, 
 	return deleted, nil
 }
 
-// backupRoot validates the backup root the same way the backup executor does:
-// archives may only ever live under /var/lib/tunneldeck/ so a misconfigured
-// path can never delete unrelated files.
+// backupRoot resolves the configured backup directory and enforces containment
+// when each generated archive path is removed, without hardcoding a host path.
 func (w *RetentionWorker) backupRoot() (string, error) {
-	root := filepath.Clean(w.BackupPath)
-	if root == "." || root == string(filepath.Separator) || !strings.HasPrefix(root, "/var/lib/tunneldeck/") {
-		return "", errors.New("backup path is outside the restricted directory")
+	root, err := pathsafe.ExistingDir(w.BackupPath)
+	if err != nil {
+		return "", fmt.Errorf("backup directory is unavailable: %w", err)
 	}
 	return root, nil
 }

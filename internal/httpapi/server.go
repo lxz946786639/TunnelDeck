@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -109,15 +110,59 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/network/apply", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkApply)))
 	protected.Handle("/api/v1/logs", requireRole(domain.RoleAdmin, http.HandlerFunc(s.logs)))
 	protected.Handle("/api/v1/diagnostics/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.diagnostics)))
-	protected.Handle("/api/v1/client-packages", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientPackages)))
+	protected.HandleFunc("/api/v1/client-packages", s.clientPackages)
 	protected.Handle("/api/v1/client-packages/upload", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientPackageCreate)))
 	protected.Handle("/api/v1/client-packages/link", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientPackageCreate)))
+	protected.Handle("GET /api/v1/client-packages/{id}/download", http.HandlerFunc(s.clientPackageDownload))
 	protected.Handle("/api/v1/client-packages/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientPackageSub)))
 	protected.Handle("/api/v1/users/import/preview", requireRole(domain.RoleAdmin, http.HandlerFunc(s.userImportPreview)))
 	protected.Handle("/api/v1/users/import/apply", requireRole(domain.RoleAdmin, http.HandlerFunc(s.userImportApply)))
 
 	mux.Handle("/api/v1/", withRequestID(s.withCSRF(s.withSession(protected))))
-	return withRequestID(s.withStatic(mux))
+	return withRequestID(withRouteTimeouts(s.withStatic(mux)))
+}
+
+const (
+	defaultRequestReadBudget  = 15 * time.Second
+	defaultRequestWriteBudget = 30 * time.Second
+	uploadRequestBudget       = 2 * time.Hour
+)
+
+// withRouteTimeouts applies bounded deadlines per request instead of using a
+// blanket http.Server.WriteTimeout, which would terminate SSE streams.
+func withRouteTimeouts(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		controller := http.NewResponseController(w)
+		switch {
+		case r.URL.Path == "/api/v1/notifications/stream":
+			_ = controller.SetReadDeadline(time.Time{})
+			_ = controller.SetWriteDeadline(time.Time{})
+		case isLongTransferRequest(r):
+			deadline := time.Now().Add(uploadRequestBudget)
+			_ = controller.SetReadDeadline(deadline)
+			_ = controller.SetWriteDeadline(deadline)
+			ctx, cancel := context.WithTimeout(r.Context(), uploadRequestBudget)
+			defer cancel()
+			r = r.WithContext(ctx)
+		default:
+			_ = controller.SetReadDeadline(time.Now().Add(defaultRequestReadBudget))
+			_ = controller.SetWriteDeadline(time.Now().Add(defaultRequestWriteBudget))
+			ctx, cancel := context.WithTimeout(r.Context(), defaultRequestWriteBudget)
+			defer cancel()
+			r = r.WithContext(ctx)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isLongTransferRequest(r *http.Request) bool {
+	if r.Method == http.MethodPost && (r.URL.Path == "/api/v1/backups/restore-upload" || r.URL.Path == "/api/v1/client-packages/upload") {
+		return true
+	}
+	if r.Method != http.MethodGet || !strings.HasSuffix(r.URL.Path, "/download") {
+		return false
+	}
+	return strings.HasPrefix(r.URL.Path, "/api/v1/backups/") || strings.HasPrefix(r.URL.Path, "/api/v1/client-packages/")
 }
 
 func (s *Server) withStatic(api http.Handler) http.Handler {

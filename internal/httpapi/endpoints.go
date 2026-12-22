@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/netip"
 	"os"
@@ -1007,6 +1006,14 @@ func (s *Server) myDeviceProfile(w http.ResponseWriter, r *http.Request) {
 
 	body, err := s.buildClientProfile(r, device)
 
+	if errors.Is(err, store.ErrClientEndpointUnconfigured) {
+
+		writeError(w, r, http.StatusConflict, "CLIENT_ENDPOINT_UNCONFIGURED", "请先在客户端接入页面配置服务器地址与端口", nil)
+
+		return
+
+	}
+
 	if err != nil {
 
 		writeError(w, r, http.StatusInternalServerError, "PROFILE_BUILD_FAILED", "配置生成失败", nil)
@@ -1064,6 +1071,14 @@ func (s *Server) profileDownload(w http.ResponseWriter, r *http.Request) {
 	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "device.profile_download_admin", "device", &id, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"device_name": device.Name})
 
 	body, err := s.buildClientProfile(r, device)
+
+	if errors.Is(err, store.ErrClientEndpointUnconfigured) {
+
+		writeError(w, r, http.StatusConflict, "CLIENT_ENDPOINT_UNCONFIGURED", "请先在客户端接入页面配置服务器地址与端口", nil)
+
+		return
+
+	}
 
 	if err != nil {
 
@@ -1948,6 +1963,12 @@ func (s *Server) clientPackages(w http.ResponseWriter, r *http.Request) {
 	}
 
 	state := r.URL.Query().Get("state")
+	session, _ := sessionFromContext(r.Context())
+	if session.User.Role != domain.RoleAdmin {
+		// Portal users can only ever enumerate published packages, regardless of
+		// a crafted state query parameter.
+		state = "published"
+	}
 
 	items, err := s.Store.ListClientPackages(r.Context(), state, queryLimit(r))
 
@@ -2016,87 +2037,106 @@ func (s *Server) clientPackageCreate(w http.ResponseWriter, r *http.Request) {
 // clientPackageUpload persists an uploaded archive into the restricted
 // client-package directory, computes its SHA-256 digest and stores the record.
 func (s *Server) clientPackageUpload(w http.ResponseWriter, r *http.Request, session auth.Session) {
-	if err := r.ParseMultipartForm(maxClientPackageUploadBytes); err != nil {
-		writeError(w, r, http.StatusBadRequest, "CLIENT_PACKAGE_UPLOAD_INVALID", "上传请求无效", nil)
-		return
-	}
-	defer func() {
-		if r.MultipartForm != nil {
-			_ = r.MultipartForm.RemoveAll()
-		}
-	}()
-	file, header, err := r.FormFile("archive")
+
+	root, err := s.clientPackageStorageRoot()
+
 	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "CLIENT_PACKAGE_ARCHIVE_REQUIRED", "请选择客户端安装包", nil)
-		return
-	}
-	defer file.Close()
-	if header.Size <= 0 || header.Size > maxClientPackageUploadBytes {
-		writeError(w, r, http.StatusRequestEntityTooLarge, "CLIENT_PACKAGE_ARCHIVE_TOO_LARGE", "客户端安装包大小无效", nil)
-		return
-	}
-	platform := strings.TrimSpace(r.FormValue("platform"))
-	name := strings.TrimSpace(r.FormValue("name"))
-	version := strings.TrimSpace(r.FormValue("version"))
-	description := strings.TrimSpace(r.FormValue("description"))
-	if platform == "" || name == "" || version == "" {
-		writeError(w, r, http.StatusBadRequest, "CLIENT_PACKAGE_FIELDS_REQUIRED", "平台、名称与版本为必填项", nil)
-		return
-	}
-	root, err := clientPackageStorageRoot()
-	if err != nil {
+
 		writeError(w, r, http.StatusInternalServerError, "CLIENT_PACKAGE_PATH_INVALID", "客户端包目录不可用", nil)
+
 		return
+
 	}
+
+	archive, fields, err := receiveMultipartArchive(w, r, root, maxClientPackageUploadBytes)
+
+	if err != nil {
+
+		writeMultipartError(w, r, err, "CLIENT_PACKAGE_ARCHIVE_REQUIRED", "CLIENT_PACKAGE_ARCHIVE_TOO_LARGE", "CLIENT_PACKAGE_WRITE_FAILED", "上传请求无效")
+
+		return
+
+	}
+
+	defer os.Remove(archive.StagingPath)
+
+	platform := strings.TrimSpace(fields["platform"])
+
+	name := strings.TrimSpace(fields["name"])
+
+	version := strings.TrimSpace(fields["version"])
+
+	description := strings.TrimSpace(fields["description"])
+
+	if platform == "" || name == "" || version == "" {
+
+		writeError(w, r, http.StatusBadRequest, "CLIENT_PACKAGE_FIELDS_REQUIRED", "平台、名称与版本为必填项", nil)
+
+		return
+
+	}
+
 	id := uuid.New()
-	extension := clientPackageArchiveExtension(header.Filename)
+
+	extension := clientPackageArchiveExtension(archive.Filename)
+
 	relative := "client-packages/" + id.String() + extension
-	target := filepath.Join(root, id.String()+extension)
-	out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+
+	target, err := uploadedTarget(root, id.String()+extension)
+
 	if err != nil {
-		writeError(w, r, http.StatusInternalServerError, "CLIENT_PACKAGE_WRITE_FAILED", "客户端包文件创建失败", nil)
+
+		writeError(w, r, http.StatusInternalServerError, "CLIENT_PACKAGE_PATH_INVALID", "客户端包目录不可用", nil)
+
 		return
+
 	}
-	digest, err := operations.HashBackupReader(io.LimitReader(file, maxClientPackageUploadBytes+1), out)
-	_ = out.Close()
-	if err != nil {
-		_ = os.Remove(target)
+
+	if err := os.Rename(archive.StagingPath, target); err != nil {
+
 		writeError(w, r, http.StatusInternalServerError, "CLIENT_PACKAGE_WRITE_FAILED", "客户端包文件保存失败", nil)
+
 		return
+
 	}
+
 	pkg := store.ClientPackage{
-		ID:          id,
-		Platform:    platform,
-		Name:        name,
-		Version:     version,
-		Kind:        "package",
-		StorageRef:  relative,
-		SHA256:      digest,
+
+		ID: id,
+
+		Platform: platform,
+
+		Name: name,
+
+		Version: version,
+
+		Kind: "package",
+
+		StorageRef: relative,
+
+		SHA256: archive.SHA256,
+
 		Description: description,
-		CreatedBy:   session.User.ID,
+
+		CreatedBy: session.User.ID,
 	}
+
 	if err := s.Store.CreateClientPackage(r.Context(), pkg); err != nil {
+
 		_ = os.Remove(target)
+
 		writeError(w, r, http.StatusInternalServerError, "CLIENT_PACKAGE_CREATE_FAILED", "客户端包创建失败", nil)
+
 		return
+
 	}
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "client_package.create", "client_package", &pkg.ID, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"name": name, "version": version, "sha256": digest, "size": header.Size})
+
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "client_package.create", "client_package", &pkg.ID, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"name": name, "version": version})
+
 	writeJSON(w, http.StatusCreated, map[string]any{"package": pkg})
+
 }
 
-// clientPackageStorageRoot returns the restricted directory that holds
-// uploaded client package archives. It is created on demand and lives under
-// /var/lib/tunneldeck/ so it stays inside the server data root.
-func clientPackageStorageRoot() (string, error) {
-	root := filepath.Clean("/var/lib/tunneldeck/client-packages")
-	if err := os.MkdirAll(root, 0700); err != nil {
-		return "", err
-	}
-	return root, nil
-}
-
-// clientPackageArchiveExtension returns the sanitized extension of an uploaded
-// archive filename, defaulting to .zip when the original name has none.
 // clientPackageDownload serves an uploaded client package archive. Only
 // packages stored on disk (kind=package) are downloadable; external links
 // redirect nowhere and are rejected.
@@ -2111,11 +2151,16 @@ func (s *Server) clientPackageDownload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusNotFound, "CLIENT_PACKAGE_NOT_FOUND", "客户端包不存在", nil)
 		return
 	}
+	session, _ := sessionFromContext(r.Context())
+	if session.User.Role != domain.RoleAdmin && pkg.State != "published" {
+		writeError(w, r, http.StatusNotFound, "CLIENT_PACKAGE_NOT_FOUND", "客户端包不存在", nil)
+		return
+	}
 	if pkg.Kind != "package" || pkg.StorageRef == "" {
 		writeError(w, r, http.StatusBadRequest, "CLIENT_PACKAGE_NOT_DOWNLOADABLE", "该客户端包不是可下载的安装包", nil)
 		return
 	}
-	root, err := clientPackageStorageRoot()
+	root, err := s.clientPackageStorageRoot()
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, "CLIENT_PACKAGE_PATH_INVALID", "客户端包目录不可用", nil)
 		return
@@ -2126,7 +2171,7 @@ func (s *Server) clientPackageDownload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusNotFound, "CLIENT_PACKAGE_FILE_MISSING", "客户端包文件缺失", nil)
 		return
 	}
-	_ = s.Store.RecordClientPackageEvent(r.Context(), id, nil, "download", "succeeded")
+	_ = s.Store.RecordClientPackageEvent(r.Context(), id, &session.User.ID, "download", "succeeded")
 	http.ServeFile(w, r, target)
 }
 
