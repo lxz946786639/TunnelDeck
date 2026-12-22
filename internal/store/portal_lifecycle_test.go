@@ -191,7 +191,6 @@ func TestPortalCertificateLifecycleWithDB(t *testing.T) {
 	}
 }
 
-
 // TestDeviceRequestTimelineWithDB verifies the portal processing-record
 // queries: batch issuance-task lookup by idempotency key, the audit trail for
 // one request, and the issuance tasks linked through the operation input.
@@ -419,12 +418,19 @@ func TestDeviceRequestSubmissionApprovalRejectionAndDeleteWithDB(t *testing.T) {
 	if got := statuses[deviceID].CertStatus; got != CertStatusRejected {
 		t.Fatalf("expected rejected portal status, got %q", got)
 	}
+	pendingDeleteID := uuid.New()
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO device_requests(id, user_id, device_id, kind, device_name, platform, reason, state, validity_days)
+		VALUES ($1, $2, $3, 'new_device', '申请前设备', 'Windows', '删除时仍有待审批申请', 'pending', 365)`,
+		pendingDeleteID, userID, deviceID); err != nil {
+		t.Fatalf("seed pending request before delete: %v", err)
+	}
 	if err := s.SoftDeleteDevice(ctx, deviceID); err != nil {
 		t.Fatalf("soft delete rejected device: %v", err)
 	}
 	var pendingRequests int
 	if err := db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM device_requests WHERE id = $1 AND device_id IS NOT NULL`, requestID).Scan(&pendingRequests); err != nil {
+		SELECT COUNT(*) FROM device_requests WHERE id = $1 AND device_id IS NOT NULL`, pendingDeleteID).Scan(&pendingRequests); err != nil {
 		t.Fatalf("count linked request after delete: %v", err)
 	}
 	if pendingRequests != 0 {
@@ -467,6 +473,7 @@ func TestDeviceRequestSubmissionApprovalRejectionAndDeleteWithDB(t *testing.T) {
 		t.Fatal("admin notification must point to the newly created device")
 	}
 }
+
 // TestDeviceListDerivesFailedIssuanceStatusWithDB verifies the admin device
 // list derivation end to end against a live PostgreSQL: a device whose latest
 // certificate_issue task failed (and which has no certificate row) derives

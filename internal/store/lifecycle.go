@@ -79,10 +79,16 @@ func (s *Store) MarkCertificateExpiring(ctx context.Context, days int) (int64, e
 	return result.RowsAffected()
 }
 
-// ListExpiringCertificates returns certificates expiring within the given days.
-func (s *Store) ListExpiringCertificates(ctx context.Context, days int) ([]string, error) {
+type ExpiringCertificate struct {
+	CommonName string
+	NotAfter   time.Time
+}
+
+// ListExpiringCertificatesDetailed returns each certificate expiring within
+// the configured warning window together with its actual expiry time.
+func (s *Store) ListExpiringCertificatesDetailed(ctx context.Context, days int) ([]ExpiringCertificate, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT common_name FROM certificates
+		SELECT common_name, not_after FROM certificates
 		WHERE state IN ('valid', 'expiring') AND not_after IS NOT NULL
 			AND not_after <= now() + make_interval(days => $1)
 		ORDER BY not_after`, days)
@@ -90,15 +96,28 @@ func (s *Store) ListExpiringCertificates(ctx context.Context, days int) ([]strin
 		return nil, err
 	}
 	defer rows.Close()
-	result := make([]string, 0)
+	result := make([]ExpiringCertificate, 0)
 	for rows.Next() {
-		var cn string
-		if err := rows.Scan(&cn); err != nil {
+		var cert ExpiringCertificate
+		if err := rows.Scan(&cert.CommonName, &cert.NotAfter); err != nil {
 			return nil, err
 		}
-		result = append(result, cn)
+		result = append(result, cert)
 	}
 	return result, rows.Err()
+}
+
+// ListExpiringCertificates returns certificate names expiring within days.
+func (s *Store) ListExpiringCertificates(ctx context.Context, days int) ([]string, error) {
+	certs, err := s.ListExpiringCertificatesDetailed(ctx, days)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]string, len(certs))
+	for i, cert := range certs {
+		result[i] = cert.CommonName
+	}
+	return result, nil
 }
 
 // ExpireCertificateForCN records expiry and disables configuration downloads.
