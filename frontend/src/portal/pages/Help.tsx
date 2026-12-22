@@ -2,11 +2,12 @@ import { useEffect, useState } from "react";
 import { ChevronDown, Download, ExternalLink, Package } from "lucide-react";
 import { Button, Card, CardHeader, PageHeader, Tabs } from "../../ds/primitives";
 import { EmptyState } from "../../ds/feedback";
+import { useToast } from "../../ds/overlay";
 import { Link } from "../../lib/router";
-import { fmtDate } from "../../lib/format";
+import { fmtDate, requestFailureMessage } from "../../lib/format";
 import Contact from "../Contact";
 import { useSystemSettings } from "../../state/systemSettings";
-import { clientDownloads } from "../portalApi";
+import { clientDownloads, downloadClientPackage } from "../portalApi";
 import type { ApiClientPackage } from "../../api/types";
 
 type P = "win" | "mac" | "mobile";
@@ -59,6 +60,7 @@ export default function Help() {
   const [tab, setTab] = useState<P>("win");
   const [clients, setClients] = useState<ApiClientPackage[] | null>(null);
   const [error, setError] = useState("");
+  const toast = useToast();
   const faqs = [
     ...faqsBase,
     {
@@ -74,12 +76,28 @@ export default function Help() {
         if (alive) setClients(items);
       })
       .catch((cause) => {
-        if (alive) setError(cause instanceof Error ? cause.message : "客户端列表读取失败");
+        if (alive) setError(requestFailureMessage(cause, "客户端列表读取失败"));
       });
     return () => {
       alive = false;
     };
   }, []);
+
+  const downloadPackage = async (pkg: ApiClientPackage) => {
+    try {
+      const blob = await downloadClientPackage(pkg.id)
+      const href = URL.createObjectURL(blob)
+      const anchor = document.createElement("a")
+      anchor.href = href
+      anchor.download = `${pkg.name}-${pkg.version}`.replace(/[^A-Za-z0-9._-]+/g, "_")
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+      URL.revokeObjectURL(href)
+    } catch (cause) {
+      toast({ tone: "bad", title: "客户端下载失败", desc: requestFailureMessage(cause) })
+    }
+  }
 
   return (
     <>
@@ -126,11 +144,14 @@ export default function Help() {
                   )}
                 </div>
                 {p.kind === "package" ? (
-                  <a href={p.storage_ref ? "/api/v1/client-packages/" + p.id + "/download" : undefined}>
-                    <Button size="sm" icon={<Download className="size-3.5" />}>
-                      下载
-                    </Button>
-                  </a>
+                  <Button
+                    size="sm"
+                    icon={<Download className="size-3.5" />}
+                    disabled={!p.storage_ref}
+                    onClick={() => void downloadPackage(p)}
+                  >
+                    下载
+                  </Button>
                 ) : p.external_url ? (
                   <a href={p.external_url} target="_blank" rel="noreferrer">
                     <Button size="sm" icon={<ExternalLink className="size-3.5" />}>

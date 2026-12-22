@@ -1,28 +1,47 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react"
-import { ApiClientError } from "../api/client"
-import { changePassword as changePasswordApi, currentUser, login as loginApi, logout as logoutApi } from "../api/auth"
-import type { ApiUser } from "../api/types"
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { ApiClientError } from "../api/client";
+import {
+  changePassword as changePasswordApi,
+  currentUser,
+  login as loginApi,
+  logout as logoutApi,
+} from "../api/auth";
+import { setUnauthorizedHandler } from "../api/client";
+import type { ApiUser } from "../api/types";
 
 export type Session = {
-  userId: string
-  login: string
-  displayName: string
-  role: ApiUser["role"]
-  accountType: ApiUser["account_type"]
-  validUntil?: string
-  mustChangePassword: boolean
-  startedAt: string
-}
+  userId: string;
+  login: string;
+  displayName: string;
+  role: ApiUser["role"];
+  accountType: ApiUser["account_type"];
+  validUntil?: string;
+  mustChangePassword: boolean;
+  startedAt: string;
+};
 
-type LoginResult = { ok: true; session: Session } | { ok: false; error: string }
+export type SessionStatus = "loading" | "authenticated" | "anonymous" | "unavailable";
+
+type LoginResult = { ok: true; session: Session } | { ok: false; error: string };
 type Ctx = {
-  session: Session | null
-  login: (loginName: string, password: string) => Promise<LoginResult>
-  completePasswordChange: (currentPassword?: string, newPassword?: string) => Promise<void>
-  logout: () => void
-}
+  session: Session | null;
+  status: SessionStatus;
+  bootstrapError: string;
+  retrySession: () => void;
+  login: (loginName: string, password: string) => Promise<LoginResult>;
+  completePasswordChange: (currentPassword?: string, newPassword?: string) => Promise<void>;
+  logout: () => void;
+};
 
-const SessionCtx = createContext<Ctx>(null as unknown as Ctx)
+const SessionCtx = createContext<Ctx>(null as unknown as Ctx);
 
 function fromApiUser(user: ApiUser): Session {
   return {
@@ -34,55 +53,145 @@ function fromApiUser(user: ApiUser): Session {
     validUntil: user.valid_until || undefined,
     mustChangePassword: user.must_change_password || user.state === "first_login",
     startedAt: new Date().toISOString(),
-  }
+  };
+}
+
+function describeFailure(error: unknown) {
+  return error instanceof ApiClientError && error.requestId
+    ? `${error.message}（请求编号 ${error.requestId}）`
+    : error instanceof Error
+      ? error.message
+      : "会话检查失败，请稍后重试。";
 }
 
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<Session | null>(null)
+  const [session, setSession] = useState<Session | null>(null);
+  const [status, setStatus] = useState<SessionStatus>("loading");
+  const [bootstrapError, setBootstrapError] = useState("");
+  const requestVersion = useRef(0);
+  const activeController = useRef<AbortController | null>(null);
+  const mounted = useRef(true);
+  const sessionPresent = useRef(false);
+
+  const checkSession = useCallback(async (initial: boolean) => {
+    const version = ++requestVersion.current;
+    activeController.current?.abort();
+    const controller = new AbortController();
+    activeController.current = controller;
+    if (initial) setStatus("loading");
+    try {
+      const user = await currentUser(controller.signal);
+      if (!mounted.current || version !== requestVersion.current) return;
+      sessionPresent.current = true;
+      setSession(fromApiUser(user));
+      setBootstrapError("");
+      setStatus("authenticated");
+    } catch (error) {
+      if (!mounted.current || version !== requestVersion.current || controller.signal.aborted)
+        return;
+      if (error instanceof ApiClientError && error.status === 401) {
+        sessionPresent.current = false;
+        setSession(null);
+        setBootstrapError("");
+        setStatus("anonymous");
+        return;
+      }
+      if (initial || !sessionPresent.current) {
+        sessionPresent.current = false;
+        setSession(null);
+        setBootstrapError(describeFailure(error));
+        setStatus("unavailable");
+      }
+    }
+  }, []);
 
   useEffect(() => {
-    let cancelled = false
-    currentUser()
-      .then((user) => {
-        if (!cancelled) setSession(fromApiUser(user))
-      })
-      .catch(() => {
-        if (!cancelled) setSession(null)
-      })
+    mounted.current = true;
+    setUnauthorizedHandler(() => {
+      if (!mounted.current) return;
+      requestVersion.current++;
+      activeController.current?.abort();
+      sessionPresent.current = false;
+      setSession(null);
+      setBootstrapError("");
+      setStatus("anonymous");
+    });
     return () => {
-      cancelled = true
-    }
-  }, [])
+      mounted.current = false;
+      activeController.current?.abort();
+      setUnauthorizedHandler(null);
+    };
+  }, []);
+
+  useEffect(() => {
+    void checkSession(true);
+  }, [checkSession]);
+
+  useEffect(() => {
+    if (status !== "authenticated") return;
+    const verify = () => {
+      if (document.visibilityState === "visible") void checkSession(false);
+    };
+    const timer = window.setInterval(verify, 5 * 60 * 1000);
+    window.addEventListener("focus", verify);
+    document.addEventListener("visibilitychange", verify);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", verify);
+      document.removeEventListener("visibilitychange", verify);
+    };
+  }, [checkSession, status]);
 
   const login = async (loginName: string, password: string): Promise<LoginResult> => {
     try {
-      const result = await loginApi(loginName, password)
-      const next = fromApiUser(result.user)
-      setSession(next)
-      return { ok: true, session: next }
+      const result = await loginApi(loginName, password);
+      const next = fromApiUser(result.user);
+      requestVersion.current++;
+      setBootstrapError("");
+      sessionPresent.current = true;
+      setSession(next);
+      setStatus("authenticated");
+      return { ok: true, session: next };
     } catch (error) {
       return {
         ok: false,
-        error: error instanceof ApiClientError ? error.message : "登录失败，请检查用户名和密码后重试。",
-      }
+        error:
+          error instanceof ApiClientError ? error.message : "登录失败，请检查用户名和密码后重试。",
+      };
     }
-  }
+  };
 
   const completePasswordChange = async (currentPassword = "", newPassword = "") => {
-    if (!session) return
-    await changePasswordApi(currentPassword, newPassword)
-    setSession({ ...session, mustChangePassword: false })
-  }
+    if (!session) return;
+    await changePasswordApi(currentPassword, newPassword);
+    setSession({ ...session, mustChangePassword: false });
+  };
 
   const logout = () => {
-    void logoutApi().finally(() => setSession(null))
-  }
+    requestVersion.current++;
+    sessionPresent.current = false;
+    setSession(null);
+    setStatus("anonymous");
+    void logoutApi().finally(() => {
+      if (mounted.current) setSession(null);
+    });
+  };
 
   return (
-    <SessionCtx.Provider value={{ session, login, completePasswordChange, logout }}>
+    <SessionCtx.Provider
+      value={{
+        session,
+        status,
+        bootstrapError,
+        retrySession: () => void checkSession(true),
+        login,
+        completePasswordChange,
+        logout,
+      }}
+    >
       {children}
     </SessionCtx.Provider>
-  )
+  );
 }
 
-export const useSession = () => useContext(SessionCtx)
+export const useSession = () => useContext(SessionCtx);

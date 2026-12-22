@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { requestFailureMessage } from "../lib/format";
 import { Button, Field, PasswordInput } from "../ds/primitives";
 import { Modal } from "../ds/overlay";
 import { useSession } from "../state/session";
@@ -27,7 +28,7 @@ export default function ChangePasswordModal({ open, onClose }: { open: boolean; 
       setConfirm("");
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "密码修改失败");
+      setError(requestFailureMessage(cause, "密码修改失败"));
     } finally {
       setBusy(false);
     }

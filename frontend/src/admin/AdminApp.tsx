@@ -1,27 +1,28 @@
-import Alerts from "./pages/Alerts";
-import Notifications from "./pages/Notifications";
-import Operations from "./pages/Operations";
+import { lazy, Suspense } from "react";
 import ConfigStore from "./ConfigStore";
-import Network from "./pages/Network";
-import ServiceConfig from "./pages/ServiceConfig";
 import ClientEndpointPage from "./pages/ClientEndpoint";
-import Connections from "./pages/Connections";
-import Dashboard from "./pages/Dashboard";
-import Users from "./pages/Users";
-import Devices from "./pages/Devices";
 import { Inventory } from "./Inventory";
-import DesignSystem from "./pages/DesignSystem";
-
-import System from "./pages/System";
 import AdminShell from "./AdminShell";
 import type { Crumb } from "../ds/Breadcrumbs";
 import { adminNav } from "./nav";
 import { OpsProvider } from "../state/ops";
 import { useInventory } from "./Inventory";
 import { NotificationsProvider } from "./state/notifications";
-import { ForbiddenState } from "../ds/feedback";
+import { ForbiddenState, LoadingBlock } from "../ds/feedback";
 import { Button } from "../ds/primitives";
 import { useRouter } from "../lib/router";
+
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Alerts = lazy(() => import("./pages/Alerts"));
+const Notifications = lazy(() => import("./pages/Notifications"));
+const Operations = lazy(() => import("./pages/Operations"));
+const Network = lazy(() => import("./pages/Network"));
+const ServiceConfig = lazy(() => import("./pages/ServiceConfig"));
+const Connections = lazy(() => import("./pages/Connections"));
+const Users = lazy(() => import("./pages/Users"));
+const Devices = lazy(() => import("./pages/Devices"));
+const DesignSystem = lazy(() => import("./pages/DesignSystem"));
+const System = lazy(() => import("./pages/System"));
 
 /** Lets the notification SSE stream refresh device data without provider cycles. */
 function NotificationRefreshBridge({ children }: { children: React.ReactNode }) {
@@ -80,7 +81,9 @@ export default function AdminApp({ path }: { path: string }) {
         <NotificationRefreshBridge>
           <ConfigStore>
             <AdminShell crumbs={crumbs}>
-              <div key={fullPath}>{page}</div>
+              <Suspense fallback={<LoadingBlock rows={6} label="正在加载页面…" />}>
+                <div key={fullPath}>{page}</div>
+              </Suspense>
             </AdminShell>
           </ConfigStore>
         </NotificationRefreshBridge>

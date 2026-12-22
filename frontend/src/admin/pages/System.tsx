@@ -18,9 +18,9 @@ import { DataTable, FilterBar } from "../../ds/table";
 import { Tag } from "../../ds/status";
 import { Drawer, useToast } from "../../ds/overlay";
 import { Banner, EmptyState } from "../../ds/feedback";
-import { fmtDateTime } from "../../lib/format";
+import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import { Filter } from "../Inventory";
-import { getSystemSettings, listAuditEvents, saveSystemSettings, type ApiOperation, type ApiSystemSettings } from "../../api/admin";
+import { getOperation, getSystemSettings, listAuditEvents, saveSystemSettings, type ApiOperation, type ApiSystemSettings } from "../../api/admin";
 import { invalidateSystemSettings, SYSTEM_SETTINGS_DEFAULTS } from "../../state/systemSettings";
 import type { ApiAuditEvent } from "../../api/types";
 import Clients from "./Clients";
@@ -348,10 +348,10 @@ function Journal({ request }: { request: string }) {
     if (target) {
       void (async () => {
         try {
-          const res = await fetch("/api/v1/operations/" + encodeURIComponent(target));
-          if (res.ok) setDetail((await res.json()).operation as ApiOperation);
-        } catch {
-          /* 无关联任务详情时忽略 */
+          const res = await getOperation(target);
+          setDetail(res.operation);
+        } catch (cause) {
+          setError(requestFailureMessage(cause, "关联任务详情读取失败"));
         }
       })();
     }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { requestFailureMessage } from "../lib/format";
 import { Button, Field, Input, Select, Textarea } from "../ds/primitives";
 import { Banner } from "../ds/feedback";
 import { Modal } from "../ds/overlay";
@@ -180,7 +181,7 @@ export default function IssueWizard({
       setPreviewPolicy(result.policy);
       if (result.blockers.length === 0) go(3);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "预检失败");
+      setError(requestFailureMessage(cause, "预检失败"));
     } finally {
       setBusy(false);
     }
@@ -226,7 +227,7 @@ export default function IssueWizard({
         }
       });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "签发任务创建失败");
+      setError(requestFailureMessage(cause, "签发任务创建失败"));
     } finally {
       submitLock.current = false;
       setBusy(false);

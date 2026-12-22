@@ -7,7 +7,7 @@ import { Button, Checkbox, DescList, Field, Input, Mono, Select, Textarea } from
 import { Tag } from "../ds/status";
 import { Modal, useToast } from "../ds/overlay";
 import { Banner } from "../ds/feedback";
-import { fmtDate } from "../lib/format";
+import { fmtDate, requestFailureMessage } from "../lib/format";
 import { usePortal, type PortalRequest } from "./store";
 import type { PortalDevice } from "./store";
 import { routeErrors } from "../state/policy";
@@ -35,7 +35,7 @@ export function RenameDialog({ device, onClose }: { device: PortalDevice | null;
       onClose();
       toast({ tone: "ok", title: "设备名称已保存", desc: "证书 CN 与序列号不受影响。" });
     } catch (cause) {
-      setErr(cause instanceof Error ? cause.message : "保存失败");
+      setErr(requestFailureMessage(cause, "保存失败"));
     } finally {
       setBusy(false);
     }
@@ -101,7 +101,7 @@ export function DownloadDialog({ device, onClose }: { device: PortalDevice | nul
       onClose();
       toast({ tone: "ok", title: "配置已开始下载", desc: "请妥善保管，不要转发给他人。" });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "下载失败");
+      setError(requestFailureMessage(cause, "下载失败"));
     } finally {
       setBusy(false);
     }
@@ -267,7 +267,7 @@ export function ResetVpnPasswordDialog({ device, onClose }: { device: PortalDevi
       onClose();
       toast({ tone: "ok", title: "VPN 密码已修改", desc: "下次连接请使用新密码。" });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "修改失败");
+      setError(requestFailureMessage(cause, "修改失败"));
     } finally {
       setBusy(false);
     }
@@ -317,7 +317,7 @@ export function RevealPasswordDialog({ request, onClose }: { request: PortalRequ
       setCopiedField(field);
       window.setTimeout(() => setCopiedField((cur) => (cur === field ? undefined : cur)), 1500);
     } catch {
-      /* 剪贴板不可用时忽略 */
+      toast({ tone: "bad", title: "复制失败", desc: "浏览器未允许访问剪贴板，请手动选择并复制。" })
     }
   };
   const reveal = async () => {
@@ -327,7 +327,7 @@ export function RevealPasswordDialog({ request, onClose }: { request: PortalRequ
       await revealRequestPassword(request.id);
       setPhase("show");
     } catch (cause) {
-      toast({ tone: "bad", title: "读取失败", desc: cause instanceof Error ? cause.message : "" });
+      toast({ tone: "bad", title: "读取失败", desc: requestFailureMessage(cause, "") });
     } finally {
       setBusy(false);
     }
@@ -460,7 +460,7 @@ export function NewDeviceDialog({ open, onClose }: { open: boolean; onClose: () 
       onClose();
       toast({ tone: "ok", title: "申请已提交", desc: "管理员将统一核实全部配置，批准并签发后可在设备中一次性查看初始凭据。" });
     } catch (cause) {
-      setErr(cause instanceof Error ? cause.message : "提交失败");
+      setErr(requestFailureMessage(cause, "提交失败"));
     } finally {
       setBusy(false);
     }
@@ -523,7 +523,7 @@ export function ReissueDialog({ device, onClose }: { device: PortalDevice | null
       onClose();
       toast({ tone: "ok", title: "重签申请已提交", desc: "管理员将统一核实全部配置，批准并签发后可在设备中一次性查看初始凭据。" });
     } catch (cause) {
-      setErr(cause instanceof Error ? cause.message : "提交失败");
+      setErr(requestFailureMessage(cause, "提交失败"));
     } finally {
       setBusy(false);
     }
