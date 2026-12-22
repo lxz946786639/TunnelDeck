@@ -41,23 +41,29 @@ services:
       - tunneldeck-ccd:/var/lib/tunneldeck/ccd
       - tunneldeck-backups:/var/lib/tunneldeck/backups
       - tunneldeck-openvpn-log:/var/log/openvpn:ro
-      # Host-route guardian: the agent periodically resolves the openvpn
-      # container's bridge IP through the Docker Engine API socket and repairs
-      # the host route for the VPN subnet when it goes stale (docker reassigns
-      # container IPs on every recreate).
-      - /var/run/docker.sock:/var/run/docker.sock
-    # Host network namespace: the host-route guardian reads and repairs the
-    # host's main routing table, which lives in the host namespace. Same
-    # pattern as the one-shot netprobe collector (deploy/Dockerfile.tunneldeck-netprobe).
+
+  # Privileged host guard (root, host network, CAP_NET_ADMIN): repairs the
+  # host route for the OpenVPN subnet when the openvpn container is recreated
+  # and Docker reassigns its bridge IP, and keeps the shared control volume
+  # owned by the unprivileged agent user. Same one-shot-collector container
+  # pattern as tunneldeck-netprobe; see internal/hostguard.
+  tunneldeck-hostguard:
+    build:
+      context: .
+      dockerfile: Dockerfile.tunneldeck-hostguard
+    image: tunneldeck-hostguard:local
+    container_name: tunneldeck-hostguard
+    restart: unless-stopped
     network_mode: host
-    # NET_ADMIN is required for the host-route guardian to write the host
-    # route for the VPN subnet (`ip route replace`). The container runs as
-    # root: kernels older than 4.4 (CentOS 7's 3.10) only grant capability
-    # bounding to uid 0, and writing routes needs CAP_NET_ADMIN. The agent's
-    # other duties (PKI, CCD) stay inside their volumes; the docker.sock
-    # mount is used only for read-only container inspection by the guardian.
     cap_add:
       - NET_ADMIN
+    environment:
+      TUNNELDECK_ENV: production
+      TUNNELDECK_HOST_ROUTE_CONTAINER: tunneldeck-openvpn
+      TUNNELDECK_HOST_ROUTE_INTERVAL: 15s
+    volumes:
+      - tunneldeck-socket:/run/tunneldeck
+      - /var/run/docker.sock:/var/run/docker.sock:ro
 
   tunneldeck-api:
     build:

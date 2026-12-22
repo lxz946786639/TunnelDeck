@@ -1,0 +1,20 @@
+FROM docker.m.daocloud.io/library/golang:1.24.6-bullseye AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+ENV GOPROXY=https://goproxy.cn,https://proxy.golang.org,direct
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -o /out/tunneldeck-hostguard ./cmd/tunneldeck-hostguard
+
+FROM docker.m.daocloud.io/library/debian:bookworm-slim
+# iproute2 provides `ip`, used by the host-route guardian to inspect and
+# repair the host route for the OpenVPN subnet.
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates iproute2 && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/tunneldeck-hostguard /app/tunneldeck-hostguard
+# Runs as root with CAP_NET_ADMIN in the host network namespace: the
+# host-route guardian writes the host routing table, and the same process
+# keeps the shared control volume writable for the unprivileged agent user.
+# No USER directive: root is required (kernels < 4.4 only grant capability
+# bounding to uid 0). The Docker Engine API socket is mounted read-only and
+# used exclusively for container inspection.
+ENTRYPOINT ["/app/tunneldeck-hostguard"]
