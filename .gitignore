@@ -33,3 +33,7 @@ tunneldeck-api.exe
 # 本地临时脚本（可能含测试环境明文凭据，不入库）
 .tmp-*
 tunneldeck-agent.exe
+
+# 一键部署脚本产生的临时打包文件（不入库）
+.build/td-deploy-*.tar.gz
+.build/remote-*.sh
