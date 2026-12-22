@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"strconv"
 	"time"
 
 	"ovpn-admin/internal/store"
@@ -117,9 +116,7 @@ func (a *Alerter) resolveStaleCertificateAlerts(ctx context.Context) error {
 	}
 	stillExpiring := make(map[string]struct{}, len(expiring))
 	for _, cn := range expiring {
-		for _, days := range warnDays {
-			stillExpiring[CertExpiringFingerprintPrefix+strconv.Itoa(days)+":"+cn] = struct{}{}
-		}
+		stillExpiring[CertExpiringFingerprintPrefix+cn] = struct{}{}
 	}
 	stale := make([]string, 0, len(fingerprints))
 	for _, fp := range fingerprints {

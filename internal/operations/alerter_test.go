@@ -87,7 +87,7 @@ func TestCertificateAlertSingleSourceAndAutoResolveWithDB(t *testing.T) {
 	if err := worker.RunOnce(ctx); err != nil {
 		t.Fatalf("expiry worker: %v", err)
 	}
-	fp := CertExpiringFingerprintPrefix + "30:" + cn
+	fp := CertExpiringFingerprintPrefix + cn
 	var count int
 	var state, title, summary string
 	var actionLabel, actionTo string
@@ -141,7 +141,7 @@ func TestCertificateAlertSingleSourceAndAutoResolveWithDB(t *testing.T) {
 	if err := worker.RunOnce(ctx); err != nil {
 		t.Fatalf("expiry worker third run: %v", err)
 	}
-	fpOther := CertExpiringFingerprintPrefix + "30:" + cnOther
+	fpOther := CertExpiringFingerprintPrefix + cnOther
 	if err := db.QueryRowContext(ctx, `SELECT state FROM alerts WHERE fingerprint = $1`, fpOther).Scan(&state); err != nil {
 		t.Fatalf("select still-expiring alert: %v", err)
 	}

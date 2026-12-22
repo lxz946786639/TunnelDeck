@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"strconv"
 	"strings"
 	"time"
 
@@ -57,7 +56,7 @@ func (w *ExpiryWorker) RunOnce(ctx context.Context) error {
 	if len(warnDays) == 0 {
 		warnDays = store.DefaultSystemSettings().CertExpiryWarnDays
 	}
-	maxDays := store.DefaultSystemSettings().CertExpiryWarnDays[0]
+	maxDays := 0
 	for _, days := range warnDays {
 		if days > maxDays {
 			maxDays = days
@@ -66,20 +65,33 @@ func (w *ExpiryWorker) RunOnce(ctx context.Context) error {
 	if _, err := w.Store.MarkCertificateExpiring(ctx, maxDays); err != nil {
 		return err
 	}
-	cns, err := w.Store.ListExpiringCertificates(ctx, maxDays)
+	certs, err := w.Store.ListExpiringCertificatesDetailed(ctx, maxDays)
 	if err != nil {
 		return err
 	}
-	for _, cn := range cns {
-		for _, days := range warnDays {
-			if _, _, err := w.Store.UpsertAlert(ctx, "certificate.expiring", "warning", CertExpiringFingerprintPrefix+strconv.Itoa(days)+":"+cn, "certificate", nil,
-				"证书即将到期",
-				fmt.Sprintf("证书「%s」将在约 %d 天内到期，请尽快续期或重新签发。", cn, days),
-				map[string]any{"label": "前往设备与证书", "to": "/admin/devices?cert=1"},
-				map[string]any{"common_name": cn, "days": days},
-			); err != nil {
-				return err
+	now := time.Now().UTC()
+	for _, cert := range certs {
+		daysLeft := int(cert.NotAfter.Sub(now).Hours()/24 + 0.999999)
+		if daysLeft < 1 {
+			daysLeft = 1
+		}
+		eligible := false
+		for _, threshold := range warnDays {
+			if threshold >= daysLeft {
+				eligible = true
+				break
 			}
+		}
+		if !eligible {
+			continue
+		}
+		if _, _, err := w.Store.UpsertAlert(ctx, "certificate.expiring", "warning", CertExpiringFingerprintPrefix+cert.CommonName, "certificate", nil,
+			"证书即将到期",
+			fmt.Sprintf("证书「%s」将在约 %d 天内到期，请尽快续期或重新签发。", cert.CommonName, daysLeft),
+			map[string]any{"label": "前往设备与证书", "to": "/admin/devices?cert=1"},
+			map[string]any{"common_name": cert.CommonName, "days": daysLeft},
+		); err != nil {
+			return err
 		}
 	}
 	accounts, err := w.Store.ExpiringAccounts(ctx)
