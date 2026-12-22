@@ -2,7 +2,8 @@ import { useEffect } from "react";
 import { RouterProvider, useRouter } from "./lib/router";
 import { SessionProvider, useSession } from "./state/session";
 import { ToastProvider } from "./ds/overlay";
-import { PRODUCT_TITLE } from "./ds/brand";
+import { LogoMark, PRODUCT_TITLE } from "./ds/brand";
+import { ErrorState, Skeleton } from "./ds/feedback";
 import LoginPage from "./auth/LoginPage";
 import ChangePasswordPage from "./auth/ChangePasswordPage";
 import AdminApp from "./admin/AdminApp";
@@ -44,8 +45,47 @@ function Routes() {
   return <PortalApp path={path} />;
 }
 
+function SessionLoading() {
+  return (
+    <div className="grid min-h-dvh place-items-center bg-canvas px-4">
+      <div
+        className="w-full max-w-sm rounded-xl border border-line bg-surface p-6 shadow-card"
+        aria-busy="true"
+        aria-label="正在检查登录状态"
+      >
+        <div className="mb-5 flex items-center gap-3">
+          <LogoMark />
+          <div>
+            <p className="text-sm font-semibold text-ink">TunnelDeck</p>
+            <p className="text-xs text-ink-3">正在检查会话…</p>
+          </div>
+        </div>
+        <div className="space-y-3">
+          <Skeleton className="h-4 w-2/3" />
+          <Skeleton className="h-9 w-full" />
+          <Skeleton className="h-9 w-full" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function SessionRoutes() {
-  const { session } = useSession();
+  const { session, status, bootstrapError, retrySession } = useSession();
+  if (status === "loading") return <SessionLoading />;
+  if (status === "unavailable") {
+    return (
+      <div className="grid min-h-dvh place-items-center bg-canvas px-4">
+        <div className="w-full max-w-md rounded-xl border border-line bg-surface p-4 shadow-card">
+          <ErrorState
+            title="暂时无法确认登录状态"
+            desc={bootstrapError || "网络连接异常，现有登录状态已被保留。请检查网络后重试。"}
+            onRetry={retrySession}
+          />
+        </div>
+      </div>
+    );
+  }
   return (
     <ToastProvider key={session?.userId ?? "guest"}>
       <Routes />

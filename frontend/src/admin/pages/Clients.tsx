@@ -21,7 +21,7 @@ import {
   publishClientPackage,
   withdrawClientPackage,
 } from "../../api/admin";
-import { fmtDateTime } from "../../lib/format";
+import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import type { ApiClientPackage } from "../../api/types";
 
 const platforms = ["Windows", "macOS", "Linux", "Android", "iOS", "iOS / Android"];
@@ -68,7 +68,7 @@ export default function Clients() {
       setRows(result.items);
       setError("");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "客户端包读取失败");
+      setError(requestFailureMessage(cause, "客户端包读取失败"));
     } finally {
       setLoading(false);
     }
@@ -113,7 +113,7 @@ export default function Clients() {
       resetForm();
       await load();
     } catch (cause) {
-      setFormError(cause instanceof Error ? cause.message : "上传失败");
+      setFormError(requestFailureMessage(cause, "上传失败"));
     } finally {
       setBusy(false);
     }
@@ -137,7 +137,7 @@ export default function Clients() {
       resetForm();
       await load();
     } catch (cause) {
-      setFormError(cause instanceof Error ? cause.message : "创建失败");
+      setFormError(requestFailureMessage(cause, "创建失败"));
     } finally {
       setBusy(false);
     }
@@ -150,7 +150,7 @@ export default function Clients() {
       view(undefined);
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "发布失败");
+      setError(requestFailureMessage(cause, "发布失败"));
     } finally {
       setBusy(false);
     }
@@ -162,7 +162,7 @@ export default function Clients() {
       view(undefined);
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "撤回失败");
+      setError(requestFailureMessage(cause, "撤回失败"));
     } finally {
       setBusy(false);
     }

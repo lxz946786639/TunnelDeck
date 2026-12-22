@@ -16,7 +16,7 @@ import { DataTable, FilterBar, type Column } from "../../ds/table";
 import { Bytes, Freshness, OpStatusTag, Tag } from "../../ds/status";
 import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
 import { useRouter, Link } from "../../lib/router";
-import { fmtDateTime, fmtDuration, TZ_LABEL } from "../../lib/format";
+import { fmtDateTime, fmtDuration, TZ_LABEL, requestFailureMessage } from "../../lib/format";
 import { listSessions, listSessionHistory, disconnectSession } from "../../api/admin";
 import { useInventory } from "../Inventory";
 import { sessionRow, type VpnRow } from "../vpn";
@@ -74,7 +74,7 @@ export default function Connections() {
       setRows(all.map((item: ApiSession) => sessionRow(item, devices.find((d) => d.id === item.device_id))));
       setError("");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "会话读取失败");
+      setError(requestFailureMessage(cause, "会话读取失败"));
     } finally {
       setRefreshing(false);
       setLoading(false);
@@ -296,7 +296,7 @@ export default function Connections() {
       });
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "断开任务创建失败");
+      setError(requestFailureMessage(cause, "断开任务创建失败"));
     } finally {
       setBusy(false);
     }

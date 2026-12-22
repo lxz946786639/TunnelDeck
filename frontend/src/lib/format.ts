@@ -67,3 +67,13 @@ export function fmtBytes(n?: number | null): string {
 export function fmtExactBytes(n: number): string {
   return `${n.toLocaleString('zh-CN')} 字节`
 }
+
+
+export function requestFailureMessage(error: unknown, fallback = "请求失败，请稍后重试") {
+  if (error && typeof error === "object") {
+    const value = error as { message?: unknown; requestId?: unknown }
+    const message = typeof value.message === "string" && value.message ? value.message : fallback
+    return typeof value.requestId === "string" && value.requestId ? `${message}（请求编号 ${value.requestId}）` : message
+  }
+  return fallback
+}

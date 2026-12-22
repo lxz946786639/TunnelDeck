@@ -16,7 +16,7 @@ import { ConfirmDialog, useToast } from "../../ds/overlay";
 import { Tag } from "../../ds/status";
 import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
 import { useConfig } from "../ConfigStore";
-import { fmtDateTime } from "../../lib/format";
+import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import {
   getNetworkDefaults,
   saveNetworkDefaults,
@@ -73,7 +73,7 @@ function cidrList(value: string): string[] {
 
 export default function Network() {
   const { refresh } = useOps();
-  const { refreshDefaults } = useConfig();
+  const { refreshDefaults, defaultsError } = useConfig();
   const toast = useToast();
   const [defaults, setDefaults] = useState<ApiNetworkDefaults>(blankDefaults());
   const [loading, setLoading] = useState(true);
@@ -95,14 +95,20 @@ export default function Network() {
     try {
       const [defaultsResult, poolResult, natResult] = await Promise.all([
         getNetworkDefaults(),
-        getPoolUsage().catch(() => null),
-        getNatStatus().catch(() => null),
+        getPoolUsage().catch((cause) => {
+          setError(requestFailureMessage(cause, "地址池状态读取失败"));
+          return null;
+        }),
+        getNatStatus().catch((cause) => {
+          setError(requestFailureMessage(cause, "宿主 NAT 状态读取失败"));
+          return null;
+        }),
       ]);
       setDefaults(normalizeDefaults(defaultsResult?.defaults));
       setPool(poolResult?.pool ?? null);
       setNat(natResult?.nat ?? null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "网络配置读取失败");
+      setError(requestFailureMessage(cause, "网络配置读取失败"));
     } finally {
       setLoading(false);
     }
@@ -127,7 +133,7 @@ export default function Network() {
       });
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "网络默认值保存失败");
+      setError(requestFailureMessage(cause, "网络默认值保存失败"));
     } finally {
       setBusy(false);
     }
@@ -141,7 +147,7 @@ export default function Network() {
       await refresh();
       setApplyOpen(false);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "网络应用任务创建失败");
+      setError(requestFailureMessage(cause, "网络应用任务创建失败"));
     } finally {
       setBusy(false);
     }
@@ -157,7 +163,7 @@ export default function Network() {
       }
       await load();
     } catch (cause) {
-      setNatError(cause instanceof Error ? cause.message : "宿主 NAT 状态探测失败");
+      setNatError(requestFailureMessage(cause, "宿主 NAT 状态探测失败"));
     } finally {
       setNatBusy(false);
     }
@@ -172,7 +178,7 @@ export default function Network() {
       setNatApplyOpen(false);
       await load();
     } catch (cause) {
-      setNatError(cause instanceof Error ? cause.message : "宿主 NAT 应用任务创建失败");
+      setNatError(requestFailureMessage(cause, "宿主 NAT 应用任务创建失败"));
     } finally {
       setNatBusy(false);
     }
@@ -182,9 +188,9 @@ export default function Network() {
     try {
       const result = await discoverNetwork();
       setProbe(result?.probe ?? null);
-    } catch {
-      // 没有历史采集结果时静默忽略，不打扰手工填写流程。
+    } catch (cause) {
       setProbe(null);
+      setProbeError(requestFailureMessage(cause, "历史网络探测结果读取失败"));
     }
   };
 
@@ -195,7 +201,7 @@ export default function Network() {
       const result = await runNetworkDiscover();
       setProbe(result?.probe ?? null);
     } catch (cause) {
-      setProbeError(cause instanceof Error ? cause.message : "宿主网络探测执行失败");
+      setProbeError(requestFailureMessage(cause, "宿主网络探测执行失败"));
     } finally {
       setProbeBusy(false);
     }
@@ -216,6 +222,7 @@ export default function Network() {
         desc="受管网络配置：地址池、路由、DNS、出口与 NAT 的期望配置与实际状态"
       />
       {error && <Banner tone="bad">{error}</Banner>}
+      {!error && defaultsError && <Banner tone="bad">{defaultsError}</Banner>}
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader

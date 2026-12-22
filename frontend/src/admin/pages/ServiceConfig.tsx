@@ -14,7 +14,7 @@ import { Modal, ConfirmDialog } from "../../ds/overlay";
 import { Tag } from "../../ds/status";
 import { DataTable } from "../../ds/table";
 import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
-import { fmtDateTime } from "../../lib/format";
+import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import {
   listServerConfigRevisions,
   getServerConfigDefaults,
@@ -71,7 +71,7 @@ export default function ServiceConfig() {
       const result = await listServerConfigRevisions();
       setRevisions(result.items);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "配置版本读取失败");
+      setError(requestFailureMessage(cause, "配置版本读取失败"));
     } finally {
       setLoading(false);
     }
@@ -113,7 +113,7 @@ export default function ServiceConfig() {
       const result = await previewServerConfig(typed);
       setPreview({ revision_id: result.revision_id, values: typed });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "配置预检失败");
+      setError(requestFailureMessage(cause, "配置预检失败"));
     } finally {
       setBusy(false);
     }
@@ -132,7 +132,7 @@ export default function ServiceConfig() {
       setRestoredDefaults(null);
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "应用任务创建失败");
+      setError(requestFailureMessage(cause, "应用任务创建失败"));
     } finally {
       setBusy(false);
     }
@@ -148,7 +148,7 @@ export default function ServiceConfig() {
       setRestoredDefaults(null);
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "回滚任务创建失败");
+      setError(requestFailureMessage(cause, "回滚任务创建失败"));
     } finally {
       setBusy(false);
     }
@@ -174,7 +174,7 @@ export default function ServiceConfig() {
       setPreview(null);
       await doPreview();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "推荐默认值读取失败");
+      setError(requestFailureMessage(cause, "推荐默认值读取失败"));
     } finally {
       setBusy(false);
     }

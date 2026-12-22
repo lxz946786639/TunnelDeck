@@ -19,7 +19,7 @@ import { LoadingBlock, EmptyState, ErrorState } from "../../ds/feedback";
 import { Drawer } from "../../ds/overlay";
 import { useConfig } from "../ConfigStore";
 import { trafficSummary, trafficSeries, trafficRanks, listOperations } from "../../api/admin";
-import { fmtDateTime, fmtExactBytes, fmtRelative, TZ_LABEL } from "../../lib/format";
+import { fmtDateTime, fmtExactBytes, fmtRelative, TZ_LABEL, requestFailureMessage } from "../../lib/format";
 import { useRouter, Link } from "../../lib/router";
 import { useOps } from "../../state/ops";
 import { useInventory } from "../Inventory";
@@ -44,7 +44,7 @@ function Traffic({ sample }: { sample: string }) {
         setSummary(sum.summary);
       })
       .catch((cause) => {
-        if (alive) setError(cause instanceof Error ? cause.message : "流量数据读取失败");
+        if (alive) setError(requestFailureMessage(cause, "流量数据读取失败"));
       });
     return () => {
       alive = false;

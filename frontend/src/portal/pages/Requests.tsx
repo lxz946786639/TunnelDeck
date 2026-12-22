@@ -8,7 +8,7 @@ import { Drawer } from "../../ds/overlay";
 import { EmptyState, ErrorState, LoadingBlock, Banner } from "../../ds/feedback";
 import { Tag, OpStatusTag, opStatusMeta } from "../../ds/status";
 import { TaskSteps } from "../../ds/task";
-import { fmtDateTime } from "../../lib/format";
+import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import type { OpStep } from "../../state/ops";
 import Contact from "../Contact";
 import { usePortal, type PortalRequest } from "../store";
@@ -139,7 +139,7 @@ function RequestTimeline({ request }: { request: PortalRequest }) {
       })
       .catch((cause) => {
         if (cancelled) return;
-        setError(cause instanceof Error ? cause.message : "处理记录读取失败");
+        setError(requestFailureMessage(cause, "处理记录读取失败"));
       })
       .finally(() => {
         if (!cancelled) setLoading(false);

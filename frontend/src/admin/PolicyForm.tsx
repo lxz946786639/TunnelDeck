@@ -5,7 +5,7 @@ import { Banner } from "../ds/feedback";
 import { Drawer } from "../ds/overlay";
 import { Tag } from "../ds/status";
 import { cx } from "../ds/cx";
-import { fmtDateTime } from "../lib/format";
+import { fmtDateTime, requestFailureMessage } from "../lib/format";
 import {
   defaultsFrom,
   diff as policyDiff,
@@ -355,7 +355,7 @@ export function PolicyAdjust({ deviceId, deviceName, current, revisions = [], on
       });
       setPreview(result);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "预检失败");
+      setError(requestFailureMessage(cause, "预检失败"));
     } finally {
       setBusy(false);
     }
@@ -376,7 +376,7 @@ export function PolicyAdjust({ deviceId, deviceName, current, revisions = [], on
       onApplied?.(result.operation_id);
       onClose();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "策略应用任务创建失败");
+      setError(requestFailureMessage(cause, "策略应用任务创建失败"));
     } finally {
       setBusy(false);
     }

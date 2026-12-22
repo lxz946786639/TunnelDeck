@@ -9,19 +9,22 @@ import {
 } from "react";
 import { useOps, useRefreshOnOpsComplete } from "../state/ops";
 import { useSession } from "../state/session";
-import { OpStatusTag, Tag, accountStatusMeta, certStatusMeta, type AccountStatus, type CertStatus } from "../ds/status";
+import {
+  OpStatusTag,
+  Tag,
+  accountStatusMeta,
+  certStatusMeta,
+  type AccountStatus,
+  type CertStatus,
+} from "../ds/status";
 import { EmptyState } from "../ds/feedback";
 import { Select } from "../ds/primitives";
-import {
-  disableUser,
-  listDevices,
-  listSessions,
-  listUsers,
-  watchOperation,
-} from "../api/admin";
+import { listDevices, listSessions, listUsers, watchOperation } from "../api/admin";
 import type { ApiDevice, ApiSession, ApiUser } from "../api/types";
 import { sessionRow, type VpnRow } from "./vpn";
+import { isAbortError, LatestRequest, startVisiblePolling } from "../lib/requests";
 
+import { requestFailureMessage } from "../lib/format";
 export type Account = {
   id: string;
   login: string;
@@ -203,16 +206,17 @@ function useInventoryState() {
   const [sample, setSample] = useState(() => new Date().toISOString());
   const [stale, setStale] = useState(true);
   const [error, setError] = useState("");
-  const alive = useRef(true);
+  const requests = useRef(new LatestRequest());
 
   const refresh = async () => {
+    const request = requests.current.start();
     try {
       const [userResult, deviceResult, sessionResult] = await Promise.all([
-        listUsers(),
-        listDevices(),
-        listSessions(),
+        listUsers(request.signal),
+        listDevices(request.signal),
+        listSessions(request.signal),
       ]);
-      if (!alive.current) return;
+      if (!request.isLatest()) return;
       const userItems = Array.isArray(userResult?.items) ? userResult.items : [];
       const deviceItems = Array.isArray(deviceResult?.items) ? deviceResult.items : [];
       const sessionItems = Array.isArray(sessionResult?.items) ? sessionResult.items : [];
@@ -222,28 +226,30 @@ function useInventoryState() {
       setDevices(mappedDevices);
       setSessions(
         sessionItems.map((item: ApiSession) =>
-          sessionRow(item, mappedDevices.find((d) => d.id === item.device_id)),
+          sessionRow(
+            item,
+            mappedDevices.find((d) => d.id === item.device_id),
+          ),
         ),
       );
       setSample(new Date().toISOString());
       setStale(false);
       setError("");
     } catch (cause) {
-      if (!alive.current) return;
+      if (!request.isLatest() || isAbortError(cause)) return;
       setStale(true);
-      setError(cause instanceof Error ? cause.message : "数据读取失败");
+      setError(requestFailureMessage(cause, "数据读取失败"));
     }
   };
 
   useRefreshOnOpsComplete(() => refresh());
 
   useEffect(() => {
-    alive.current = true;
     void refresh();
-    const timer = window.setInterval(() => void refresh(), 30000);
+    const stopPolling = startVisiblePolling(refresh, 30000);
     return () => {
-      alive.current = false;
-      window.clearInterval(timer);
+      requests.current.cancel();
+      stopPolling();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -251,21 +257,11 @@ function useInventoryState() {
   const pending = (key: string) =>
     ops.some((op) => !TERMINAL_STATES.includes(op.status) && op.target.includes(key));
 
-  const stop = (userId: string) => {
-    void disableUser(userId)
-      .then(() => refresh())
-      .catch(() => undefined);
-  };
-
   const last = (u: Account) =>
     u.role === "admin" &&
     active(u) &&
     !users.some(
-      (x) =>
-        x.id !== u.id &&
-        x.role === "admin" &&
-        x.status === "active" &&
-        !x.expiresAt,
+      (x) => x.id !== u.id && x.role === "admin" && x.status === "active" && !x.expiresAt,
     );
 
   const online = (d: Asset) =>
@@ -281,7 +277,6 @@ function useInventoryState() {
       setSessions,
       online,
       pending,
-      stop,
       last,
       stale,
       error,

@@ -6,7 +6,7 @@ import { Modal, ConfirmDialog } from "../../ds/overlay";
 import { Card, CardHeader, Button, Field, DescList, Input } from "../../ds/primitives";
 import { DataTable } from "../../ds/table";
 import { Tag } from "../../ds/status";
-import { fmtDateTime } from "../../lib/format";
+import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import {
   listBackups,
   createOperation,
@@ -60,7 +60,7 @@ export function MaintenanceAction({
       await refresh();
       close();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "任务创建失败");
+      setError(requestFailureMessage(cause, "任务创建失败"));
     } finally {
       setBusy(false);
     }
@@ -135,7 +135,7 @@ export default function Backups() {
       setRecords(result.items);
       setError("");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "备份记录读取失败");
+      setError(requestFailureMessage(cause, "备份记录读取失败"));
     } finally {
       setLoading(false);
     }
@@ -152,7 +152,7 @@ export default function Backups() {
       await verifyBackup(record.id);
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "校验失败");
+      setError(requestFailureMessage(cause, "校验失败"));
     } finally {
       setVerifying(false);
     }
@@ -169,7 +169,7 @@ export default function Backups() {
       a.remove();
       URL.revokeObjectURL(url);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "下载失败");
+      setError(requestFailureMessage(cause, "下载失败"));
     }
   };
   const doRestore = async (record: ApiBackupRecord) => {
@@ -179,7 +179,7 @@ export default function Backups() {
       setRestoreText("");
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "恢复任务创建失败");
+      setError(requestFailureMessage(cause, "恢复任务创建失败"));
     }
   };
   const doUpload = async () => {
@@ -190,7 +190,7 @@ export default function Backups() {
       setUploadSha("");
       await load();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "上传失败");
+      setError(requestFailureMessage(cause, "上传失败"));
     }
   };
 

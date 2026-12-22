@@ -14,7 +14,7 @@ import { DataTable, FilterBar } from "../../ds/table";
 import { Tag } from "../../ds/status";
 import { Banner, EmptyState } from "../../ds/feedback";
 import { Drawer, Modal, ConfirmDialog } from "../../ds/overlay";
-import { fmtDateTime, daysUntil, fmtDate } from "../../lib/format";
+import { fmtDateTime, daysUntil, fmtDate, requestFailureMessage } from "../../lib/format";
 import { Filter, Status, useInventory, type Account } from "../Inventory";
 import ImportUsers from "./ImportUsers";
 import {
@@ -93,7 +93,7 @@ export default function Users() {
       setCreateOpen(false);
       setCLogin(""); setCName(""); setCPassword(""); setCNote(""); setCTemp(false);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "用户创建失败");
+      setError(requestFailureMessage(cause, "用户创建失败"));
     } finally {
       setBusy(false);
     }
@@ -107,7 +107,7 @@ export default function Users() {
       await refresh();
       setConfirmDisable(undefined);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "停用失败");
+      setError(requestFailureMessage(cause, "停用失败"));
     } finally {
       setBusy(false);
     }
@@ -120,7 +120,7 @@ export default function Users() {
       await restoreUser(u.id);
       await refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "恢复失败");
+      setError(requestFailureMessage(cause, "恢复失败"));
     } finally {
       setBusy(false);
     }
@@ -136,7 +136,7 @@ export default function Users() {
       setResetTarget(undefined);
       setResetPassword("");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "密码重置失败");
+      setError(requestFailureMessage(cause, "密码重置失败"));
     } finally {
       setBusy(false);
     }

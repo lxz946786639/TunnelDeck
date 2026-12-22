@@ -9,7 +9,7 @@ import { DataTable, FilterBar } from "../../ds/table";
 import { Tag, OpStatusTag, opStatusMeta } from "../../ds/status";
 import { StepBar } from "../../ds/task";
 import { changeLock, useOps } from "../../state/ops";
-import { fmtDateTime, TZ_LABEL } from "../../lib/format";
+import { fmtDateTime, TZ_LABEL, requestFailureMessage } from "../../lib/format";
 import { useInventory } from "../Inventory";
 import { listLogs, runDiagnostic } from "../../api/admin";
 import Backups, { MaintenanceAction } from "./Maintenance";
@@ -135,7 +135,7 @@ function Logs() {
       setEntries(result.items ?? []);
       setError("");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "日志读取失败");
+      setError(requestFailureMessage(cause, "日志读取失败"));
     } finally {
       setLoading(false);
     }

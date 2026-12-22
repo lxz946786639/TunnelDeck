@@ -21,7 +21,7 @@ import { Tag } from "../../ds/status";
 import { Cert, expiring, canRenew, canRotate, canRevoke, canDelete, Filter, useInventory, type Account, type Asset } from "../Inventory";
 import { ConfirmDialog, Drawer, Modal } from "../../ds/overlay";
 import { DataTable, FilterBar } from "../../ds/table";
-import { fmtDateTime } from "../../lib/format";
+import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
 import { useRouter } from "../../lib/router";
 import IssueWizard, { type IssuePreset } from "../IssueWizard";
@@ -186,8 +186,9 @@ export default function Devices() {
     try {
       const result = await listDeviceRequests();
       setRequests(result.items);
-    } catch {
+    } catch (cause) {
       setRequests([]);
+      setError(requestFailureMessage(cause, "设备申请列表读取失败"));
     } finally {
       setRequestsLoading(false);
     }
@@ -215,8 +216,9 @@ export default function Devices() {
     try {
       const policy = await getDeviceRoutingPolicy(d.id);
       setPolicyData({ active: policy?.active_policy, revisions: policy?.revisions ?? [] });
-    } catch {
+    } catch (cause) {
       setPolicyData({ revisions: [] });
+      setError(requestFailureMessage(cause, "设备策略读取失败"));
     }
   };
 
@@ -231,17 +233,21 @@ export default function Devices() {
     setManualMode(false);
     setManualPassword("");
     try {
+      const partialFailure = (cause: unknown) => {
+        setError(requestFailureMessage(cause, "部分设备详情读取失败"));
+        return null;
+      };
       const [policy, allocation, cred] = await Promise.all([
-        getDeviceRoutingPolicy(d.id).catch(() => null),
-        getDeviceIPAllocation(d.id).catch(() => null),
-        getDeviceVpnCredential(d.id).catch(() => null),
+        getDeviceRoutingPolicy(d.id).catch(partialFailure),
+        getDeviceIPAllocation(d.id).catch(partialFailure),
+        getDeviceVpnCredential(d.id).catch(partialFailure),
       ]);
       setPolicyData({ active: policy?.active_policy, revisions: policy?.revisions ?? [] });
       setIp(allocation);
       setCredential(cred?.credential ?? null);
       setOneTimePassword(null);
-    } catch {
-      /* 详情加载失败不阻塞展示 */
+    } catch (cause) {
+      setError(requestFailureMessage(cause, "设备详情读取失败"));
     }
   };
 
@@ -271,7 +277,7 @@ export default function Devices() {
       setCredential(cred?.credential ?? null);
       void refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "密码设置失败");
+      setError(requestFailureMessage(cause, "密码设置失败"));
     } finally {
       setCredBusy(false);
     }
@@ -284,7 +290,7 @@ export default function Devices() {
       const result = await revealInitialDeviceVpnPassword(d.id);
       setOneTimePassword({ username: result.username, password: result.password, title: "初始密码（仅未修改时可查看）" });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "初始密码读取失败");
+      setError(requestFailureMessage(cause, "初始密码读取失败"));
     } finally {
       setCredBusy(false);
     }
@@ -294,11 +300,14 @@ export default function Devices() {
     setCredBusy(true);
     try {
       await unlockDeviceVpnCredential(d.id);
-      const cred = await getDeviceVpnCredential(d.id).catch(() => null);
+      const cred = await getDeviceVpnCredential(d.id).catch((cause) => {
+        setError(requestFailureMessage(cause, "解锁后凭据读取失败"));
+        return null;
+      });
       setCredential(cred?.credential ?? null);
       void refresh();
-    } catch {
-      /* 解锁失败时保持现有状态 */
+    } catch (cause) {
+      setError(requestFailureMessage(cause, "解锁 VPN 凭据失败"));
     } finally {
       setCredBusy(false);
     }
@@ -320,7 +329,7 @@ export default function Devices() {
       setCreateNote("");
       setCreateUser("");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "设备创建失败");
+      setError(requestFailureMessage(cause, "设备创建失败"));
     } finally {
       setBusy(false);
     }
@@ -400,7 +409,7 @@ export default function Devices() {
       setConfirmCertAction(undefined);
       await refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "证书任务创建失败");
+      setError(requestFailureMessage(cause, "证书任务创建失败"));
     } finally {
       setBusy(false);
     }
@@ -429,7 +438,7 @@ export default function Devices() {
       setConfirmDelete(undefined);
       await refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "设备删除任务创建失败");
+      setError(requestFailureMessage(cause, "设备删除任务创建失败"));
     } finally {
       setBusy(false);
     }
@@ -443,7 +452,7 @@ export default function Devices() {
       await refresh();
       setConfirmDisable(undefined);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "设备停用失败");
+      setError(requestFailureMessage(cause, "设备停用失败"));
     } finally {
       setBusy(false);
     }
@@ -456,7 +465,7 @@ export default function Devices() {
       await restoreDevice(d.id);
       await refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "设备恢复失败");
+      setError(requestFailureMessage(cause, "设备恢复失败"));
     } finally {
       setBusy(false);
     }
@@ -476,7 +485,7 @@ export default function Devices() {
       a.remove();
       URL.revokeObjectURL(url);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "配置下载失败");
+      setError(requestFailureMessage(cause, "配置下载失败"));
     } finally {
       setBusy(false);
     }
@@ -612,7 +621,7 @@ export default function Devices() {
       await loadRequests();
       await refresh();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "审核失败");
+      setError(requestFailureMessage(cause, "审核失败"));
     } finally {
       setBusy(false);
     }

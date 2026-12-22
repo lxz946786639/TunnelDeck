@@ -1,4 +1,12 @@
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   changeMyDeviceVpnPassword,
   myDeviceRequests,
@@ -12,7 +20,9 @@ import {
 } from "../api/portal";
 import type { ApiDevice, ApiDeviceCertificate, ApiSession, ApiTrafficSummary } from "../api/types";
 import type { Session } from "../state/session";
+import { isAbortError, LatestRequest, startVisiblePolling } from "../lib/requests";
 
+import { requestFailureMessage } from "../lib/format";
 export type PortalConnection = {
   id: string;
   userId: string;
@@ -73,7 +83,17 @@ export type PortalDevice = ApiDevice & {
    * latest-certificate + live-operation derivation). One of valid, expiring,
    * expired, revoked, issuing, unissued, failed, disabled, pending, rejected.
    */
-  certStatus: "valid" | "expiring" | "expired" | "revoked" | "issuing" | "unissued" | "failed" | "disabled" | "pending" | "rejected";
+  certStatus:
+    | "valid"
+    | "expiring"
+    | "expired"
+    | "revoked"
+    | "issuing"
+    | "unissued"
+    | "failed"
+    | "disabled"
+    | "pending"
+    | "rejected";
   fixedIp: string | null;
   notBefore: string;
   notAfter: string;
@@ -131,11 +151,15 @@ export function normalizePortalDevice(device: ApiDevice): PortalDevice {
     }
   } else {
     certStatus =
-      device.state === "pending" ? "pending" :
-      device.state === "disabled" ? "disabled" :
-      device.state === "failed" ? "failed" :
-      device.state === "rejected" ? "rejected" :
-      "unissued";
+      device.state === "pending"
+        ? "pending"
+        : device.state === "disabled"
+          ? "disabled"
+          : device.state === "failed"
+            ? "failed"
+            : device.state === "rejected"
+              ? "rejected"
+              : "unissued";
   }
   // A "valid" projection that is already past its not_after is expired; the
   // server recomputes this on its next sweep, the portal must not show a
@@ -175,16 +199,26 @@ type PersonalData = {
   error: string;
   refresh: () => Promise<void>;
   renameDevice: (id: string, name: string) => Promise<void>;
-  addRequest: (input: Omit<SubmitDeviceRequestInput, "kind" | "device_id" | "device_name" | "platform" | "reason"> & {
-    kind: string;
-    deviceId?: string;
-    deviceName: string;
-    platform: string;
-    reason: string;
-  }) => Promise<void>;
+  addRequest: (
+    input: Omit<
+      SubmitDeviceRequestInput,
+      "kind" | "device_id" | "device_name" | "platform" | "reason"
+    > & {
+      kind: string;
+      deviceId?: string;
+      deviceName: string;
+      platform: string;
+      reason: string;
+    },
+  ) => Promise<void>;
   revealRequestPassword: (id: string) => Promise<void>;
   markCredentialSaved: (requestId: string) => void;
-  changeDeviceVpnPassword: (id: string, currentPassword: string, newPassword: string, confirmPassword: string) => Promise<void>;
+  changeDeviceVpnPassword: (
+    id: string,
+    currentPassword: string,
+    newPassword: string,
+    confirmPassword: string,
+  ) => Promise<void>;
 };
 
 function usePersonalData(session: Session): PersonalData {
@@ -196,14 +230,26 @@ function usePersonalData(session: Session): PersonalData {
   const [sample, setSample] = useState(() => new Date().toISOString());
   const [stale, setStale] = useState(true);
   const [error, setError] = useState("");
+  const requestsRef = useRef(new LatestRequest());
 
   const refresh = async () => {
-    const [deviceResult, sessionResult, requestResult, trafficResult] = await Promise.all([
-      myDevices(),
-      mySessions(),
-      myDeviceRequests(),
-      myTraffic("day"),
-    ]);
+    const request = requestsRef.current.start();
+    let results;
+    try {
+      results = await Promise.all([
+        myDevices(request.signal),
+        mySessions(request.signal),
+        myDeviceRequests(request.signal),
+        myTraffic("day", request.signal),
+      ]);
+    } catch (cause) {
+      if (!request.isLatest() || isAbortError(cause)) return;
+      setStale(true);
+      setError(requestFailureMessage(cause, "数据读取失败"));
+      throw cause;
+    }
+    if (!request.isLatest()) return;
+    const [deviceResult, sessionResult, requestResult, trafficResult] = results;
     setDevices(deviceResult.items.map((device) => normalizePortalDevice(device)));
     setSessions(
       sessionResult.items.map((item: ApiSession) => ({
@@ -249,23 +295,12 @@ function usePersonalData(session: Session): PersonalData {
   };
 
   useEffect(() => {
-    let active = true;
-    const load = () =>
-      refresh().catch((cause) => {
-        if (!active) return;
-        setStale(true);
-        setError(cause instanceof Error ? cause.message : "数据读取失败");
-      });
-    void load();
-    const timer = window.setInterval(load, 30000);
-    const onVisible = () => { if (document.visibilityState === "visible") load(); };
-    window.addEventListener("focus", onVisible);
-    document.addEventListener("visibilitychange", onVisible);
+    const poll = () => refresh().catch(() => undefined);
+    void poll();
+    const stopPolling = startVisiblePolling(poll, 30000);
     return () => {
-      active = false;
-      window.clearInterval(timer);
-      window.removeEventListener("focus", onVisible);
-      document.removeEventListener("visibilitychange", onVisible);
+      requestsRef.current.cancel();
+      stopPolling();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.userId]);
@@ -297,18 +332,23 @@ function usePersonalData(session: Session): PersonalData {
     setOneTimeCredentials((prev) => {
       const known = new Set(prev.map((c) => c.requestId));
       if (known.has(credential.request_id)) return prev;
-      return [...prev, {
-        requestId: credential.request_id,
-        vpnUsername: credential.vpn_username,
-        vpnPassword: credential.password,
-        saved: false,
-      }];
+      return [
+        ...prev,
+        {
+          requestId: credential.request_id,
+          vpnUsername: credential.vpn_username,
+          vpnPassword: credential.password,
+          saved: false,
+        },
+      ];
     });
     await refresh();
   };
 
   const markCredentialSaved = (requestId: string) => {
-    setOneTimeCredentials((prev) => prev.map((c) => (c.requestId === requestId ? { ...c, saved: true } : c)));
+    setOneTimeCredentials((prev) =>
+      prev.map((c) => (c.requestId === requestId ? { ...c, saved: true } : c)),
+    );
   };
 
   const changeDeviceVpnPassword = async (
@@ -327,18 +367,43 @@ function usePersonalData(session: Session): PersonalData {
 
   return useMemo(
     () => ({
-      sample, devices, sessions, requests, oneTimeCredentials, traffic, stale, error,
-      refresh, renameDevice, addRequest,
+      sample,
+      devices,
+      sessions,
+      requests,
+      oneTimeCredentials,
+      traffic,
+      stale,
+      error,
+      refresh,
+      renameDevice,
+      addRequest,
       revealRequestPassword: revealOneTimePassword,
       markCredentialSaved,
       changeDeviceVpnPassword,
     }),
-    [sample, devices, sessions, requests, oneTimeCredentials, traffic, stale, error, markCredentialSaved],
+    [
+      sample,
+      devices,
+      sessions,
+      requests,
+      oneTimeCredentials,
+      traffic,
+      stale,
+      error,
+      markCredentialSaved,
+    ],
   );
 }
 
 const PortalCtx = createContext<PersonalData | null>(null);
-export function PortalStoreProvider({ session, children }: { session: Session; children: ReactNode }) {
+export function PortalStoreProvider({
+  session,
+  children,
+}: {
+  session: Session;
+  children: ReactNode;
+}) {
   const value = usePersonalData(session);
   return <PortalCtx.Provider value={value}>{children}</PortalCtx.Provider>;
 }
