@@ -145,3 +145,40 @@ func TestBuildRejectsBadInput(t *testing.T) {
 		t.Error("expected error for bad cipher")
 	}
 }
+
+func TestNormalizeRemoteHostAndIPv6Rendering(t *testing.T) {
+	cases := map[string]string{
+		" VPN.Example.COM. ": "vpn.example.com",
+		"203.0.113.10":       "203.0.113.10",
+		"[2001:db8::1]":      "2001:db8::1",
+		"2001:0db8::0001":    "2001:db8::1",
+	}
+	for input, want := range cases {
+		got, err := NormalizeRemoteHost(input)
+		if err != nil || got != want {
+			t.Fatalf("NormalizeRemoteHost(%q) = %q, %v; want %q", input, got, err, want)
+		}
+	}
+	for _, input := range []string{"1.2.3.999", "bad_host.example", "-bad.example", "bad-.example", "fe80::1%eth0"} {
+		if _, err := NormalizeRemoteHost(input); err == nil {
+			t.Fatalf("expected %q to be rejected", input)
+		}
+	}
+	opts := Options{
+		DeviceName:       "dev-v6",
+		RemoteHost:       "2001:db8::1",
+		RemotePort:       1194,
+		Protocol:         "udp",
+		CASuffix:         "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----",
+		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nccc\n-----END CERTIFICATE-----",
+		ClientKeySuffix:  "-----BEGIN PRIVATE KEY-----\nk\n-----END PRIVATE KEY-----",
+		Cipher:           "AES-256-GCM",
+	}
+	out, err := Build(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), "remote [2001:db8::1] 1194\n") {
+		t.Fatalf("IPv6 remote was not bracketed: %s", out)
+	}
+}

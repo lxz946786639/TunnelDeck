@@ -19,6 +19,9 @@ fi
 # 2. 构建镜像（使用国内代理）
 cd "$DEPLOY_DIR"
 export DOCKER_BUILDKIT=1
+if [ -z "${TUNNELDECK_DOCKER_GID:-}" ] && [ -S /var/run/docker.sock ]; then
+  export TUNNELDECK_DOCKER_GID="$(stat -c '%g' /var/run/docker.sock)"
+fi
 docker compose -f docker-compose.tunneldeck.yml build
 
 # 3. 启动

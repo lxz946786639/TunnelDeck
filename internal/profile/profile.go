@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"regexp"
 	"strings"
 )
@@ -46,7 +47,6 @@ type Options struct {
 
 var (
 	nameRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
-	hostRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.\-]{0,252}$`)
 	cidrRe   = regexp.MustCompile(`^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}/(3[0-2]|[12]?\d)$`)
 	ipRe     = regexp.MustCompile(`^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$`)
 	cipherRe = regexp.MustCompile(`^[A-Z0-9-]{3,32}$`)
@@ -54,14 +54,53 @@ var (
 	pemBlockRe = regexp.MustCompile(`-----BEGIN [A-Za-z0-9 -]+-----`)
 )
 
+// NormalizeRemoteHost accepts a DNS name, IPv4 address, or IPv6 literal and
+// returns the canonical text stored in the database. Brackets around an IPv6
+// literal are accepted on input and omitted from storage; Build adds them back
+// for the OpenVPN remote directive.
+func NormalizeRemoteHost(raw string) (string, error) {
+	value := strings.TrimSpace(raw)
+	if value == "" {
+		return "", errors.New("remote host is invalid")
+	}
+	if strings.HasPrefix(value, "[") && strings.HasSuffix(value, "]") {
+		value = strings.TrimSuffix(strings.TrimPrefix(value, "["), "]")
+	}
+	if addr, err := netip.ParseAddr(value); err == nil {
+		if addr.Zone() != "" {
+			return "", errors.New("remote host zone identifier is not supported")
+		}
+		return addr.String(), nil
+	}
+	value = strings.TrimSuffix(strings.ToLower(value), ".")
+	if len(value) == 0 || len(value) > 253 {
+		return "", errors.New("remote host is invalid")
+	}
+	if strings.Trim(value, "0123456789.") == "" {
+		return "", errors.New("remote host is invalid")
+	}
+	for _, label := range strings.Split(value, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", errors.New("remote host is invalid")
+		}
+		for _, r := range label {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+				return "", errors.New("remote host is invalid")
+			}
+		}
+	}
+	return value, nil
+}
+
 // Build renders the client profile. The output is a complete .ovpn file that
 // can be imported into TunnelDeck-issued configurations without extra edits.
 func Build(opts Options) ([]byte, error) {
 	if !nameRe.MatchString(opts.DeviceName) {
 		return nil, errors.New("device name is invalid")
 	}
-	if !hostRe.MatchString(opts.RemoteHost) {
-		return nil, errors.New("remote host is invalid")
+	remoteHost, err := NormalizeRemoteHost(opts.RemoteHost)
+	if err != nil {
+		return nil, err
 	}
 	if opts.RemotePort < 1 || opts.RemotePort > 65535 {
 		return nil, errors.New("remote port is invalid")
@@ -111,7 +150,11 @@ func Build(opts Options) ([]byte, error) {
 	// uses credentials saved by the user in the client UI.
 	b.WriteString("auth-user-pass\n")
 	b.WriteString("dev tun\n")
-	fmt.Fprintf(&b, "remote %s %d\n", opts.RemoteHost, opts.RemotePort)
+	formattedHost := remoteHost
+	if addr, parseErr := netip.ParseAddr(remoteHost); parseErr == nil && addr.Is6() {
+		formattedHost = "[" + remoteHost + "]"
+	}
+	fmt.Fprintf(&b, "remote %s %d\n", formattedHost, opts.RemotePort)
 	b.WriteString("proto " + opts.Protocol + "\n")
 	b.WriteString("resolv-retry infinite\n")
 	b.WriteString("nobind\n")

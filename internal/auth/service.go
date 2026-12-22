@@ -215,6 +215,21 @@ func (s *Service) FromRequest(ctx context.Context, token string) (Session, strin
 	return Session{ID: sessionID, User: u, Token: token, csrfTokenRaw: csrf}, csrf, nil
 }
 
+// RevalidateRequest verifies a live session without extending its idle window.
+// It is intended for SSE connections that outlive the initial HTTP request.
+func (s *Service) RevalidateRequest(ctx context.Context, token string) (Session, error) {
+	sessionID, userID, _, _, err := s.Store.ValidateSession(ctx, token, s.Store.SystemSettingsValue().SessionIdle())
+	if err != nil {
+		return Session{}, errors.New("unauthenticated")
+	}
+	u, err := s.Store.FindUser(ctx, userID)
+	if err != nil || (u.State != domain.AccountActive && u.State != domain.AccountFirstLogin) {
+		_ = s.Store.RevokeSession(ctx, sessionID)
+		return Session{}, errors.New("unauthenticated")
+	}
+	return Session{ID: sessionID, User: u, Token: token}, nil
+}
+
 // CSRFMatches reports whether the client-supplied value equals the CSRF token
 // derived for this session. The token is derived (not stored), so the check
 // recomputes it from the session token and compares in constant time.

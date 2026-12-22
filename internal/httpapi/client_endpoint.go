@@ -1,14 +1,12 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
-	"regexp"
-	"strings"
-)
 
-// clientEndpointHostRe mirrors the remote-host validation used by the profile
-// builder: a hostname or IPv4 literal, no spaces or shell metacharacters.
-var clientEndpointHostRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.\-]{0,252}$`)
+	"ovpn-admin/internal/profile"
+	"ovpn-admin/internal/store"
+)
 
 // clientEndpointGet returns the current client endpoint (the address embedded
 // as "remote" in generated .ovpn profiles).
@@ -18,11 +16,15 @@ func (s *Server) clientEndpointGet(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	endpoint, err := s.Store.GetClientEndpoint(r.Context())
+	if errors.Is(err, store.ErrClientEndpointUnconfigured) {
+		writeJSON(w, http.StatusOK, map[string]any{"endpoint": nil, "configured": false})
+		return
+	}
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, "CLIENT_ENDPOINT_READ_FAILED", "客户端接入地址读取失败", nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"endpoint": endpoint})
+	writeJSON(w, http.StatusOK, map[string]any{"endpoint": endpoint, "configured": true})
 }
 
 // clientEndpointUpdate replaces the client endpoint. The change takes effect
@@ -40,9 +42,9 @@ func (s *Server) clientEndpointUpdate(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	host := strings.TrimSpace(input.RemoteHost)
-	if !clientEndpointHostRe.MatchString(host) {
-		writeError(w, r, http.StatusBadRequest, "INVALID_CLIENT_ENDPOINT", "连接地址无效：仅支持 IP 或域名", nil)
+	host, err := profile.NormalizeRemoteHost(input.RemoteHost)
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_CLIENT_ENDPOINT", "连接地址无效：仅支持 IPv4、IPv6 或域名", nil)
 		return
 	}
 	if input.RemotePort < 1 || input.RemotePort > 65535 {
@@ -56,7 +58,7 @@ func (s *Server) clientEndpointUpdate(w http.ResponseWriter, r *http.Request) {
 	session, _ := sessionFromContext(r.Context())
 	s.audit(r, &session.User.ID, "client_endpoint.update", "system", nil, "succeeded",
 		map[string]any{"remote_host": host, "remote_port": input.RemotePort})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "endpoint": map[string]any{
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "configured": true, "endpoint": map[string]any{
 		"remote_host": host, "remote_port": input.RemotePort,
 	}})
 }

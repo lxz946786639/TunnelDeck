@@ -19,12 +19,17 @@ RUN CGO_ENABLED=0 go build -o /out/tunneldeck-api ./cmd/tunneldeck-api
 FROM docker.m.daocloud.io/library/debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --home-dir /var/lib/tunneldeck --create-home --shell /usr/sbin/nologin tunneldeck
-# The host docker group (gid 981 on 227) owns /var/run/docker.sock. The API
-# container mounts it read-only and the tunneldeck user must be able to talk
-# to the Docker Engine API for the host network probe. Adding the numeric gid
-# keeps the image portable across hosts with different docker group ids.
-RUN groupadd --system --gid 981 dockerhost 2>/dev/null || true \
- && usermod -aG dockerhost tunneldeck
+# Host socket group is supplied at build time so no environment-specific gid is hardcoded.
+ARG DOCKER_GID=""
+RUN if [ -n "$DOCKER_GID" ]; then \
+      group_name="$(getent group "$DOCKER_GID" | cut -d: -f1 || true)"; \
+      if [ -z "$group_name" ]; then \
+        groupadd --system --gid "$DOCKER_GID" dockerhost; \
+        group_name=dockerhost; \
+      fi; \
+      usermod -aG "$group_name" tunneldeck; \
+    fi
+RUN install -d -o tunneldeck -g tunneldeck -m 0700 /var/lib/tunneldeck/client-packages
 WORKDIR /app
 COPY --from=go-build /out/tunneldeck-api /app/tunneldeck-api
 COPY migrations /app/migrations

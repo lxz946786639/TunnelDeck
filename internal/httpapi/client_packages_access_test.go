@@ -1,0 +1,119 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"ovpn-admin/internal/agentclient"
+	"ovpn-admin/internal/auth"
+	"ovpn-admin/internal/config"
+	"ovpn-admin/internal/domain"
+	"ovpn-admin/internal/store"
+)
+
+func requestWithSession(r *http.Request, user domain.User) *http.Request {
+	session := auth.Session{ID: uuid.New(), User: user, Token: "test"}
+	ctx := context.WithValue(r.Context(), sessionKey, session)
+	ctx = context.WithValue(ctx, requestIDKey, "req-package-test")
+	return r.WithContext(ctx)
+}
+
+func TestPortalClientPackagesOnlyExposePublishedDownloads(t *testing.T) {
+	dsn := os.Getenv("TUNNELDECK_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TUNNELDECK_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	st, err := store.Open(ctx, dsn)
+	if err != nil {
+		t.Skipf("database unavailable: %v", err)
+	}
+	defer st.Close()
+	if err := st.Migrate(ctx, "../../migrations"); err != nil {
+		t.Fatal(err)
+	}
+	admin := domain.User{ID: uuid.New(), Username: "pkg-admin-" + uuid.NewString()[:8], Role: domain.RoleAdmin, AccountType: "long", State: domain.AccountActive}
+	user := domain.User{ID: uuid.New(), Username: "pkg-user-" + uuid.NewString()[:8], Role: domain.RoleUser, AccountType: "long", State: domain.AccountActive}
+	for _, account := range []domain.User{admin, user} {
+		if err := st.CreateUser(ctx, account, "x"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root := t.TempDir()
+	publishedID, draftID := uuid.New(), uuid.New()
+	for _, item := range []struct {
+		id   uuid.UUID
+		name string
+	}{{publishedID, "published.bin"}, {draftID, "draft.bin"}} {
+		if err := os.WriteFile(filepath.Join(root, item.name), []byte(item.name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	published := store.ClientPackage{ID: publishedID, Platform: "Windows", Name: "稳定版", Version: "1.0", Kind: "package", StorageRef: "client-packages/published.bin", CreatedBy: admin.ID}
+	draft := store.ClientPackage{ID: draftID, Platform: "Windows", Name: "草稿", Version: "2.0", Kind: "package", StorageRef: "client-packages/draft.bin", CreatedBy: admin.ID}
+	for _, pkg := range []store.ClientPackage{published, draft} {
+		if err := st.CreateClientPackage(ctx, pkg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.PublishClientPackage(ctx, publishedID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = st.DB.ExecContext(context.Background(), "DELETE FROM client_package_events WHERE package_id IN ($1,$2)", publishedID, draftID)
+		_, _ = st.DB.ExecContext(context.Background(), "DELETE FROM client_packages WHERE id IN ($1,$2)", publishedID, draftID)
+		_, _ = st.DB.ExecContext(context.Background(), "DELETE FROM users WHERE id IN ($1,$2)", admin.ID, user.ID)
+	})
+	server := NewServer(config.Config{ClientPackagePath: root}, st, agentclient.Client{})
+
+	// Even when a portal user asks for drafts, the handler forces published.
+	listReq := requestWithSession(httptest.NewRequest(http.MethodGet, "/api/v1/client-packages?state=draft", nil), user)
+	listRec := httptest.NewRecorder()
+	server.clientPackages(listRec, listReq)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("portal list status = %d: %s", listRec.Code, listRec.Body.String())
+	}
+	var listed struct {
+		Items []store.ClientPackage `json:"items"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Items) != 1 || listed.Items[0].ID != publishedID {
+		t.Fatalf("portal package list = %+v, want only published package", listed.Items)
+	}
+
+	draftReq := requestWithSession(httptest.NewRequest(http.MethodGet, "/api/v1/client-packages/"+draftID.String()+"/download", nil), user)
+	draftRec := httptest.NewRecorder()
+	server.clientPackageDownload(draftRec, draftReq)
+	if draftRec.Code != http.StatusNotFound {
+		t.Fatalf("portal draft download status = %d, want 404", draftRec.Code)
+	}
+
+	publishedReq := requestWithSession(httptest.NewRequest(http.MethodGet, "/api/v1/client-packages/"+publishedID.String()+"/download", nil), user)
+	publishedRec := httptest.NewRecorder()
+	server.clientPackageDownload(publishedRec, publishedReq)
+	if publishedRec.Code != http.StatusOK || publishedRec.Body.String() != "published.bin" {
+		t.Fatalf("portal published download = %d %q", publishedRec.Code, publishedRec.Body.String())
+	}
+
+	adminReq := requestWithSession(httptest.NewRequest(http.MethodGet, "/api/v1/client-packages?state=draft", nil), admin)
+	adminRec := httptest.NewRecorder()
+	server.clientPackages(adminRec, adminReq)
+	var adminListed struct {
+		Items []store.ClientPackage `json:"items"`
+	}
+	if err := json.Unmarshal(adminRec.Body.Bytes(), &adminListed); err != nil {
+		t.Fatal(err)
+	}
+	if len(adminListed.Items) != 1 || adminListed.Items[0].ID != draftID {
+		t.Fatalf("admin draft list = %+v", adminListed.Items)
+	}
+}

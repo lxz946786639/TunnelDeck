@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/netip"
 	"os"
@@ -430,7 +429,7 @@ func (s *Server) backupVerify(w http.ResponseWriter, r *http.Request, id uuid.UU
 		writeError(w, r, http.StatusNotFound, "BACKUP_NOT_FOUND", "可用备份不存在", nil)
 		return
 	}
-	root, err := backupArchiveRoot(s.Config.BackupPath)
+	root, err := s.backupArchiveRoot()
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, "BACKUP_PATH_INVALID", "备份目录不可用", nil)
 		return
@@ -456,7 +455,7 @@ func (s *Server) backupDownload(w http.ResponseWriter, r *http.Request, id uuid.
 		writeError(w, r, http.StatusNotFound, "BACKUP_NOT_FOUND", "可用备份不存在", nil)
 		return
 	}
-	root, err := backupArchiveRoot(s.Config.BackupPath)
+	root, err := s.backupArchiveRoot()
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, "BACKUP_PATH_INVALID", "备份目录不可用", nil)
 		return
@@ -514,97 +513,73 @@ func (s *Server) backupRestoreUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session, _ := sessionFromContext(r.Context())
-	if err := r.ParseMultipartForm(8 << 20); err != nil {
-		writeError(w, r, http.StatusBadRequest, "BACKUP_UPLOAD_INVALID", "上传请求无效", nil)
-		return
-	}
-	defer func() {
-		if r.MultipartForm != nil {
-			_ = r.MultipartForm.RemoveAll()
-		}
-	}()
-	file, header, err := r.FormFile("archive")
-	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "BACKUP_ARCHIVE_REQUIRED", "请选择备份归档", nil)
-		return
-	}
-	defer file.Close()
-	if header.Size <= 0 || header.Size > maxBackupUploadBytes {
-		writeError(w, r, http.StatusRequestEntityTooLarge, "BACKUP_ARCHIVE_TOO_LARGE", "备份归档大小无效", nil)
-		return
-	}
-	root, err := backupArchiveRoot(s.Config.BackupPath)
+	root, err := s.backupArchiveRoot()
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, "BACKUP_PATH_INVALID", "备份目录不可用", nil)
 		return
 	}
 	id := uuid.New()
-	dir := filepath.Join(root, id.String())
+	dir, err := uploadedTarget(root, id.String())
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "BACKUP_PATH_INVALID", "备份目录不可用", nil)
+		return
+	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		writeError(w, r, http.StatusInternalServerError, "BACKUP_WRITE_FAILED", "备份目录写入失败", nil)
 		return
 	}
-	target := filepath.Join(dir, operations.BackupArchiveFilename)
-	out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	removeDir := true
+	defer func() {
+		if removeDir {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+	archive, fields, err := receiveMultipartArchive(w, r, dir, maxBackupUploadBytes)
 	if err != nil {
-		_ = os.RemoveAll(dir)
-		writeError(w, r, http.StatusInternalServerError, "BACKUP_WRITE_FAILED", "备份文件创建失败", nil)
+		writeMultipartError(w, r, err, "BACKUP_ARCHIVE_REQUIRED", "BACKUP_ARCHIVE_TOO_LARGE", "BACKUP_WRITE_FAILED", "上传请求无效")
 		return
 	}
-	digest, err := operations.HashBackupReader(io.LimitReader(file, maxBackupUploadBytes+1), out)
-	_ = out.Close()
-	if err != nil {
-		_ = os.RemoveAll(dir)
-		writeError(w, r, http.StatusInternalServerError, "BACKUP_WRITE_FAILED", "备份文件保存失败", nil)
-		return
-	}
-	supplied := strings.TrimSpace(r.FormValue("sha256"))
-	if supplied == "" || !strings.EqualFold(digest, supplied) {
-		_ = os.RemoveAll(dir)
+	defer os.Remove(archive.StagingPath)
+	supplied := strings.TrimSpace(fields["sha256"])
+	if supplied == "" || !strings.EqualFold(archive.SHA256, supplied) {
 		writeError(w, r, http.StatusBadRequest, "BACKUP_CHECKSUM_MISMATCH", "备份归档摘要不匹配", nil)
 		return
 	}
-	if err := operations.ValidateEncryptedBackupArchive(target); err != nil {
-		_ = os.RemoveAll(dir)
+	if err := operations.ValidateEncryptedBackupArchive(archive.StagingPath); err != nil {
 		writeError(w, r, http.StatusBadRequest, "BACKUP_ARCHIVE_INVALID", "备份归档校验失败", nil)
+		return
+	}
+	target, err := uploadedTarget(dir, operations.BackupArchiveFilename)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "BACKUP_PATH_INVALID", "备份目录不可用", nil)
+		return
+	}
+	if err := os.Rename(archive.StagingPath, target); err != nil {
+		writeError(w, r, http.StatusInternalServerError, "BACKUP_WRITE_FAILED", "备份文件保存失败", nil)
 		return
 	}
 	now := time.Now().UTC()
 	op := domain.Operation{ID: uuid.New(), Type: "backup_create", TargetType: "backup", TargetID: &id, State: "queued", RequestID: requestIDFromContext(r.Context()), CreatedAt: now, UpdatedAt: now}
-	recordID, err := s.Store.CreateBackupRecord(r.Context(), map[string]any{"components": []string{"uploaded-archive"}, "source": "upload"}, "backups/"+id.String()+"/"+operations.BackupArchiveFilename, digest, true, &session.User.ID)
+	recordID, err := s.Store.CreateBackupRecord(r.Context(), map[string]any{"components": []string{"uploaded-archive"}, "source": "upload"}, "backups/"+id.String()+"/"+operations.BackupArchiveFilename, archive.SHA256, true, &session.User.ID)
 	if err != nil {
-		_ = os.RemoveAll(dir)
 		writeError(w, r, http.StatusInternalServerError, "BACKUP_RECORD_FAILED", "备份记录创建失败", nil)
 		return
 	}
+	removeDir = false
 	if err := s.Store.CompleteBackupRecord(r.Context(), recordID); err != nil {
-		_ = os.RemoveAll(dir)
 		writeError(w, r, http.StatusInternalServerError, "BACKUP_RECORD_FAILED", "备份记录登记失败", nil)
 		return
 	}
 	if err := s.Store.VerifyBackupRecord(r.Context(), recordID); err != nil {
-		_ = os.RemoveAll(dir)
 		writeError(w, r, http.StatusInternalServerError, "BACKUP_RECORD_FAILED", "备份校验登记失败", nil)
 		return
 	}
 	key := "backup-upload:" + op.RequestID + ":" + id.String()
-	inputMap := map[string]any{"backup_id": id.String(), "actor_id": session.User.ID, "confirm": true, "sha256": digest}
+	inputMap := map[string]any{"backup_id": id.String(), "actor_id": session.User.ID, "confirm": true, "sha256": archive.SHA256}
 	if err := s.Store.CreateOperationWithInput(r.Context(), op, key, &session.User.ID, inputMap); err != nil {
 		writeError(w, r, http.StatusConflict, "OPERATION_CREATE_FAILED", "恢复任务创建失败", nil)
 		return
 	}
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "backup.uploaded", "backup", &id, op.RequestID, "api", "succeeded", map[string]any{"sha256": digest, "size": header.Size})
-	writeJSON(w, http.StatusAccepted, map[string]any{"backup_id": id, "operation_id": op.ID, "sha256": digest})
-}
-
-func backupArchiveRoot(configured string) (string, error) {
-	root := filepath.Clean(configured)
-	if root == "." || root == string(filepath.Separator) || !strings.HasPrefix(root, "/var/lib/tunneldeck/") {
-		return "", errors.New("backup path is outside the restricted directory")
-	}
-	info, err := os.Stat(root)
-	if err != nil || !info.IsDir() {
-		return "", errors.New("backup directory is unavailable")
-	}
-	return root, nil
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "backup.uploaded", "backup", &id, op.RequestID, "api", "succeeded", map[string]any{"sha256": archive.SHA256, "size": archive.Size})
+	writeJSON(w, http.StatusAccepted, map[string]any{"backup_id": id, "operation_id": op.ID, "sha256": archive.SHA256})
 }

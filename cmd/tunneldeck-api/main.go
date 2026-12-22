@@ -14,6 +14,7 @@ import (
 	"ovpn-admin/internal/config"
 	"ovpn-admin/internal/hostnat"
 	"ovpn-admin/internal/httpapi"
+	"ovpn-admin/internal/leadership"
 	"ovpn-admin/internal/operations"
 	"ovpn-admin/internal/serverconf"
 	"ovpn-admin/internal/store"
@@ -31,26 +32,33 @@ func main() {
 		log.Fatal(err)
 	}
 	defer db.Close()
-	if err := db.Migrate(ctx, cfg.MigrationsPath); err != nil {
-		log.Fatal(err)
-	}
-	// Prime the global policy cache before any worker or request reads it.
-	if err := db.PrimeSystemSettings(ctx); err != nil {
+	// Migration, singleton bootstrap rows, and the policy cache must be serialized
+	// across API replicas. The advisory lock is held on a dedicated connection
+	// until every startup side effect has completed.
+	if err := leadership.WithExclusiveLock(ctx, db.DB, "api-startup", func() error {
+		if err := db.Migrate(ctx, cfg.MigrationsPath); err != nil {
+			return err
+		}
+		if err := db.PrimeSystemSettings(ctx); err != nil {
+			return err
+		}
+		if err := (&auth.Service{Store: db, Config: cfg}).Bootstrap(ctx); err != nil {
+			return err
+		}
+		if cfg.ServerConfPath != "" {
+			if values, err := serverconf.Parse(cfg.ServerConfPath); err != nil {
+				log.Printf("server config seed: parse %s failed: %v", cfg.ServerConfPath, err)
+			} else if seeded, err := db.SeedDefaultServerConfig(ctx, values); err != nil {
+				log.Printf("server config seed failed: %v", err)
+			} else if seeded {
+				log.Printf("server config: seeded initial revision from %s", cfg.ServerConfPath)
+			}
+		}
+		return nil
+	}); err != nil {
 		log.Fatal(err)
 	}
 	authService := &auth.Service{Store: db, Config: cfg}
-	if err := authService.Bootstrap(ctx); err != nil {
-		log.Fatal(err)
-	}
-	if cfg.ServerConfPath != "" {
-		if values, err := serverconf.Parse(cfg.ServerConfPath); err != nil {
-			log.Printf("server config seed: parse %s failed: %v", cfg.ServerConfPath, err)
-		} else if seeded, err := db.SeedDefaultServerConfig(ctx, values); err != nil {
-			log.Printf("server config seed failed: %v", err)
-		} else if seeded {
-			log.Printf("server config: seeded initial revision from %s", cfg.ServerConfPath)
-		}
-	}
 	agentClient := agentclient.Client{Network: "unix", Address: cfg.AgentSocket, Timeout: 15 * time.Second}
 	worker := operations.NewWorker(db, operations.AgentExecutor{Agent: agentClient, Store: db}, cfg.OperationPoll, cfg.OperationLease)
 	worker.Issuer = &operations.CertificateIssuer{Store: db, Agent: agentClient, Auth: authService}
@@ -64,14 +72,20 @@ func main() {
 	worker.ServiceRestart = &operations.ServiceRestartExecutor{Store: db, Agent: agentClient}
 	go worker.Run(ctx)
 	collector := &operations.Collector{Store: db, Agent: agentClient, Interval: 15 * time.Second}
-	go collector.Run(ctx)
 	alerter := &operations.Alerter{Store: db, Interval: 60 * time.Second}
-	go alerter.Run(ctx)
 	expiryWorker := &operations.ExpiryWorker{Store: db, Agent: agentClient, Interval: time.Minute}
-	go expiryWorker.Run(ctx)
 	retentionWorker := &operations.RetentionWorker{Store: db, Interval: time.Hour, BackupPath: cfg.BackupPath}
-	go retentionWorker.Run(ctx)
-	server := &http.Server{Addr: cfg.APIListen, Handler: httpapi.NewServer(cfg, db, agentClient).Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+	go func() {
+		if err := leadership.Elect(ctx, db.DB, "api-housekeeping", func(runCtx context.Context) {
+			go collector.Run(runCtx)
+			go alerter.Run(runCtx)
+			go expiryWorker.Run(runCtx)
+			retentionWorker.Run(runCtx)
+		}); err != nil && ctx.Err() == nil {
+			log.Printf("housekeeping leadership stopped: %v", err)
+		}
+	}()
+	server := &http.Server{Addr: cfg.APIListen, Handler: httpapi.NewServer(cfg, db, agentClient).Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
