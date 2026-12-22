@@ -83,13 +83,14 @@ TunnelDeck 本地账号与 OpenVPN 客户端证书是两套凭据。客户端 CN
 |---|---|
 | 工作台 | OpenVPN/代理/数据库状态及新鲜度、在线设备和人数、流量趋势、今日流量 Top 5 排行（用户/设备证书切换）、证书到期、未处理告警、异常任务、常用安全操作；告警与异常任务各显示最近更新的前 5 条，并通过“更多”进入对应业务列表，点击单条打开详情 |
 | 用户管理 | 本地账号、角色、有效期、临时账号、启停、密码重置、批量导入、备注及设备概览 |
-| 设备与证书 | 绑定用户的设备及独立设备、状态、系统信息、证书生命周期、设备 VPN 密码状态、路由策略、固定 IP、证书下载和连接概况 |
+| 设备与证书 | 绑定用户的设备及独立设备、状态、系统信息、证书生命周期、设备 VPN 密码状态、路由策略、固定 IP、证书下载和连接概况；含签发申请 Tab，挂载时加载待审批数量并支持 `?request=<id>` 深链直达审批抽屉 |
 | VPN 连接 | 实时会话、历史会话、断开指定设备、用户/设备/时间流量统计和排行 |
 | 网络管理 | 地址池视图、IP 分配与冲突、全局默认路由/DNS 与网段白名单、设备生效策略预览、受管转发/NAT 预览和应用 |
 | 服务配置 | 结构化参数、模板、配置版本/差异、预检、应用、回滚与重载/重启 |
-| 告警中心 | 告警等级、规则启停、历史、确认人/时间、解决说明和状态 |
+| 告警中心 | 告警等级、规则启停、历史、确认人/时间、解决说明和状态；侧栏 badge 仅统计未处理告警 |
 | 运维管理 | 服务和代理健康、受限日志、操作任务、备份/校验/恢复、预定义诊断 |
 | 回收站 | 已删除用户与设备的暂存、资料恢复、永久删除；位于“运维”分组 |
+| 通知中心 | 聚合待审批签发申请、未处理告警及需人工关注任务；支持按类型筛选、单条已读、全部已读，点击通知进入对应业务页面 |
 | 系统管理 | 管理账号角色、账号操作、全局策略、客户端安装包与外部链接、操作审计 |
 
 用户界面为独立「我的 VPN」门户：个人 VPN 状态、设备和本人连接历史、流量、证书有效期、设备改名、有效配置下载、经管理员发布的客户端安装包/外部链接、增加设备/重签申请、教程与 FAQ。普通用户看不到其他人的资料、管理菜单、服务日志、策略与运维操作。管理员在系统管理中维护安装包版本、平台、SHA-256 校验摘要和发布状态；上传文件保存在受限应用数据卷，外部链接要求 HTTPS，上传/改链/发布均写审计，未发布内容用户不可见。
@@ -118,6 +119,7 @@ TunnelDeck 本地账号与 OpenVPN 客户端证书是两套凭据。客户端 CN
 | 配置下载/客户端安装包 | 受审计下载任一有效设备配置；上传安装包、管理外部链接及发布状态 | 仅本人有效设备配置及已发布客户端来源 | 否 |
 | 服务、网络、NAT、日志、重启、备份 | 管理操作并审计 | 否 | 否 |
 | 告警、任务、审计 | 管理查询和处理 | 本人申请状态 | 否 |
+| 通知中心 | 查看和处理管理员聚合通知（申请/告警/任务） | 否 | 否 |
 
 用户自助新增设备或重签只创建申请。申请表包含密码方式、有效期、可选固定 VPN IP、访问网段、路由模式和 DNS；管理员审核可修改除密码配置外的全部字段，通过后运行同一签发任务。禁止普通用户调用签发、续期、吊销、IP、NAT、服务配置等管理 API。敏感管理员操作必须校验当前权限、记录审计、返回可追踪任务；服务控制和网络变更做影响预览与二次确认。
 
@@ -142,6 +144,7 @@ graph LR
   D --> VC[device_vpn_credentials]
   U --> OP[operations]
   OP --> OS[operation_steps]
+  U --> NR[notification_reads]
   U --> AUD[audit_events]
   U -.->|soft delete| TR[trash views]
   D -.->|soft delete| TR
@@ -181,6 +184,7 @@ graph LR
 | `alert_rules` | 唯一 code、启用状态、阈值/窗口、级别、对象范围、规则版本、更新时间/操作者 | 首期规则限于预定义类型；阈值按字段约束，不能配置任意表达式 |
 | `alerts` | rule_id FK、级别快照、指纹、首次/最近时间、计数、ack/resolve 人员和时间 | 同一故障指纹合并，保留历史与处理痕迹 |
 | `audit_events` | 操作者、动作、目标、request_id、来源、结果、脱敏摘要、时间 | 管理操作追加写；按策略归档/保留 |
+| `notification_reads` | user_id + notification_key 主键、read_at | 按用户记录已读通知；通知内容实时从 `device_requests` / `alerts` / `operations` 派生，不存通知事件副本 |
 | `backup_records` | 组件、生成/校验/恢复时间、文件摘要、加密状态、结果、操作者 | 不存备份密钥；只记录受限文件引用和校验元数据 |
 
 外键默认禁止级联物理删除用户/设备/证书历史；`019_recycle_bin.sql` 增加用户软删除与恢复字段、设备 `purged_at`，并为未完成永久删除的已删除对象建立部分索引。索引覆盖 username/state、设备 owner/state（`user_id IS NULL` 单独支持独立设备筛选）、证书 device/有效期/state、路由策略创建时间/摘要、池 subnet、活动 IP、会话设备与时间、活动告警、未完成任务和审计时间。日期/状态字段及策略模式加 CHECK 约束；跨文件生效状态以 operation 和代理读回为准。迁移脚本可重复检测版本，不自动吞掉异常。数据库权限按应用专用账号最小化。`TUNNELDECK_VPN_CREDENTIAL_SECRET` 用于初始密码、申请密码和一次性展示密文的 AES-GCM 加密，未配置时 API 启动失败。
@@ -306,7 +310,17 @@ Easy-RSA 是命令行 PKI 工具，不提供管理台所需的事务和跨文件
 
 告警含 code、level、fingerprint、首次/最近时间、次数、对象、脱敏详情、ack/resolve 操作者和备注。相同指纹在未解决期间合并，不丢历史；支持待确认、已确认、处理中、已解决、重新打开。数据库不可用时站内告警存储本身不可用；应用必须通过不依赖 PostgreSQL 的健康端点、进程日志和受控 Prometheus 指标暴露故障，由主机/现有监控负责发现。数据库恢复后写入故障时间窗告警并对账。首期只做站内通知；邮件/Webhook 暂不纳入首期。登录失败锁定参数和异常流量阈值仍待确定。
 
-### 10.2 日志、操作任务、备份与诊断
+### 10.2 通知中心
+
+管理员顶部铃铛和独立通知页聚合三类需要关注的业务状态，不额外建立通知事件表：
+
+- **待审批签发申请：**`device_requests.state = 'pending'`，key 为 `device_request:<id>`，点击跳转 `/admin/devices?request=<id>` 并打开审批抽屉。
+- **未处理告警：**`alerts.state IN ('open', 'reopened')`，key 为 `alert:<id>`，点击跳转 `/admin/alerts?id=<id>` 查看告警详情。
+- **需人工关注任务：**`operations.state IN ('failed', 'partially_failed', 'manual_recovery_required', 'rolled_back', 'rollback_running')`，key 为 `operation:<id>`，点击打开任务中心对应任务的 Drawer。
+
+通知按 `created_at` 倒序，列表和未读数实时由业务表派生；已读状态由 `notification_reads(user_id, notification_key)` 按用户记录。铃铛 badge 展示三类未读总数；侧栏“告警中心”badge 保持只统计未处理告警。通知中心页按全部/申请/告警/任务筛选，支持单条已读和全部已读；前端 60 秒轮询刷新。普通用户不访问通知中心。
+
+### 10.3 日志、操作任务、备份与诊断
 
 - **日志：**管理员按服务、级别、时间和文本筛选 OpenVPN 与代理近期日志；代理通过受限日志缓存/只读路径读取，限制查询范围、分页和行数。日志中脱敏私钥、密码、完整配置、session cookie、密钥材料；普通用户不能查看服务日志。OpenVPN management log cache 可读取的容量和权限须在版本上验证；长留存由宿主现有日志轮转/明确的只读日志卷解决。管理 API 不访问 Docker socket。
 - **服务监控：**展示 OpenVPN 版本/健康、管理接口、管理 API、控制代理、PostgreSQL、最后数据采集时间、磁盘/证书/CRL 基本健康；服务未知与服务停止区分。metrics endpoint 仅供受控监控网络并避免暴露用户敏感 label。
@@ -335,6 +349,7 @@ API 使用 `/api/v1`、JSON、统一分页/错误格式、request ID、服务端
 | IP/地址池 | `GET /network/pool`、`GET/PUT /devices/{id}/ip-allocation` | 管理员；固定 IP 与设备绑定，返回预览/operation；独立设备同样适用 |
 | NAT/服务配置 | `GET /network/nat`、`POST /network/nat/{action}`（校验/应用）、`GET /server/config/revisions`、`POST /server/config/{action}`（校验/应用/回滚） | 管理员；字段白名单、版本并发校验 |
 | 健康/告警/运维 | `GET /health`、`GET/PATCH /alerts`、`GET /logs`、`GET /operations/{id}`、`POST /server/restart` | 详细信息/运维仅管理员；重启返回任务 ID |
+| 通知中心 | `GET /notifications?limit=50`、`POST /notifications/read`（`{"key":"..."}` 或 `{"all":true}`） | 仅管理员；通知派生自申请/告警/任务，已读按用户存储；未读数为三类通知之和 |
 | 备份/诊断/审计 | `POST /backups`、`GET /backups/{id}/download`、`POST /backups/{id}/{action}`（校验/恢复）、`POST /backups/restore-upload`、`POST /diagnostics/{fixed-check}`、`GET /audit-events` | 管理员；下载加密归档，恢复强确认，诊断只能选预定义代码 |
 
 API 不提供任意命令、任意 OpenVPN 指令或任意文件 API。代理 RPC 同样版本化并限制操作枚举，例如 ReadHealth、ReadStatus、IssueCertificate、RenewCertificate、RevokeCertificate、GenerateAndPublishCRL、WriteCcd、ApplyConfigRevision、ApplyManagedNetworkRevision、DisconnectSession、ReadRecentLogs、RunPredefinedDiagnostic。RPC 校验主体、参数 schema、目标对象、超时和幂等键。
@@ -458,6 +473,7 @@ API 不提供任意命令、任意 OpenVPN 指令或任意文件 API。代理 RP
 - **设备 VPN 密码：**管理员查看未修改初始密码并写审计；管理员手动设置或自动生成新密码后旧密文清空、状态为 `changed`；用户使用当前密码、新密码和确认密码修改本人设备密码；修改或重置后 VPN 认证立即使用新密码；所有有效证书缺少可用凭据时拒绝连接；吊销、设备停用、账号到期自动禁用凭据。
 - **证书下载：**管理员和用户按归属下载当前有效证书；无权设备、已吊销证书、`config_ready=false`、凭据未就绪或策略/CCD 未应用时拒绝下载；下载响应 `no-store`，审计不含证书内容或密码。
 - **续期与轮换：**未过期证书按 `max(旧到期时间, 当前时间) + 续期天数` 累加；已过期证书从当前时间恢复为未来有效；回读真实 `not_after` 写库；续期保留 CN、私钥、密码、固定 IP 和当前路由策略版本；密钥轮换生成新 CN 和私钥，复用当前路由策略版本，默认沿用密码，明确重置时才替换。
+- **通知中心：**设备与证书页初次进入即显示正确待审批数量；申请深链打开审批抽屉；通知中心聚合三类状态、未读数与单条/全部已读一致；已读状态按用户隔离；不同业务状态变化后通知列表和 badge 能按派生规则更新。
 - **PKI：**在 Easy-RSA 3.2.5 专用副本验证无用户独立设备签发、签发时带策略版本、续期保留密钥、密钥轮换使用新密钥、部分步骤失败、重复请求、CRL 签名/时间/吊销 serial 核对、备份恢复及下载封禁。真实生产 CA 不作为测试环境。
 - **IP/CCD：**并行申请同一地址只有一方成功；越界/保留/冲突拒绝；固定 IP 与有效路由/DNS策略原子写入同一目标 CN，回读失败后 IP、策略版本和文件恢复一致；修改一个设备的策略不影响其他 CN；现有 CCD 只读盘点结果不会被误导入为有效分配。
 - **路由策略：**列表和详情显示“路由策略”；查看抽屉展示当前生效版本、模式、网段、DNS、DHCP 兼容、来源和生效时间以及版本历史；修改默认加载当前策略，预检通过后创建不可变版本；既有连接标记为待重连，不伪报即时生效。已有当前策略版本的设备在签发向导第 2 步只读复用该版本，同时提交策略正文时仍以版本内容为准；无版本设备首次签发可配置策略并冻结为首个版本；`failed` / `manual_recovery_required` 版本禁止复用，`pending` 可复用。
