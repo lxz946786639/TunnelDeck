@@ -39,7 +39,7 @@ OpenVPN fixture 使用 openvpn profile，并保持停用状态，直到阶段 0 
 - 缺失行为：API 启动失败；签发和审批入口在运行时也会拒绝缺少密钥的请求，避免生成证书后再写凭据失败。
 - 管理门户登录密码与设备 VPN 用户名密码是两套独立凭据，不能混用。
 
-`deploy/env.template` 和 `docker-compose.tunneldeck.yml` 已包含该变量。迁移包括 `004_device_vpn_credentials.sql`、`007_certificate_validity_password_delivery.sql`、`008_certificate_password_request_config.sql`、`009_request_credential_delivery_ciphertext.sql` 和 `019_recycle_bin.sql`。API 启动时自动执行尚未应用的 migration；数据库迁移失败时启动失败。
+`deploy/env.template` 和 `docker-compose.tunneldeck.yml` 已包含该变量。迁移包括 `004_device_vpn_credentials.sql`、`007_certificate_validity_password_delivery.sql`、`008_certificate_password_request_config.sql`、`009_request_credential_delivery_ciphertext.sql`、`011_notification_reads.sql` 和 `019_recycle_bin.sql`。API 启动时自动执行尚未应用的 migration；数据库迁移失败时启动失败。
 
 ## API 模式前端
 
@@ -77,6 +77,8 @@ OpenVPN fixture 使用 openvpn profile，并保持停用状态，直到阶段 0 
 **连接与流量**：活动/历史会话、流量统计、用户会话/流量（portal）、连接事件采集。
 
 **告警与运维**：告警列表/确认/解决、备份记录、日志查询（审计事件源）、诊断检查（agent/db/openvpn/pki/ccd）。
+
+**通知中心**：`GET /api/v1/notifications?limit=50`、`POST /api/v1/notifications/read`。仅管理员可访问；通知从 `device_requests`（pending）、`alerts`（open/reopened）、`operations`（failed/partially_failed/manual_recovery_required/rolled_back/rollback_running）实时派生，按用户写入 `notification_reads`。铃铛 badge 为三类未读总数，独立页面支持按类型筛选、单条已读和全部已读；侧栏告警 badge 仍只统计未处理告警。设备与证书页挂载即加载申请列表，支持 `?request=<id>` 深链打开审批抽屉。
 
 **客户端包**：包列表/创建/发布/撤回、事件记录。
 
