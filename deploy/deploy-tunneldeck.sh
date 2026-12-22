@@ -11,7 +11,7 @@
 #   ./deploy/deploy-tunneldeck.sh api --no-cache # 强制无缓存重建
 #   ./deploy/deploy-tunneldeck.sh status|logs|restart [服务...]
 #
-# 组件: api | agent | openvpn | postgres | all
+# 组件: api | agent | openvpn | postgres | hostguard | all
 set -euo pipefail
 
 DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -31,7 +31,7 @@ SERVICES=()
 
 for arg in "$@"; do
   case "$arg" in
-    api|agent|openvpn|postgres|all) SERVICES+=("$arg") ;;
+    api|agent|openvpn|postgres|hostguard|all) SERVICES+=("$arg") ;;
     --host-go) HOST_GO=true ;;
     --prebuilt) PREBUILT=true ;;
     --no-cache) NO_CACHE=true ;;
@@ -43,7 +43,7 @@ for arg in "$@"; do
       sed -n '2,16p' "${BASH_SOURCE[0]}"
       exit 0
       ;;
-    *) echo "未知参数: $arg（可用: api agent openvpn postgres all --host-go --no-cache status logs restart）"; exit 1 ;;
+    *) echo "未知参数: $arg（可用: api agent openvpn postgres hostguard all --host-go --no-cache status logs restart）"; exit 1 ;;
   esac
 done
 
@@ -54,14 +54,16 @@ if [ ${#SERVICES[@]} -eq 0 ] && [ -z "${CMD:-}" ]; then
   echo "  2) agent    VPN 控制代理"
   echo "  3) openvpn  OpenVPN 服务"
   echo "  4) postgres 数据库（一般不需要更新）"
-  echo "  5) all      全部"
+  echo "  5) hostguard 宿主机路由守护（随 agent 一并更新）"
+  echo "  6) all      全部"
   read -r -p "> " choice
   case "$choice" in
     *1*) SERVICES+=(api) ;;
     *2*) SERVICES+=(agent) ;;
     *3*) SERVICES+=(openvpn) ;;
     *4*) SERVICES+=(postgres) ;;
-    *5*) SERVICES+=(all) ;;
+    *5*) SERVICES+=(hostguard) ;;
+    *6*) SERVICES+=(all) ;;
     *) echo "未选择任何组件"; exit 0 ;;
   esac
 fi
@@ -71,7 +73,7 @@ expand_all() {
   local s
   for s in "${SERVICES[@]:-}"; do
     [ -z "$s" ] && continue
-    if [ "$s" = "all" ]; then out=(api agent openvpn); else out+=("$s"); fi
+    if [ "$s" = "all" ]; then out=(api agent openvpn hostguard); else out+=("$s"); fi
   done
   if [ ${#out[@]} -gt 0 ]; then SERVICES=("${out[@]}"); else SERVICES=(); fi
 }
@@ -88,7 +90,7 @@ sync_files() {
   repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
   if [ "$repo_root" != "$DEPLOY_DIR" ]; then
     echo "== 同步源文件到 $DEPLOY_DIR =="
-    for f in docker-compose.tunneldeck.yml Dockerfile.tunneldeck Dockerfile.tunneldeck-agent \
+    for f in docker-compose.tunneldeck.yml Dockerfile.tunneldeck Dockerfile.tunneldeck-agent Dockerfile.tunneldeck-hostguard \
              deploy/Dockerfile.tunneldeck-openvpn deploy/entrypoint.tunneldeck-openvpn.sh \
              deploy/Dockerfile.tunneldeck-netprobe deploy/netprobe.sh deploy/natprobe.sh; do
       [ -f "$repo_root/$f" ] && cp -f "$repo_root/$f" "$DEPLOY_DIR/$f"
@@ -193,6 +195,7 @@ EOF
 }
 
 build_agent() { sync_files; echo "== 构建 agent =="; $COMPOSE build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} tunneldeck-agent; }
+build_hostguard() { sync_files; echo "== 构建 hostguard =="; $COMPOSE build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} tunneldeck-hostguard; }
 build_netprobe() { sync_files; echo "== 构建 netprobe 采集器镜像 =="; $COMPOSE build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} tunneldeck-netprobe; }
 build_openvpn() { sync_files; echo "== 构建 openvpn =="; $COMPOSE build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} tunneldeck-openvpn; }
 
@@ -206,6 +209,7 @@ esac
 # ---- 构建 ----
 has api && build_api
 has agent && build_agent
+has hostguard && build_hostguard
 has openvpn && build_openvpn
 # netprobe 采集器镜像随 api 一并构建（API 通过 docker.sock 按需创建其容器）
 has api && build_netprobe
@@ -216,6 +220,7 @@ echo "== 重启所选服务 =="
 TARGETS=()
 has api && TARGETS+=(tunneldeck-api)
 has agent && TARGETS+=(tunneldeck-agent)
+has hostguard && TARGETS+=(tunneldeck-hostguard)
 has openvpn && TARGETS+=(tunneldeck-openvpn)
 if [ ${#TARGETS[@]} -gt 0 ]; then
   $COMPOSE up -d --force-recreate "${TARGETS[@]}"
