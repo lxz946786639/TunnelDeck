@@ -221,6 +221,11 @@ function Policies() {
     }
   };
 
+  const reset = () => {
+    if (original) setForm(formFrom(original));
+    setError("");
+  };
+
   const changed = form !== null && original !== null && editableKey(formToSettings(form)) !== editableKey(original);
 
   return (
@@ -274,7 +279,7 @@ function Policies() {
             </div>
           </Card>
           <Card>
-            <CardHeader title={<span className="flex items-center gap-2"><ShieldCheck size={18} className="text-warn" />保留与备份</span>} desc="0 表示禁用该类自动清理" extra={<Button size="sm" variant="primary" icon={<Save size={14} />} loading={saving} disabled={!changed} onClick={() => void save()}>保存</Button>} />
+            <CardHeader title={<span className="flex items-center gap-2"><ShieldCheck size={18} className="text-warn" />保留与备份</span>} desc="0 表示禁用该类自动清理" />
             <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
               <Field label="审计记录保留期限（天）" hint="0 禁用；1–3650">
                 <Input inputMode="numeric" value={form.audit_retention_days} onChange={(e) => set({ audit_retention_days: e.target.value })} />
@@ -304,6 +309,17 @@ function Policies() {
               </Field>
             </div>
           </Card>
+        </div>
+      )}
+      {form && !loading && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3">
+          <span className="text-xs text-ink-2">
+            {changed ? "有未保存的更改，保存后立即生效。" : "当前为已保存的配置。"}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" size="sm" disabled={!changed || saving} onClick={reset}>重置</Button>
+            <Button variant="primary" size="sm" icon={<Save size={14} />} loading={saving} disabled={!changed} onClick={() => void save()}>保存</Button>
+          </div>
         </div>
       )}
       {original && !loading && (
