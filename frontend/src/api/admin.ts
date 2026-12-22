@@ -5,6 +5,7 @@ import type {
   ApiUser,
   ApiDeviceRequest,
   ApiVpnCredential,
+  ApiTrashItem,
 } from "./types";
 import type { ApiOperation } from "./types";
 export type { ApiOperation } from "./types";
@@ -17,6 +18,14 @@ export const deleteDevice = (id: string) =>
   apiFetch<{ operation_id: string; operation: ApiOperation }>(`/devices/${id}`, {
     method: "DELETE",
   });
+export const deleteUser = (id: string) =>
+  apiFetch<{ operation_id: string; operation: ApiOperation }>("/users/" + id, { method: "DELETE" });
+export const listTrash = (signal?: AbortSignal) =>
+  apiFetch<{ items: ApiTrashItem[]; next_cursor?: string }>("/trash", { signal });
+export const restoreTrash = (type: "user" | "device", id: string) =>
+  apiFetch<{ ok: boolean }>("/trash/" + type + "/" + id + "/restore", { method: "POST" });
+export const purgeTrash = (type: "user" | "device", id: string) =>
+  apiFetch<{ ok: boolean }>("/trash/" + type + "/" + id, { method: "DELETE" });
 export const listAuditEvents = () =>
   apiFetch<{ items: ApiAuditEvent[]; next_cursor?: string }>("/audit-events");
 export const listOperations = (signal?: AbortSignal) =>

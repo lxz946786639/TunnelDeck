@@ -12,7 +12,20 @@ export type ApiUser = {
   must_change_password: boolean
   created_at: string
   updated_at: string
+  delete_pending?: boolean
 }
+
+export type ApiTrashItem = {
+  type: "user" | "device";
+  id: string;
+  name: string;
+  username?: string;
+  owner?: string;
+  deleted_at: string;
+  state: string;
+  certificate_state?: string;
+  device_count?: number;
+};
 
 export type ApiDeviceCertificateBrief = {
   id: string

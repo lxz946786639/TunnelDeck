@@ -35,6 +35,7 @@ export type Account = {
   status: AccountStatus;
   createdAt: string;
   note: string;
+  deletePending: boolean;
 };
 
 export type Asset = {
@@ -86,15 +87,9 @@ export const canRotate = (d: Asset) => canRenew(d);
 // 吊销：额外允许 revoking（重试卡住的吊销）。
 export const canRevoke = (d: Asset) =>
   !d.unissued && ["valid", "expiring", "expired", "revoking"].includes(d.certStatus);
-// 删除门禁：仅未签发、已过期、已吊销可删除；处理中状态禁止删除。
-export const canDelete = (d: Asset) => {
-  if (d.unissued) return true;
-  if (["expired", "revoked"].includes(d.certStatus)) return true;
-  if (["valid", "expiring"].includes(d.certStatus)) {
-    return !!d.notAfter && Date.parse(d.notAfter) <= Date.now();
-  }
-  return false;
-};
+// Deletion revokes active certificates asynchronously; issuance/revocation
+// operations must settle first.
+export const canDelete = (d: Asset) => !["pending", "issuing", "revoking", "failed"].includes(d.certStatus);
 
 function mapUser(user: ApiUser): Account {
   return {
@@ -107,6 +102,7 @@ function mapUser(user: ApiUser): Account {
     status: user.state as AccountStatus,
     createdAt: user.created_at,
     note: user.note,
+    deletePending: !!user.delete_pending,
   };
 }
 

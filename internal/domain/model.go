@@ -187,6 +187,8 @@ type User struct {
 	MustChangePassword bool         `json:"must_change_password"`
 	CreatedAt          time.Time    `json:"created_at"`
 	UpdatedAt          time.Time    `json:"updated_at"`
+	DeletedAt          *time.Time   `json:"deleted_at,omitempty"`
+	DeletePending      bool         `json:"delete_pending"`
 }
 
 // DeviceCertificateBrief is the latest certificate projection attached to

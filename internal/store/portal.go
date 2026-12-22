@@ -124,7 +124,9 @@ func (s *Store) UpdateDeviceRequestReview(ctx context.Context, req DeviceRequest
 			device_name = $4, platform = $5, reason = $6,
 			validity_days = $7, fixed_ip = $8, policy = $9,
 			coverage_exception_note = $10
-		WHERE id = $1 AND state = 'pending'`,
+		WHERE id = $1 AND state = 'pending'
+			AND user_id IN (SELECT id FROM users WHERE deleted_at IS NULL)
+			AND (device_id IS NULL OR device_id IN (SELECT id FROM devices WHERE deleted_at IS NULL))`,
 		req.ID, state, reviewerID, req.DeviceName, req.Platform, req.Reason,
 		req.ValidityDays, req.FixedIP, stringPolicy(req.Policy), req.CoverageExceptionNote)
 	if err != nil {
@@ -186,10 +188,10 @@ func (s *Store) ListDeviceRequests(ctx context.Context, userID *uuid.UUID, limit
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	query := `SELECT ` + deviceRequestColumns + ` FROM device_requests`
+	query := "SELECT " + deviceRequestColumns + " FROM device_requests WHERE user_id IN (SELECT id FROM users WHERE deleted_at IS NULL AND deleted_state IS NULL) AND (device_id IS NULL OR device_id IN (SELECT id FROM devices WHERE deleted_at IS NULL))"
 	args := make([]any, 0, 2)
 	if userID != nil {
-		query += ` WHERE user_id = $1`
+		query += " AND user_id = $1"
 		args = append(args, *userID)
 	}
 	query += ` ORDER BY created_at DESC, id DESC LIMIT $` + strconv.Itoa(len(args)+1)

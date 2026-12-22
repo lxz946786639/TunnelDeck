@@ -63,6 +63,8 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/users/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.userAction)))
 	protected.Handle("/api/v1/devices", requireRole(domain.RoleAdmin, http.HandlerFunc(s.devices)))
 	protected.Handle("/api/v1/devices/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.deviceAction)))
+	protected.Handle("/api/v1/trash", requireRole(domain.RoleAdmin, http.HandlerFunc(s.trash)))
+	protected.Handle("/api/v1/trash/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.trashAction)))
 	protected.Handle("/api/v1/certificates/issuance-preview", requireRole(domain.RoleAdmin, http.HandlerFunc(s.issuancePreview)))
 	protected.Handle("/api/v1/certificates/issue", requireRole(domain.RoleAdmin, http.HandlerFunc(s.certificateIssue)))
 	protected.Handle("/api/v1/network/defaults", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkDefaults)))
@@ -401,6 +403,25 @@ func (s *Server) userAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session, _ := sessionFromContext(r.Context())
+	if len(parts) == 1 && r.Method == http.MethodDelete {
+		s.deleteUser(w, r, target)
+		return
+	}
+	if target.DeletePending && action != "restore" {
+		writeError(w, r, http.StatusConflict, "USER_DELETE_PENDING", "删除任务尚未完成；请重试删除任务或在回收站恢复", nil)
+		return
+	}
+	if target.DeletePending && action == "restore" {
+		active, checkErr := s.Store.HasActiveUserDelete(r.Context(), id)
+		if checkErr != nil {
+			writeError(w, r, http.StatusInternalServerError, "USER_DELETE_CHECK_FAILED", "删除任务状态读取失败", nil)
+			return
+		}
+		if active {
+			writeError(w, r, http.StatusConflict, "USER_DELETE_PENDING", "删除任务仍在执行，完成或失败后再恢复账号", nil)
+			return
+		}
+	}
 	switch action {
 	case "disable":
 		if target.Role == domain.RoleAdmin && target.State != domain.AccountDisabled {
@@ -598,6 +619,15 @@ func (s *Server) deviceAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if len(parts) == 2 && (parts[1] == "disable" || parts[1] == "restore") {
+		if parts[1] == "restore" {
+			if err := s.checkActiveOperation(r, id); err != nil {
+				if writeActiveOperationConflictFromError(w, r, err) {
+					return
+				}
+				writeError(w, r, http.StatusInternalServerError, "DEVICE_OPERATION_CHECK_FAILED", "设备任务状态读取失败", nil)
+				return
+			}
+		}
 		state := domain.DeviceDisabled
 		if parts[1] == "restore" {
 			state = domain.DeviceActive
@@ -612,16 +642,13 @@ func (s *Server) deviceAction(w http.ResponseWriter, r *http.Request) {
 	writeError(w, r, 404, "NOT_FOUND", "接口不存在", nil)
 }
 
-// deleteDevice queues an asynchronous cleanup task only when the device no
-// longer has an active certificate or certificate operation. The worker hides
-// the device without revoking anything: administrators must clear the
-// certificate first.
+// deleteDevice immediately disables the device and queues PKI cleanup.
 func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	if _, err := s.Store.FindDevice(r.Context(), id); err != nil {
 		writeError(w, r, http.StatusNotFound, "DEVICE_NOT_FOUND", "设备不存在", nil)
 		return
 	}
-	if !s.verifyDeviceDeletable(w, r, id) {
+	if !s.verifyDeviceDeleteQueueable(w, r, id) {
 		return
 	}
 	session, ok := sessionFromContext(r.Context())
@@ -637,6 +664,10 @@ func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request, id uuid.UU
 	}
 	if existing, err := s.Store.FindOperationByIdempotencyKey(r.Context(), key); err == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"operation_id": existing.ID, "operation": existing, "replayed": true})
+		return
+	}
+	if err := s.Store.BeginDeviceDeletion(r.Context(), id); err != nil {
+		writeError(w, r, http.StatusInternalServerError, "DEVICE_DELETE_PREPARE_FAILED", "设备停用失败", nil)
 		return
 	}
 	input := map[string]any{"device_id": id, "actor_id": session.User.ID}

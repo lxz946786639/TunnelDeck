@@ -130,6 +130,16 @@ func (s *Store) ActiveVPNSessions(ctx context.Context, limit int) ([]VPNSession,
 	return s.scanSessions(rows)
 }
 
+func (s *Store) ActiveVPNSessionsByCommonName(ctx context.Context, commonName string) ([]VPNSession, error) {
+	query := "SELECT id, device_id, certificate_id, server_epoch, connection_id, common_name, COALESCE(source_ip::text, ''), COALESCE(vpn_ip::text, ''), started_at, ended_at, last_sampled_at, bytes_in, bytes_out, COALESCE(end_reason, ''), source, confidence FROM vpn_sessions WHERE ended_at IS NULL AND common_name=$1 ORDER BY started_at DESC"
+	rows, err := s.DB.QueryContext(ctx, query, commonName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return s.scanSessions(rows)
+}
+
 // HistoryVPNSessions returns ended sessions only. Active (not-yet-ended)
 // sessions are served separately by ActiveVPNSessions, so the two result
 // sets are disjoint and the client can concatenate them without duplication.

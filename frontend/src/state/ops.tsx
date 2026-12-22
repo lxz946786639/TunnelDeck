@@ -98,6 +98,7 @@ const operationLabels: Record<string, { title: string; category: string }> = {
   crl_publish: { title: "发布 CRL", category: "证书" },
   user_disable: { title: "停用账号", category: "账号" },
   user_restore: { title: "恢复账号", category: "账号" },
+  user_delete: { title: "删除用户", category: "账号" },
   server_config_apply: { title: "应用服务配置", category: "服务配置" },
   server_config_rollback: { title: "回滚服务配置", category: "服务配置" },
   network_apply: { title: "应用网络配置", category: "网络" },
