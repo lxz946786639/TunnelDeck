@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"ovpn-admin/internal/domain"
+	"ovpn-admin/internal/store"
 )
 
 func (s *Server) trafficSeries(w http.ResponseWriter, r *http.Request) {
@@ -51,16 +52,24 @@ func (s *Server) trafficRanks(w http.ResponseWriter, r *http.Request) {
 	if window == "" {
 		window = "day"
 	}
+	groupBy := store.TrafficRankGroup(strings.TrimSpace(r.URL.Query().Get("group_by")))
+	if groupBy == "" {
+		groupBy = store.TrafficRankByCertificate
+	}
+	if groupBy != store.TrafficRankByCertificate && groupBy != store.TrafficRankByUser {
+		writeError(w, r, http.StatusBadRequest, "TRAFFIC_GROUP_INVALID", "流量排行类型无效", nil)
+		return
+	}
 	limit := queryLimit(r)
 	if limit > 20 {
 		limit = 20
 	}
-	items, err := s.Store.TrafficRanks(r.Context(), window, limit)
+	items, err := s.Store.TrafficRanks(r.Context(), window, groupBy, limit)
 	if err != nil {
 		writeError(w, r, http.StatusBadRequest, "TRAFFIC_WINDOW_INVALID", "流量统计窗口无效", nil)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"window": window, "items": items, "next_cursor": nil})
+	writeJSON(w, http.StatusOK, map[string]any{"window": window, "group_by": groupBy, "items": items, "next_cursor": nil})
 }
 
 // myDeviceCertificates returns the safe certificate history for one owned

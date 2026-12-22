@@ -43,6 +43,8 @@ func (s *Store) UpsertVPNSession(ctx context.Context, session VPNSession) error 
 			source_ip, vpn_ip, started_at, last_sampled_at, bytes_in, bytes_out, source, confidence)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		ON CONFLICT (server_epoch, connection_id) DO UPDATE SET
+			device_id = COALESCE(vpn_sessions.device_id, EXCLUDED.device_id),
+			certificate_id = COALESCE(vpn_sessions.certificate_id, EXCLUDED.certificate_id),
 			last_sampled_at = EXCLUDED.last_sampled_at,
 			bytes_in = EXCLUDED.bytes_in,
 			bytes_out = EXCLUDED.bytes_out,
