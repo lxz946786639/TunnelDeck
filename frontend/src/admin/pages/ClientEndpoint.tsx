@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Save, Server } from "lucide-react";
 import { Banner } from "../../ds/feedback";
 import { useToast } from "../../ds/overlay";
-import { Button, Card, CardHeader, Field, Input, PageHeader } from "../../ds/primitives";
+import { Button, Card, CardHeader, Field, FormActionBar, Input, PageHeader } from "../../ds/primitives";
 import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import { getClientEndpoint, saveClientEndpoint, type ApiClientEndpoint } from "../../api/admin";
 
@@ -75,6 +75,14 @@ export default function ClientEndpointPage() {
       host.trim() !== endpoint.remote_host ||
       Number(port) !== endpoint.remote_port);
 
+  const reset = () => {
+    if (endpoint) {
+      setHost(endpoint.remote_host);
+      setPort(String(endpoint.remote_port));
+    }
+    setError("");
+  };
+
   return (
     <div className="space-y-4">
       <PageHeader title="客户端接入" desc="下载配置（.ovpn）中 remote 行的服务器地址与端口" />
@@ -94,18 +102,6 @@ export default function ClientEndpointPage() {
             </span>
           }
           desc="修改后立即生效：之后下载的配置使用新值，已下载文件不受影响"
-          extra={
-            <Button
-              size="sm"
-              variant="primary"
-              icon={<Save size={14} />}
-              loading={saving}
-              disabled={!changed}
-              onClick={() => void save()}
-            >
-              保存
-            </Button>
-          }
         />
         <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
           <Field label="服务器地址" hint="IP 或域名，写入 .ovpn 的 remote 行">
@@ -137,6 +133,17 @@ export default function ClientEndpointPage() {
           </div>
         ) : null}
       </Card>
+      {!loading && (
+        <FormActionBar
+          changed={changed}
+          saving={saving}
+          saveIcon={<Save size={14} />}
+          onSave={() => void save()}
+          onReset={reset}
+          savedHint="当前为已保存的接入地址。"
+          dirtyHint="有未保存的更改，保存后新的 .ovpn 配置将使用新地址。"
+        />
+      )}
       <Banner tone="neutral">
         该地址仅影响新生成的 .ovpn 配置内容；证书、路由策略与已签发设备不受影响。已下载到本地的
         .ovpn 文件仍保留下载时的地址，如需更新请重新下载。

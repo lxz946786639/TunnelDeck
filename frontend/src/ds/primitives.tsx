@@ -508,3 +508,50 @@ export function Tooltip({ content, children }: { content: ReactNode; children: R
     </span>
   );
 }
+
+/* ---------- FormActionBar（全局表单操作栏：左侧状态提示 + 右侧操作按钮） ---------- */
+export function FormActionBar({
+  changed,
+  saving = false,
+  onSave,
+  onReset,
+  saveLabel = "保存",
+  saveIcon,
+  savedHint = "当前为已保存的配置。",
+  dirtyHint = "有未保存的更改，保存后立即生效。",
+  extra,
+}: {
+  changed: boolean;
+  saving?: boolean;
+  onSave: () => void;
+  onReset?: () => void;
+  saveLabel?: string;
+  saveIcon?: ReactNode;
+  savedHint?: string;
+  dirtyHint?: string;
+  extra?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3">
+      <span className="text-xs text-ink-2">{changed ? dirtyHint : savedHint}</span>
+      <div className="flex items-center gap-2">
+        {extra}
+        {onReset && (
+          <Button variant="secondary" size="sm" disabled={!changed || saving} onClick={onReset}>
+            重置
+          </Button>
+        )}
+        <Button
+          variant="primary"
+          size="sm"
+          icon={saveIcon}
+          loading={saving}
+          disabled={!changed}
+          onClick={onSave}
+        >
+          {saveLabel}
+        </Button>
+      </div>
+    </div>
+  );
+}

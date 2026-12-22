@@ -7,6 +7,7 @@ import {
   Checkbox,
   DescList,
   Field,
+  FormActionBar,
   Input,
   PageHeader,
   Select,
@@ -76,6 +77,7 @@ export default function Network() {
   const { refreshDefaults, defaultsError } = useConfig();
   const toast = useToast();
   const [defaults, setDefaults] = useState<ApiNetworkDefaults>(blankDefaults());
+  const [savedDefaults, setSavedDefaults] = useState<ApiNetworkDefaults>(blankDefaults());
   const [loading, setLoading] = useState(true);
   const [pool, setPool] = useState<ApiPoolUsage | null>(null);
   const [nat, setNat] = useState<ApiNatStatus["nat"] | null>(null);
@@ -104,7 +106,9 @@ export default function Network() {
           return null;
         }),
       ]);
-      setDefaults(normalizeDefaults(defaultsResult?.defaults));
+      const normalized = normalizeDefaults(defaultsResult?.defaults);
+      setDefaults(normalized);
+      setSavedDefaults(normalized);
       setPool(poolResult?.pool ?? null);
       setNat(natResult?.nat ?? null);
     } catch (cause) {
@@ -137,6 +141,12 @@ export default function Network() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const changed = JSON.stringify(defaults) !== JSON.stringify(savedDefaults);
+  const reset = () => {
+    setDefaults(savedDefaults);
+    setError("");
   };
 
   const doApply = async () => {
@@ -471,11 +481,16 @@ export default function Network() {
           )}
         </Card>
       </div>
-      <div className="flex justify-end">
-        <Button variant="primary" icon={<Save size={15} />} loading={busy} onClick={() => void save()}>
-          保存默认值
-        </Button>
-      </div>
+      <FormActionBar
+        changed={changed}
+        saving={busy}
+        saveIcon={<Save size={14} />}
+        saveLabel="保存默认值"
+        onSave={() => void save()}
+        onReset={reset}
+        savedHint="当前为已保存的网络默认值。"
+        dirtyHint="有未保存的更改，保存后新签发设备将使用新默认值。"
+      />
       <ConfirmDialog
         open={applyOpen}
         spec={{

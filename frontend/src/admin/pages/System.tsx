@@ -7,6 +7,7 @@ import {
   Card,
   CardHeader,
   Field,
+  FormActionBar,
   Input,
   PageHeader,
   Select,
@@ -312,15 +313,13 @@ function Policies() {
         </div>
       )}
       {form && !loading && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3">
-          <span className="text-xs text-ink-2">
-            {changed ? "有未保存的更改，保存后立即生效。" : "当前为已保存的配置。"}
-          </span>
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" size="sm" disabled={!changed || saving} onClick={reset}>重置</Button>
-            <Button variant="primary" size="sm" icon={<Save size={14} />} loading={saving} disabled={!changed} onClick={() => void save()}>保存</Button>
-          </div>
-        </div>
+        <FormActionBar
+          changed={changed}
+          saving={saving}
+          saveIcon={<Save size={14} />}
+          onSave={() => void save()}
+          onReset={reset}
+        />
       )}
       {original && !loading && (
         <p className="text-xs text-ink-2">
