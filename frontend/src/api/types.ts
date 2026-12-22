@@ -274,9 +274,9 @@ export type ApiTrafficPoint = {
 }
 
 export type ApiTrafficRank = {
-  device_id?: string
-  device_name?: string
-  common_name: string
+  key: string
+  label: string
+  subtitle?: string
   bytes_in: number
   bytes_out: number
   sessions: number

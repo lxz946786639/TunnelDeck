@@ -10,6 +10,7 @@ import { Tag, OpStatusTag, opStatusMeta } from "../../ds/status";
 import { StepBar } from "../../ds/task";
 import { changeLock, useOps } from "../../state/ops";
 import { fmtDateTime, TZ_LABEL, requestFailureMessage } from "../../lib/format";
+import { useRouter } from "../../lib/router";
 import { useInventory } from "../Inventory";
 import { listLogs, runDiagnostic } from "../../api/admin";
 import Backups, { MaintenanceAction } from "./Maintenance";
@@ -290,10 +291,11 @@ function Diagnostics() {
 }
 
 export default function Operations() {
+  const { path } = useRouter();
   const { sample, stale } = useInventory();
   const { openOp } = useOps();
   const [tab, set] = useState<"服务健康" | "服务日志" | "操作任务" | "备份与恢复" | "只读诊断">(
-    "服务健康",
+    () => (new URLSearchParams(path.split("?")[1] ?? "").get("tab") === "tasks" ? "操作任务" : "服务健康"),
   );
   const [restart, show] = useState(false);
   const lock = changeLock(useOps().ops);

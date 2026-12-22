@@ -2,6 +2,7 @@ package operations
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,13 +55,14 @@ func (c *Collector) collect(ctx context.Context) error {
 		return err
 	}
 	for _, session := range snapshot.Sessions {
-		deviceID, err := c.deviceIDForCN(ctx, session.CommonName)
+		certificateID, deviceID, err := c.certificateIDsForCN(ctx, session.CommonName)
 		if err != nil {
 			return err
 		}
 		record := store.VPNSession{
 			ID:            uuid.New(),
 			DeviceID:      deviceID,
+			CertificateID: certificateID,
 			ServerEpoch:   snapshot.Epoch,
 			ConnectionID:  itoa(session.CID),
 			CommonName:    session.CommonName,
@@ -90,12 +92,15 @@ func (c *Collector) collect(ctx context.Context) error {
 	return nil
 }
 
-func (c *Collector) deviceIDForCN(ctx context.Context, cn string) (*uuid.UUID, error) {
+func (c *Collector) certificateIDsForCN(ctx context.Context, cn string) (*uuid.UUID, *uuid.UUID, error) {
 	cert, err := c.Store.FindCertificateByCN(ctx, cn)
-	if err != nil {
-		return nil, nil
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, nil
 	}
-	return &cert.DeviceID, nil
+	if err != nil {
+		return nil, nil, err
+	}
+	return &cert.ID, &cert.DeviceID, nil
 }
 
 type snapshotPayload struct {

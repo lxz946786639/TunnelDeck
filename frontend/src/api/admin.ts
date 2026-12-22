@@ -363,9 +363,9 @@ export const trafficSeries = (window = "day") =>
   apiFetch<{ window: string; items: ApiTrafficPoint[]; unit: string }>(
     "/traffic/series?window=" + window,
   );
-export const trafficRanks = (window = "day") =>
-  apiFetch<{ window: string; items: ApiTrafficRank[]; next_cursor?: string }>(
-    "/traffic/ranks?window=" + window,
+export const trafficRanks = (window = "day", groupBy: "certificate" | "user" = "certificate", limit = 5) =>
+  apiFetch<{ window: string; group_by: "certificate" | "user"; items: ApiTrafficRank[]; next_cursor?: string }>(
+    "/traffic/ranks?" + new URLSearchParams({ window, group_by: groupBy, limit: String(limit) }),
   );
 
 export const listLogs = (source = "openvpn", limit = 200, after = "") => {

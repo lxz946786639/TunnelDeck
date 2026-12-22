@@ -19,24 +19,40 @@ import { LoadingBlock, EmptyState, ErrorState } from "../../ds/feedback";
 import { Drawer } from "../../ds/overlay";
 import { useConfig } from "../ConfigStore";
 import { trafficSummary, trafficSeries, trafficRanks, listOperations } from "../../api/admin";
-import { fmtDateTime, fmtExactBytes, fmtRelative, TZ_LABEL, requestFailureMessage } from "../../lib/format";
+import { fmtBytes, fmtDateTime, fmtExactBytes, fmtRelative, TZ_LABEL, requestFailureMessage } from "../../lib/format";
 import { useRouter, Link } from "../../lib/router";
 import { useOps } from "../../state/ops";
 import { useInventory } from "../Inventory";
-import type { ApiAlert, ApiTrafficPoint, ApiTrafficRank, ApiTrafficSummary } from "../../api/types";
+import type { ApiTrafficPoint, ApiTrafficRank, ApiTrafficSummary } from "../../api/types";
 
 type Window = "day" | "week" | "month";
+type RankMode = "certificate" | "user";
 
-function Traffic({ sample }: { sample: string }) {
+const hourLabel = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+const dayLabel = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+function Traffic({ refreshKey }: { refreshKey: number }) {
   const [range, setRange] = useState<Window>("day");
   const [hover, setHover] = useState<number | null>(null);
   const [points, setPoints] = useState<ApiTrafficPoint[] | null>(null);
   const [summary, setSummary] = useState<ApiTrafficSummary | null>(null);
   const [error, setError] = useState("");
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     let alive = true;
     setError("");
+    setPoints(null);
+    setSummary(null);
     Promise.all([trafficSeries(range), trafficSummary(range)])
       .then(([series, sum]) => {
         if (!alive) return;
@@ -49,17 +65,15 @@ function Traffic({ sample }: { sample: string }) {
     return () => {
       alive = false;
     };
-  }, [range]);
+  }, [range, refreshKey, retryKey]);
 
   const data = points ?? [];
   const max = Math.max(1, ...data.map((d) => Math.max(d.bytes_in, d.bytes_out)));
   const series = ["bytes_in", "bytes_out"] as const;
   const colors = ["#2862df", "#72b9ed"];
-  const x = (i: number) => (data.length <= 1 ? 0 : (i * 600) / (data.length - 1));
-  const label = (at: string) => {
-    const d = new Date(at);
-    return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
-  };
+  const x = (i: number) => (data.length <= 1 ? 300 : (i * 600) / (data.length - 1));
+  const label = (at: string) => (range === "day" ? hourLabel : dayLabel).format(new Date(at));
+  const hasTraffic = !!summary && (summary.bytes_in > 0 || summary.bytes_out > 0);
   return (
     <Card className="min-w-0 lg:col-span-2">
       <CardHeader
@@ -81,9 +95,11 @@ function Traffic({ sample }: { sample: string }) {
       />
       <div className="px-5 py-4">
         {error ? (
-          <EmptyState title="流量数据不可用" desc={error} />
+          <ErrorState title="流量数据不可用" desc={error} onRetry={() => setRetryKey((key) => key + 1)} />
         ) : points === null ? (
           <LoadingBlock rows={5} />
+        ) : !hasTraffic ? (
+          <EmptyState compact title="该时段暂无流量数据" desc="统计范围按北京时间自然日、自然周或自然月计算。" />
         ) : (
           <>
             <div className="mb-5 flex flex-wrap gap-5 text-sm">
@@ -115,7 +131,7 @@ function Traffic({ sample }: { sample: string }) {
                   style={{ top: ((3 - v) * 100) / 3 + "%" }}
                 >
                   <span className="absolute -left-12 -top-2.5 text-xs text-ink-3">
-                    {Math.round((max * v) / 3 / 1024 ** 2)} MiB
+                    {fmtBytes((max * v) / 3)}
                   </span>
                 </div>
               ))}
@@ -147,6 +163,9 @@ function Traffic({ sample }: { sample: string }) {
                         strokeWidth="2.4"
                         vectorEffect="non-scaling-stroke"
                       />
+                      {data.length === 1 && (
+                        <circle cx={x(0)} cy={160 - (160 * data[0][s]) / max} r="3" fill={colors[k]} />
+                      )}
                     </g>
                   );
                 })}
@@ -185,6 +204,7 @@ function Traffic({ sample }: { sample: string }) {
                   <span key={d.at}>{label(d.at)}</span>
                 ))}
             </div>
+            <p className="mt-3 text-xs text-ink-3">{TZ_LABEL} · {range === "day" ? "按小时汇总" : "按自然日汇总"}</p>
           </>
         )}
       </div>
@@ -199,13 +219,33 @@ export default function Dashboard() {
   const [panel, setPanel] = useState("");
   const { alerts, alertsLoading, alertsError, refreshAlerts } = useConfig();
   const [ranks, setRanks] = useState<ApiTrafficRank[]>([]);
+  const [rankMode, setRankMode] = useState<RankMode>("certificate");
+  const [rankLoading, setRankLoading] = useState(true);
+  const [rankError, setRankError] = useState("");
+  const [refreshKey, setRefreshKey] = useState(0);
   const [maintenance, setMaintenance] = useState<string>("");
 
   useEffect(() => {
-    trafficRanks("day")
-      .then((result) => setRanks(result.items))
-      .catch(() => setRanks([]));
-  }, []);
+    let alive = true;
+    setRankLoading(true);
+    setRankError("");
+    trafficRanks("day", rankMode, 5)
+      .then((result) => {
+        if (alive) setRanks(result.items);
+      })
+      .catch((cause) => {
+        if (alive) {
+          setRanks([]);
+          setRankError(requestFailureMessage(cause, "流量排行读取失败"));
+        }
+      })
+      .finally(() => {
+        if (alive) setRankLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [rankMode, refreshKey]);
 
   useEffect(() => {
     listOperations()
@@ -220,10 +260,12 @@ export default function Dashboard() {
   const due = devices.filter(
     (d) => !d.unissued && d.notAfter && Date.parse(d.notAfter) <= Date.now() + 30 * 86400000,
   );
-  const open = alerts.filter((a) => ["open", "reopened"].includes(a.state));
-  const failed = ops.filter((o) =>
-    ["failed", "partially_failed", "manual_recovery_required"].includes(o.status),
-  );
+  const open = alerts
+    .filter((a) => ["open", "reopened"].includes(a.state))
+    .sort((a, b) => Date.parse(b.last_seen_at) - Date.parse(a.last_seen_at));
+  const failed = ops
+    .filter((o) => ["failed", "partially_failed", "manual_recovery_required"].includes(o.status))
+    .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   const cards = [
     { label: "在线设备", n: stale ? "未知" : live.length, icon: MonitorSmartphone },
     { label: "在线用户", n: stale ? "未知" : new Set(live.map((d) => d.userId)).size, icon: Users },
@@ -266,6 +308,7 @@ export default function Dashboard() {
               onClick={() => {
                 void refresh();
                 void refreshAlerts();
+                setRefreshKey((key) => key + 1);
               }}
             >
               刷新
@@ -322,20 +365,45 @@ export default function Dashboard() {
           ))}
         </div>
         <div className="grid gap-4 lg:grid-cols-3">
-          <Traffic sample={sample} />
+          <Traffic refreshKey={refreshKey} />
           <Card>
-            <CardHeader title="流量排行 · 今日 Top 5" />
+            <CardHeader
+              title="流量排行 · 今日 Top 5"
+              extra={
+                <Segmented
+                  value={rankMode}
+                  onChange={setRankMode}
+                  options={[
+                    { key: "user", label: "用户" },
+                    { key: "certificate", label: "设备证书" },
+                  ]}
+                />
+              }
+            />
             <div className="divide-y divide-line px-4">
-              {ranks.length === 0 ? (
+              {rankLoading ? (
+                <div className="py-4">
+                  <LoadingBlock rows={3} />
+                </div>
+              ) : rankError ? (
+                <ErrorState
+                  compact
+                  title="流量排行读取失败"
+                  desc={rankError}
+                  onRetry={() => setRefreshKey((key) => key + 1)}
+                />
+              ) : ranks.length === 0 ? (
                 <div className="py-4">
                   <EmptyState compact title="暂无流量数据" />
                 </div>
               ) : (
                 ranks.map((r) => (
-                  <div key={r.common_name} className="flex items-center gap-3 py-3 text-sm">
+                  <div key={r.key} className="flex items-center gap-3 py-3 text-sm">
                     <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium">{r.device_name || r.common_name}</p>
-                      <p className="truncate text-xs text-ink-3">{r.common_name}</p>
+                      <p className="truncate font-medium">{r.label}</p>
+                      {r.subtitle && r.subtitle !== r.label && (
+                        <p className="truncate text-xs text-ink-3">{r.subtitle}</p>
+                      )}
                     </div>
                     <span className="whitespace-nowrap text-xs text-ink-2">
                       ↓ <Bytes value={r.bytes_in} /> · ↑ <Bytes value={r.bytes_out} />
@@ -352,18 +420,28 @@ export default function Dashboard() {
               title="未处理告警"
               extra={
                 <Button variant="link" onClick={() => navigate("/admin/alerts")}>
-                  查看全部
+                  更多
                 </Button>
               }
             />
             <div className="divide-y divide-line">
-              {alertsList.length ? alertsList : <EmptyState compact title="暂无未处理告警" />}
+              {alertsList.length ? alertsList.slice(0, 5) : <EmptyState compact title="暂无未处理告警" />}
             </div>
           </Card>
           <Card>
-            <CardHeader title="异常任务" extra={<Tag>{failed.length} 项</Tag>} />
+            <CardHeader
+              title="异常任务"
+              extra={
+                <div className="flex items-center gap-2">
+                  <Tag>{failed.length} 项</Tag>
+                  <Button variant="link" onClick={() => navigate("/admin/ops?tab=tasks")}>
+                    更多
+                  </Button>
+                </div>
+              }
+            />
             <div className="divide-y divide-line">
-              {failed.map((o) => (
+              {failed.slice(0, 5).map((o) => (
                 <button
                   key={o.id}
                   className="flex w-full items-center justify-between gap-2 p-4 text-left text-sm hover:bg-subtle"
