@@ -56,6 +56,18 @@ type Config struct {
 	ClientProfileProtocol string
 	ClientProfileCipher   string
 	ClientProfileTopology string
+	// HostRoute* configure the agent's host-route guardian, a background
+	// loop that keeps the host route for the OpenVPN subnet pointed at the
+	// openvpn container's current bridge IP. Docker reassigns container IPs
+	// whenever a container is recreated, which silently orphans the route
+	// installed by the NAT applier and breaks all VPN-to-LAN return traffic.
+	// Enabled defaults to true; set TUNNELDECK_HOST_ROUTE_GUARDIAN=false to
+	// disable it. Container/network/subnet defaults match natprobe.sh.
+	HostRouteGuardian  bool
+	HostRouteContainer string
+	HostRouteNetwork   string
+	HostRouteSubnet    string
+	HostRouteInterval  time.Duration
 }
 
 func Load() (Config, error) {
@@ -114,6 +126,11 @@ func load() Config {
 		ClientProfileProtocol: env("TUNNELDECK_CLIENT_PROFILE_PROTOCOL", ""),
 		ClientProfileCipher:   env("TUNNELDECK_CLIENT_PROFILE_CIPHER", ""),
 		ClientProfileTopology: env("TUNNELDECK_CLIENT_PROFILE_TOPOLOGY", ""),
+		HostRouteGuardian:     envBool("TUNNELDECK_HOST_ROUTE_GUARDIAN", true),
+		HostRouteContainer:    env("TUNNELDECK_HOST_ROUTE_CONTAINER", "tunneldeck-openvpn"),
+		HostRouteNetwork:      env("TUNNELDECK_HOST_ROUTE_NETWORK", "tunneldeck_default"),
+		HostRouteSubnet:       env("TUNNELDECK_HOST_ROUTE_SUBNET", ""),
+		HostRouteInterval:     envDuration("TUNNELDECK_HOST_ROUTE_INTERVAL", 15*time.Second),
 	}
 	return c
 }
