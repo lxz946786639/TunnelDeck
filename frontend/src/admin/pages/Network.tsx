@@ -250,89 +250,29 @@ export default function Network() {
             desc="签发时“继承服务端默认”的来源；修改默认值不会回写已签发证书。"
           />
           <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
-            <Field label="默认路由模式" hint="全流量模式会下发 redirect-gateway，指定网段模式只推送下方业务网段">
-              <Select
-                value={defaults.mode}
-                onChange={(e) => {
-                  const nextMode = e.target.value === "split_tunnel" ? "split_tunnel" : "full_tunnel";
-                  setDefaults({
-                    ...defaults,
-                    mode: nextMode,
-                    // full_tunnel 不下发指定网段；切回 split_tunnel 时由管理员重新勾选。
-                    default_routes: nextMode === "split_tunnel" ? defaults.default_routes : [],
-                  });
-                }}
-              >
-                <option value="full_tunnel">转发全部 IPv4 流量</option>
-                <option value="split_tunnel">仅转发指定网段</option>
-              </Select>
-            </Field>
-            <Field label="默认 DNS（每行一个）">
-              <textarea
-                aria-label="默认 DNS（每行一个）"
-                className="min-h-16 w-full rounded-md border border-line-strong bg-surface px-2.5 py-2 font-mono text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
-                value={defaults.dns_servers.join("\n")}
-                onChange={(e) => setDefaults({ ...defaults, dns_servers: cidrList(e.target.value) })}
-              />
-              <div className="mt-1">
-                <Button
-                  size="sm"
-                  icon={<Radar size={14} />}
-                  loading={dnsBusy}
-                  onClick={() => void fillDnsFromProbe()}
+            <div className="flex min-w-0 flex-col gap-4">
+              <Field label="默认路由模式" hint="全流量模式会下发 redirect-gateway，指定网段模式只推送下方业务网段">
+                <Select
+                  value={defaults.mode}
+                  onChange={(e) => {
+                    const nextMode = e.target.value === "split_tunnel" ? "split_tunnel" : "full_tunnel";
+                    setDefaults({
+                      ...defaults,
+                      mode: nextMode,
+                      // full_tunnel 不下发指定网段；切回 split_tunnel 时由管理员重新勾选。
+                      default_routes: nextMode === "split_tunnel" ? defaults.default_routes : [],
+                    });
+                  }}
                 >
-                  自动获取并填入DNS
-                </Button>
-                {dnsError && <p className="mt-1 text-xs text-bad">{dnsError}</p>}
-              </div>
-            </Field>
-            <Field
-              label="批准路由范围"
-              hint="批准范围来自“服务配置 → 路由信息”；勾选的网段将作为批准范围保存，配置后证书级策略只允许选择此范围内的网段"
-            >
-              <div className="max-h-48 space-y-1 overflow-auto rounded-md border border-line-strong bg-surface px-2.5 py-2">
-                {serverRoutesLoading ? (
-                  <div className="text-sm text-ink-2">路由信息读取中…</div>
-                ) : serverRoutesError ? (
-                  <div className="flex flex-wrap items-center gap-2 text-sm text-bad">
-                    <span>{serverRoutesError}</span>
-                    <Button size="sm" variant="ghost" onClick={() => void refreshServerRoutes()}>
-                      重试
-                    </Button>
-                  </div>
-                ) : serverRoutes.length === 0 ? (
-                  <div className="text-sm text-ink-2">
-                    路由表为空，请先到“服务配置”页的路由信息中添加或导入路由。
-                  </div>
-                ) : (
-                  serverRoutes.map((route) => {
-                    const cidr = route.cidr;
-                    const checked = defaults.allowed_routes.includes(cidr);
-                    return (
-                      <Checkbox
-                        key={route.id}
-                        checked={checked}
-                        onChange={(v) =>
-                          setDefaults({
-                            ...defaults,
-                            allowed_routes: checked
-                              ? defaults.allowed_routes.filter((item) => item !== cidr)
-                              : [...defaults.allowed_routes, cidr],
-                          })
-                        }
-                        label={<span className="font-mono text-sm">{cidr}</span>}
-                      />
-                    );
-                  })
-                )}
-              </div>
-            </Field>
-            {defaults.mode === "split_tunnel" && (
+                  <option value="full_tunnel">转发全部 IPv4 流量</option>
+                  <option value="split_tunnel">仅转发指定网段</option>
+                </Select>
+              </Field>
               <Field
-                label="默认推送网段"
-                hint="仅转发指定网段模式下，签发时默认推送给客户端的网段；从批准范围内勾选，未勾选的网段不会随默认值下发"
+                label="批准路由范围"
+                hint="批准范围来自“服务配置 → 路由信息”；勾选的网段将作为批准范围保存，配置后证书级策略只允许选择此范围内的网段"
               >
-                <div className="max-h-48 space-y-1 overflow-auto rounded-md border border-line-strong bg-surface px-2.5 py-2">
+                <div className="flex max-h-48 flex-col gap-1.5 overflow-auto rounded-md border border-line-strong bg-surface px-2.5 py-2">
                   {serverRoutesLoading ? (
                     <div className="text-sm text-ink-2">路由信息读取中…</div>
                   ) : serverRoutesError ? (
@@ -342,20 +282,14 @@ export default function Network() {
                         重试
                       </Button>
                     </div>
-                  ) : (() => {
-                    const candidates = serverRoutes.filter((route) =>
-                      defaults.allowed_routes.includes(route.cidr),
-                    );
-                    if (candidates.length === 0) {
-                      return (
-                        <div className="text-sm text-ink-2">
-                          批准范围为空，请先勾选批准路由范围后再选择默认推送网段。
-                        </div>
-                      );
-                    }
-                    return candidates.map((route) => {
+                  ) : serverRoutes.length === 0 ? (
+                    <div className="text-sm text-ink-2">
+                      路由表为空，请先到“服务配置”页的路由信息中添加或导入路由。
+                    </div>
+                  ) : (
+                    serverRoutes.map((route) => {
                       const cidr = route.cidr;
-                      const checked = defaults.default_routes.includes(cidr);
+                      const checked = defaults.allowed_routes.includes(cidr);
                       return (
                         <Checkbox
                           key={route.id}
@@ -363,26 +297,96 @@ export default function Network() {
                           onChange={(v) =>
                             setDefaults({
                               ...defaults,
-                              default_routes: checked
-                                ? defaults.default_routes.filter((item) => item !== cidr)
-                                : [...defaults.default_routes, cidr],
+                              allowed_routes: checked
+                                ? defaults.allowed_routes.filter((item) => item !== cidr)
+                                : [...defaults.allowed_routes, cidr],
                             })
                           }
                           label={<span className="font-mono text-sm">{cidr}</span>}
                         />
                       );
-                    });
-                  })()}
+                    })
+                  )}
                 </div>
               </Field>
-            )}
-            <Field label="批准 DNS 范围（每行一个）" hint="留空表示不限制；配置后严格校验 DNS 是否在此范围内">
-              <textarea
-                className="min-h-16 w-full rounded-md border border-line-strong bg-surface px-2.5 py-2 font-mono text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
-                value={defaults.allowed_dns.join("\n")}
-                onChange={(e) => setDefaults({ ...defaults, allowed_dns: cidrList(e.target.value) })}
-              />
-            </Field>
+              {defaults.mode === "split_tunnel" && (
+                <Field
+                  label="默认推送网段"
+                  hint="仅转发指定网段模式下，签发时默认推送给客户端的网段；从批准范围内勾选，未勾选的网段不会随默认值下发"
+                >
+                  <div className="flex max-h-48 flex-col gap-1.5 overflow-auto rounded-md border border-line-strong bg-surface px-2.5 py-2">
+                    {serverRoutesLoading ? (
+                      <div className="text-sm text-ink-2">路由信息读取中…</div>
+                    ) : serverRoutesError ? (
+                      <div className="flex flex-wrap items-center gap-2 text-sm text-bad">
+                        <span>{serverRoutesError}</span>
+                        <Button size="sm" variant="ghost" onClick={() => void refreshServerRoutes()}>
+                          重试
+                        </Button>
+                      </div>
+                    ) : (() => {
+                      const candidates = serverRoutes.filter((route) =>
+                        defaults.allowed_routes.includes(route.cidr),
+                      );
+                      if (candidates.length === 0) {
+                        return (
+                          <div className="text-sm text-ink-2">
+                            批准范围为空，请先勾选批准路由范围后再选择默认推送网段。
+                          </div>
+                        );
+                      }
+                      return candidates.map((route) => {
+                        const cidr = route.cidr;
+                        const checked = defaults.default_routes.includes(cidr);
+                        return (
+                          <Checkbox
+                            key={route.id}
+                            checked={checked}
+                            onChange={(v) =>
+                              setDefaults({
+                                ...defaults,
+                                default_routes: checked
+                                  ? defaults.default_routes.filter((item) => item !== cidr)
+                                  : [...defaults.default_routes, cidr],
+                              })
+                            }
+                            label={<span className="font-mono text-sm">{cidr}</span>}
+                          />
+                        );
+                      });
+                    })()}
+                  </div>
+                </Field>
+              )}
+            </div>
+            <div className="flex min-w-0 flex-col gap-4">
+              <Field label="默认 DNS（每行一个）">
+                <textarea
+                  aria-label="默认 DNS（每行一个）"
+                  className="min-h-16 w-full rounded-md border border-line-strong bg-surface px-2.5 py-2 font-mono text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
+                  value={defaults.dns_servers.join("\n")}
+                  onChange={(e) => setDefaults({ ...defaults, dns_servers: cidrList(e.target.value) })}
+                />
+                <div className="mt-1">
+                  <Button
+                    size="sm"
+                    icon={<Radar size={14} />}
+                    loading={dnsBusy}
+                    onClick={() => void fillDnsFromProbe()}
+                  >
+                    自动获取并填入DNS
+                  </Button>
+                  {dnsError && <p className="mt-1 text-xs text-bad">{dnsError}</p>}
+                </div>
+              </Field>
+              <Field label="批准 DNS 范围（每行一个）" hint="留空表示不限制；配置后严格校验 DNS 是否在此范围内">
+                <textarea
+                  className="min-h-16 w-full rounded-md border border-line-strong bg-surface px-2.5 py-2 font-mono text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
+                  value={defaults.allowed_dns.join("\n")}
+                  onChange={(e) => setDefaults({ ...defaults, allowed_dns: cidrList(e.target.value) })}
+                />
+              </Field>
+            </div>
           </div>
         </Card>
       </div>
