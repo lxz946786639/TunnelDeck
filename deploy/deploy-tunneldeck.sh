@@ -102,6 +102,7 @@ sync_files() {
       cp -f "$repo_root/deploy/conf/server.conf" "$DEPLOY_DIR/conf/server.conf"
     fi
     [ -d "$repo_root/migrations" ] && cp -rf "$repo_root/migrations/." "$DEPLOY_DIR/migrations/"
+    [ -d "$repo_root/client-installers" ] && cp -rf "$repo_root/client-installers/." "$DEPLOY_DIR/client-installers/"
     for d in cmd internal; do
       [ -d "$repo_root/$d" ] && cp -rf "$repo_root/$d/." "$DEPLOY_DIR/$d/"
     done
@@ -139,6 +140,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql-clie
 COPY .build/tunneldeck-api /app/tunneldeck-api
 RUN chmod +x /app/tunneldeck-api
 COPY migrations /app/migrations
+COPY client-installers /app/client-installers
 COPY frontend/static /app/frontend/static
 USER tunneldeck
 EXPOSE 18080
@@ -178,6 +180,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql-clie
 COPY .build/tunneldeck-api /app/tunneldeck-api
 RUN chmod +x /app/tunneldeck-api
 COPY migrations /app/migrations
+COPY client-installers /app/client-installers
 COPY frontend/static /app/frontend/static
 USER tunneldeck
 EXPOSE 18080

@@ -30,11 +30,14 @@ type Config struct {
 	HookSpoolDir      string
 	BackupPath        string
 	ClientPackagePath string
-	MigrationsPath    string
-	StaticPath        string
-	BootstrapAdmin    string
-	BootstrapPassword string
-	Environment       string
+	// ClientInstallerPath points at the read-only bundled client-installers
+	// directory used to seed client packages on first start. Empty disables it.
+	ClientInstallerPath string
+	MigrationsPath      string
+	StaticPath          string
+	BootstrapAdmin      string
+	BootstrapPassword   string
+	Environment         string
 	// DockerSocket is the read-only mounted Docker Engine API socket used by
 	// the host network probe collector. Empty disables host discovery.
 	DockerSocket string
@@ -111,6 +114,7 @@ func load() Config {
 		HookSpoolDir:          env("TUNNELDECK_HOOK_SPOOL_DIR", "/run/tunneldeck/hooks"),
 		BackupPath:            env("TUNNELDECK_BACKUP_PATH", "/var/lib/tunneldeck/backups"),
 		ClientPackagePath:     env("TUNNELDECK_CLIENT_PACKAGE_PATH", "/var/lib/tunneldeck/client-packages"),
+		ClientInstallerPath:   env("TUNNELDECK_CLIENT_INSTALLER_PATH", "./client-installers"),
 		MigrationsPath:        env("TUNNELDECK_MIGRATIONS_PATH", "./migrations"),
 		StaticPath:            env("TUNNELDECK_STATIC_PATH", "./frontend/static"),
 		BootstrapAdmin:        env("TUNNELDECK_BOOTSTRAP_ADMIN", "admin"),

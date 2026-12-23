@@ -54,6 +54,9 @@ func main() {
 				log.Printf("server config: seeded initial revision from %s", cfg.ServerConfPath)
 			}
 		}
+		if err := httpapi.SeedBundledClientPackages(ctx, db, cfg); err != nil {
+			log.Printf("client installers seed failed: %v", err)
+		}
 		return nil
 	}); err != nil {
 		log.Fatal(err)

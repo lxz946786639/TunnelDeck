@@ -123,6 +123,12 @@ ssh app227 'cd /opt/docker-data/TunnelDeck && ./deploy/deploy-tunneldeck.sh api 
 - 回收站支持恢复和永久删除。恢复用户会还原删除前账号状态并连带恢复证书资料，证书保持停用且需重新签发；恢复单台证书不恢复证书或 VPN 凭据。永久删除清除业务数据、释放用户名，并保留匿名化 PKI/审计历史。
 - 删除任务进行中时，新签发、续期、轮换、吊销和申请审批后的自动签发会被拒绝。
 
+## 内置客户端安装包
+
+- `client-installers/` 内置官方安装包（Git LFS 跟踪，克隆后需 `git lfs pull`），随 API 镜像打包到 `/app/client-installers`，作为首次部署的初始化来源。
+- API 启动时仅在 `client_packages` 表为空时从该目录播种一次（`seed.json` 描述文件 → 平台/名称/版本/外链），播种后数据库是唯一事实源；后续部署不会改动已有数据，删除或修改 `seed.json` 也不影响已播种内容。
+- 更新安装包 = 撤回旧版 + 在「系统管理 → 客户端安装包」上传新版并发布；门户用户始终看到已发布版本。
+- 要更换内置基线（如面向新部署的初始化版本），替换 `client-installers/` 文件并更新 `seed.json`，随后端一起部署；仅对空库（全新环境）生效，已有环境需手动清理由运营维护。
 ## 注意事项
 
 - 227 部署目录是 `/opt/docker-data/TunnelDeck`，源码镜像在 `/tmp/td-src`（GitHub 拉取经常超时，推荐 scp 直接传文件）。

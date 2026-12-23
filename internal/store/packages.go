@@ -20,7 +20,7 @@ type ClientPackage struct {
 	SHA256      string     `json:"sha256"`
 	Description string     `json:"description"`
 	State       string     `json:"state"`
-	CreatedBy   uuid.UUID  `json:"created_by"`
+	CreatedBy   *uuid.UUID `json:"created_by"`
 	CreatedAt   time.Time  `json:"created_at"`
 	PublishedAt *time.Time `json:"published_at,omitempty"`
 }
@@ -30,7 +30,27 @@ func (s *Store) CreateClientPackage(ctx context.Context, pkg ClientPackage) erro
 	_, err := s.DB.ExecContext(ctx, `
 		INSERT INTO client_packages(id, platform, name, version, kind, storage_ref, external_url, sha256, description, state, created_by)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'draft',$10)`,
-		pkg.ID, pkg.Platform, pkg.Name, pkg.Version, pkg.Kind, pkg.StorageRef, pkg.ExternalURL, pkg.SHA256, pkg.Description, pkg.CreatedBy)
+		pkg.ID, pkg.Platform, pkg.Name, pkg.Version, pkg.Kind, pkg.StorageRef, pkg.ExternalURL, pkg.SHA256, pkg.Description, uuidNull(pkg.CreatedBy))
+	return err
+}
+
+// uuidNull converts a nullable UUID pointer into a uuid.NullUUID suitable for
+// database scanning and binding.
+func uuidNull(id *uuid.UUID) uuid.NullUUID {
+	if id == nil {
+		return uuid.NullUUID{}
+	}
+	return uuid.NullUUID{UUID: *id, Valid: true}
+}
+
+// CreateClientPackagePublished stores a client package record already marked
+// as published. It is used by the first-start seeding of bundled installers,
+// which have no human creator (created_by NULL).
+func (s *Store) CreateClientPackagePublished(ctx context.Context, pkg ClientPackage) error {
+	_, err := s.DB.ExecContext(ctx, `
+		INSERT INTO client_packages(id, platform, name, version, kind, storage_ref, external_url, sha256, description, state, created_by, published_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'published',$10, now())`,
+		pkg.ID, pkg.Platform, pkg.Name, pkg.Version, pkg.Kind, pkg.StorageRef, pkg.ExternalURL, pkg.SHA256, pkg.Description, uuidNull(pkg.CreatedBy))
 	return err
 }
 

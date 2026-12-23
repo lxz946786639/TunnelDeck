@@ -84,6 +84,7 @@ services:
       TUNNELDECK_AGENT_SOCKET: /run/tunneldeck/agent.sock
       TUNNELDECK_BACKUP_PATH: /var/lib/tunneldeck/backups
       TUNNELDECK_CLIENT_PACKAGE_PATH: /var/lib/tunneldeck/client-packages
+      TUNNELDECK_CLIENT_INSTALLER_PATH: /app/client-installers
       TUNNELDECK_CLIENT_PROFILE_PROTOCOL: tcp
       TUNNELDECK_CLIENT_PROFILE_CIPHER: AES-256-GCM
       TUNNELDECK_CLIENT_PROFILE_TOPOLOGY: subnet

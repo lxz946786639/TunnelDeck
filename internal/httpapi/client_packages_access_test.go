@@ -56,8 +56,8 @@ func TestPortalClientPackagesOnlyExposePublishedDownloads(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	published := store.ClientPackage{ID: publishedID, Platform: "Windows", Name: "稳定版", Version: "1.0", Kind: "package", StorageRef: "client-packages/published.bin", CreatedBy: admin.ID}
-	draft := store.ClientPackage{ID: draftID, Platform: "Windows", Name: "草稿", Version: "2.0", Kind: "package", StorageRef: "client-packages/draft.bin", CreatedBy: admin.ID}
+	published := store.ClientPackage{ID: publishedID, Platform: "Windows", Name: "稳定版", Version: "1.0", Kind: "package", StorageRef: "client-packages/published.bin", CreatedBy: &admin.ID}
+	draft := store.ClientPackage{ID: draftID, Platform: "Windows", Name: "草稿", Version: "2.0", Kind: "package", StorageRef: "client-packages/draft.bin", CreatedBy: &admin.ID}
 	for _, pkg := range []store.ClientPackage{published, draft} {
 		if err := st.CreateClientPackage(ctx, pkg); err != nil {
 			t.Fatal(err)
@@ -86,8 +86,19 @@ func TestPortalClientPackagesOnlyExposePublishedDownloads(t *testing.T) {
 	if err := json.Unmarshal(listRec.Body.Bytes(), &listed); err != nil {
 		t.Fatal(err)
 	}
-	if len(listed.Items) != 1 || listed.Items[0].ID != publishedID {
-		t.Fatalf("portal package list = %+v, want only published package", listed.Items)
+	// Other tests may seed concurrent published packages into the shared DB,
+	// so scope the assertion to this test's own rows.
+	var ownPublished int
+	for _, item := range listed.Items {
+		if item.ID == publishedID {
+			ownPublished++
+		}
+		if item.ID == draftID {
+			t.Fatalf("portal package list exposes draft %+v", item)
+		}
+	}
+	if ownPublished != 1 {
+		t.Fatalf("portal package list: published rows = %d, want 1", ownPublished)
 	}
 
 	draftReq := requestWithSession(httptest.NewRequest(http.MethodGet, "/api/v1/client-packages/"+draftID.String()+"/download", nil), user)
@@ -113,7 +124,13 @@ func TestPortalClientPackagesOnlyExposePublishedDownloads(t *testing.T) {
 	if err := json.Unmarshal(adminRec.Body.Bytes(), &adminListed); err != nil {
 		t.Fatal(err)
 	}
-	if len(adminListed.Items) != 1 || adminListed.Items[0].ID != draftID {
-		t.Fatalf("admin draft list = %+v", adminListed.Items)
+	var ownDraft int
+	for _, item := range adminListed.Items {
+		if item.ID == draftID {
+			ownDraft++
+		}
+	}
+	if ownDraft != 1 {
+		t.Fatalf("admin draft list: draft rows = %d, want 1", ownDraft)
 	}
 }
