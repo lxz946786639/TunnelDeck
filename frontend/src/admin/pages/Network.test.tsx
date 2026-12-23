@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   refreshDefaults: vi.fn(),
   refresh: vi.fn(),
   configState: {
-    serverRoutes: [] as { id: string; network: string; mask: string }[],
+    serverRoutes: [] as { id: string; network: string; mask: string; cidr: string }[],
     serverRoutesLoading: false,
     serverRoutesError: "",
   },
@@ -51,8 +51,8 @@ vi.mock("../ConfigStore", () => ({
   }),
 }));
 
-const routeA = { id: "route-a", network: "172.16.20.0", mask: "255.255.255.0" };
-const routeB = { id: "route-b", network: "192.168.122.0", mask: "255.255.255.0" };
+const routeA = { id: "route-a", network: "172.16.20.0", mask: "255.255.255.0", cidr: "172.16.20.0/24" };
+const routeB = { id: "route-b", network: "192.168.122.0", mask: "255.255.255.0", cidr: "192.168.122.0/24" };
 
 function setup(overrides: { probe?: unknown; routes?: typeof mocks.configState.serverRoutes } = {}) {
   mocks.configState.serverRoutes = overrides.routes ?? [];

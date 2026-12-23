@@ -302,7 +302,7 @@ export function PolicyAdjust({ certificateId, certificateName, current, revision
   const config = useConfig();
   const ops = useOps();
   const defaults = config?.defaults ?? null;
-  const routeCidrs = (config?.serverRoutes ?? []).map((r) => r.network + "/" + r.mask);
+  const routeCidrs = (config?.serverRoutes ?? []).map((r) => r.cidr);
   const refresh = ops?.refresh;
   const [draft, setDraft] = useState<PolicyDraft>(() =>
     current

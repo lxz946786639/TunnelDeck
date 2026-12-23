@@ -196,6 +196,8 @@ export type ApiServerRoute = {
   id: string
   network: string
   mask: string
+  /** 服务端路由的 CIDR 前缀长度形式（如 172.16.20.0/24），由后端从 network+mask 换算。 */
+  cidr: string
   created_at: string
   updated_at: string
   created_by?: string | null
