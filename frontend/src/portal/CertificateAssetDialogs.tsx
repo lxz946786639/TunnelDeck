@@ -189,11 +189,13 @@ function RequestConfigFields({
   setConfig,
   allowedRoutes,
   passwordMinLength,
+  showRouteEditor = true,
 }: {
   config: RequestConfigState;
   setConfig: (next: RequestConfigState) => void;
   allowedRoutes: string[];
   passwordMinLength: number;
+  showRouteEditor?: boolean;
 }) {
   return (
     <div className="space-y-4">
@@ -222,6 +224,7 @@ function RequestConfigFields({
           <Input value={config.fixedIp} onChange={(e) => setConfig({ ...config, fixedIp: e.target.value })} placeholder="10.8.0.6" />
         </Field>
       </div>
+      {showRouteEditor && (
       <div className="space-y-2 rounded-md border border-line bg-subtle px-3 py-3">
         <p className="text-sm font-medium">访问网段（业务需求）</p>
         <p className="text-xs text-ink-3">填写需要访问的业务网段；路由策略由管理员审批时统一配置。</p>
@@ -240,6 +243,7 @@ function RequestConfigFields({
           </div>
         </Field>
       </div>
+      )}
     </div>
   );
 }
@@ -529,7 +533,7 @@ export function ReissueDialog({ certificate, onClose }: { certificate: PortalCer
         vpn_password: config.vpnMode === "manual" ? config.vpnPassword : undefined,
         fixed_ip: config.fixedIp.trim(),
         requested_fixed_ip: config.fixedIp.trim(),
-        requested_route_cidrs: config.requestedRoutes.map((route) => route.trim()).filter(Boolean),
+        requested_route_cidrs: [],
       });
       onClose();
       toast({ tone: "ok", title: "重签申请已提交", desc: "管理员将统一核实全部配置，批准并签发后可在证书中一次性查看初始凭据。" });
@@ -551,10 +555,10 @@ export function ReissueDialog({ certificate, onClose }: { certificate: PortalCer
       {certificate && (
         <div className="space-y-4">
           {err && <Banner tone="warn">{err}</Banner>}
-          <Banner tone="neutral">证书“{certificate.name}”当前证书状态：{certificate.certStatus === "expired" ? "已过期" : certificate.certStatus === "revoked" ? "已吊销，旧证书与凭据已失效" : certificate.certStatus === "disabled" ? "已停用，可申请重签" : "即将到期或不安全"}。重签将生成新证书，旧证书会被吊销。</Banner>
+          <Banner tone="neutral">证书“{certificate.name}”当前证书状态：{certificate.certStatus === "expired" ? "已过期" : certificate.certStatus === "revoked" ? "已吊销，旧证书与凭据已失效" : certificate.certStatus === "disabled" ? "已停用，可申请重签" : "即将到期或不安全"}。重签将生成新证书，旧证书会被吊销。路由策略沿用证书现有配置，如需调整请联系管理员。</Banner>
           <Field label="证书名称" required hint="2–64 个字符，重签批准后生效"><Input value={name} maxLength={64} onChange={(e) => setName(e.target.value)} autoComplete="off" /></Field>
           <Field label="申请理由（可选）"><Textarea value={reason} maxLength={200} rows={2} onChange={(e) => setReason(e.target.value)} /></Field>
-          <RequestConfigFields config={config} setConfig={setConfig} allowedRoutes={[]} passwordMinLength={settings.password_min_length} />
+          <RequestConfigFields config={config} setConfig={setConfig} allowedRoutes={[]} passwordMinLength={settings.password_min_length} showRouteEditor={false} />
         </div>
       )}
     </Modal>

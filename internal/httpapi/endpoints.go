@@ -766,6 +766,10 @@ func (s *Server) myCertificateRequests(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
 			return
 		}
+		// Reissue requests never carry new route requirements: the certificate
+		// existing policy revision is reused on approval. Any client-submitted
+		// requested_route_cidrs is ignored to prevent coverage-gate lockout.
+		requestedRoutes = nil
 		// A reissue may rename the certificate: the submitted name wins, the
 		// current name is the fallback. Approval synchronizes the new name onto
 		// the certificate record (UpdateCertificateRequestReview).
