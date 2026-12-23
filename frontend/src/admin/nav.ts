@@ -1,6 +1,5 @@
 import {
   Activity,
-  BadgeCheck,
   Bell,
   Inbox,
   LayoutDashboard,
@@ -31,16 +30,8 @@ export const adminNav: NavItem[] = [
     label: '用户管理',
     icon: Users,
     group: '账号与接入',
-    desc: '管理 TunnelDeck 本地账号、角色、长期 / 临时账号与停用恢复',
-    scope: ['账号列表、筛选、排序与分页', '新建账号（长期 / 临时，临时默认 7 天）', '停用 / 到期的逐项后台任务与核验', '恢复账号与证书重新签发', '重置密码（不展示初始密码）'],
-  },
-  {
-    path: '/admin/user-verifications',
-    label: '用户认证',
-    icon: BadgeCheck,
-    group: '账号与接入',
-    desc: '审批注册用户的实名认证申请，通过后转为已认证的长期用户',
-    scope: ['查看待审批 / 已通过 / 已拒绝申请', '通过后转为已认证的长期账号并永久有效', '拒绝后允许用户修改真实姓名重新申请'],
+    desc: '管理本地账号、账号来源、有效期、实名认证审批与停用恢复',
+    scope: ['账号列表与认证申请两个 Tab', '账号筛选、续期、停用 / 到期与恢复', '实名认证申请过滤、审批与通知深链', '新建账号、CSV 导入与重置密码'],
   },
   {
     path: '/admin/certificates',

@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import ConfigStore from "./ConfigStore";
 import ClientEndpointPage from "./pages/ClientEndpoint";
 import { Inventory } from "./Inventory";
@@ -11,6 +11,7 @@ import { NotificationsProvider } from "./state/notifications";
 import { ForbiddenState, LoadingBlock } from "../ds/feedback";
 import { Button } from "../ds/primitives";
 import { useRouter } from "../lib/router";
+import { legacyAdminRedirect } from "./legacyRoutes";
 
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Alerts = lazy(() => import("./pages/Alerts"));
@@ -20,7 +21,6 @@ const Network = lazy(() => import("./pages/Network"));
 const ServiceConfig = lazy(() => import("./pages/ServiceConfig"));
 const Connections = lazy(() => import("./pages/Connections"));
 const Users = lazy(() => import("./pages/Users"));
-const UserVerifications = lazy(() => import("./pages/UserVerifications"));
 const Trash = lazy(() => import("./pages/Trash"));
 const CertificateAssets = lazy(() => import("./pages/CertificateAssets"));
 const DesignSystem = lazy(() => import("./pages/DesignSystem"));
@@ -35,12 +35,19 @@ function NotificationRefreshBridge({ children }: { children: React.ReactNode }) 
 /** 管理控制台路由树。仅在会话角色为 admin 时挂载。 */
 export default function AdminApp({ path }: { path: string }) {
   const { navigate, path: fullPath } = useRouter();
+  const legacyRedirect = legacyAdminRedirect(fullPath);
+  useEffect(() => {
+    if (legacyRedirect) navigate(legacyRedirect);
+  }, [legacyRedirect, navigate]);
   const item = adminNav.find((n) => path === n.path);
   let crumbs: Crumb[];
   let page;
   if (path.startsWith("/admin/design")) {
     crumbs = [{ label: "组件规范" }];
     page = <DesignSystem />;
+  } else if (legacyRedirect) {
+    crumbs = [{ label: "用户管理", to: "/admin/users" }];
+    page = <LoadingBlock rows={4} label="正在跳转到用户管理…" />;
   } else if (item) {
     crumbs = [{ label: item.label, to: item.path }];
     page =
@@ -48,8 +55,6 @@ export default function AdminApp({ path }: { path: string }) {
         <Dashboard />
       ) : item.path === "/admin/users" ? (
         <Users />
-      ) : item.path === "/admin/user-verifications" ? (
-        <UserVerifications />
       ) : item.path === "/admin/trash" ? (
         <Trash />
       ) : item.path === "/admin/connections" ? (

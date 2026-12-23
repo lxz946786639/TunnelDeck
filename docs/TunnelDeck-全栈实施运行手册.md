@@ -114,7 +114,7 @@ bash scripts/e2e-issue-test.sh
 
 **告警与运维**：告警列表/确认/解决、备份记录、日志查询（审计事件源）、诊断检查（agent/db/openvpn/pki/ccd）。
 
-**通知中心**：`GET /api/v1/notifications?limit=50`、`POST /api/v1/notifications/read`。仅管理员可访问；通知从 `certificate_requests`（pending）、`user_verification_requests`（pending）、`alerts`（open/reopened）、`operations`（failed/partially_failed/manual_recovery_required/rolled_back/rollback_running）实时派生，按用户写入 `notification_reads`。铃铛 badge 为四类未读总数，独立页面支持按类型筛选、单条已读和全部已读；侧栏告警 badge 仍只统计未处理告警。证书审批支持 `?request=<id>` 深链，用户认证审批支持 `/admin/user-verifications?request=<id>` 深链。
+**通知中心**：`GET /api/v1/notifications?limit=50`、`POST /api/v1/notifications/read`。仅管理员可访问；通知从 `certificate_requests`（pending）、`user_verification_requests`（pending）、`alerts`（open/reopened）、`operations`（failed/partially_failed/manual_recovery_required/rolled_back/rollback_running）实时派生，按用户写入 `notification_reads`。铃铛 badge 为四类未读总数，独立页面支持按类型筛选、单条已读和全部已读；侧栏告警 badge 仍只统计未处理告警。证书审批支持 `/admin/certificates?request=<id>` 深链；用户管理页通过「账号列表 / 认证申请」Tabs 统一承载账号与认证审批，认证通知支持 `/admin/users?tab=verifications&request=<id>` 深链，旧 `/admin/user-verifications` 自动重定向。
 
 **客户端包**：包列表/创建/发布/撤回、事件记录。
 

@@ -20,7 +20,7 @@ export function notificationTarget(notification: ApiNotification): string | null
     case "certificate_request":
       return "/admin/certificates?request=" + encodeURIComponent(notification.key.split(":")[1] ?? "")
     case "user_verification":
-      return "/admin/user-verifications?request=" + encodeURIComponent(notification.key.split(":")[1] ?? "")
+      return "/admin/users?tab=verifications&request=" + encodeURIComponent(notification.key.split(":")[1] ?? "")
     case "alert":
       return "/admin/alerts?id=" + encodeURIComponent(notification.key.split(":")[1] ?? "")
     case "operation":

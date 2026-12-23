@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   updateUser: vi.fn(),
   deleteUser: vi.fn(),
   renewUser: vi.fn(),
+  listVerificationRequests: vi.fn(),
+  reviewVerificationRequest: vi.fn(),
 }));
 
 vi.mock("../../api/admin", () => ({
@@ -27,6 +29,8 @@ vi.mock("../../api/admin", () => ({
   getSystemSettings: vi.fn(() => Promise.resolve({ settings: null })),
   listUsers: vi.fn(),
   listCertificateAssets: vi.fn(),
+  listVerificationRequests: mocks.listVerificationRequests,
+  reviewVerificationRequest: mocks.reviewVerificationRequest,
 }));
 
 vi.mock("../Inventory", () => ({
@@ -88,6 +92,9 @@ beforeEach(() => {
   mocks.disableUser.mockReset().mockResolvedValue({ ok: true, state: "disabled", operation_id: "op-1" });
   mocks.updateUser.mockReset().mockResolvedValue({ user: {} });
   mocks.renewUser.mockReset().mockResolvedValue({ ok: true, user: {} });
+  mocks.listVerificationRequests.mockReset().mockResolvedValue({ items: [] });
+  mocks.reviewVerificationRequest.mockReset().mockResolvedValue({ ok: true });
+  window.location.hash = "";
 });
 
 describe("Users admin protection", () => {
@@ -209,5 +216,68 @@ describe("Users admin protection", () => {
       </RouterProvider>,
     );
     expect(await screen.findByText("账号详情 · zhang.san")).toBeInTheDocument();
+  });
+  it("renders account and verification tabs with counts and keeps header actions", async () => {
+    mocks.listVerificationRequests.mockResolvedValue({
+      items: [
+        { id: "v-1", state: "pending" },
+        { id: "v-2", state: "pending" },
+      ],
+    });
+    render(
+      <RouterProvider>
+        <Users />
+      </RouterProvider>,
+    );
+    const accountsTab = screen.getByRole("tab", { name: /账号列表/ });
+    const verificationTab = screen.getByRole("tab", { name: /认证申请/ });
+    expect(accountsTab).toHaveAttribute("aria-selected", "true");
+    expect(accountsTab).toHaveTextContent("2");
+    await waitFor(() => expect(verificationTab).toHaveTextContent("2"));
+    expect(screen.getByRole("button", { name: "刷新" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "CSV 导入" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "新建账号" })).toBeInTheDocument();
+  });
+
+  it("switches to the verification tab via URL and refreshes only the active tab", async () => {
+    render(
+      <RouterProvider>
+        <Users />
+      </RouterProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await waitFor(() => expect(mocks.refresh).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("tab", { name: /认证申请/ }));
+    await waitFor(() => expect(window.location.hash).toBe("#/admin/users?tab=verifications"));
+    expect(await screen.findByPlaceholderText("用户名")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "CSV 导入" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "新建账号" })).toBeInTheDocument();
+    const before = mocks.listVerificationRequests.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await waitFor(() => expect(mocks.listVerificationRequests.mock.calls.length).toBeGreaterThan(before));
+    expect(mocks.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("auto-opens a linked verification request from the merged route", async () => {
+    mocks.listVerificationRequests.mockResolvedValue({
+      items: [
+        {
+          id: "v-1",
+          user_id: "u-1",
+          username: "alice",
+          real_name: "张三",
+          state: "pending",
+          created_at: "2026-01-01T00:00:00Z",
+        },
+      ],
+    });
+    window.location.hash = "#/admin/users?tab=verifications&request=v-1";
+    render(
+      <RouterProvider>
+        <Users />
+      </RouterProvider>,
+    );
+    expect(await screen.findByRole("dialog", { name: "通过实名认证" })).toBeInTheDocument();
   });
 });

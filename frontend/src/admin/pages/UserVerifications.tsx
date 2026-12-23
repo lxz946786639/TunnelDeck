@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, ShieldCheck, X } from "lucide-react";
-import { Button, Card, PageHeader, SearchInput } from "../../ds/primitives";
+import { Button, Card, SearchInput } from "../../ds/primitives";
 import { DataTable, FilterBar } from "../../ds/table";
 import { Tag } from "../../ds/status";
 import { Banner, EmptyState } from "../../ds/feedback";
@@ -20,7 +20,12 @@ const statusMeta: Record<string, { label: string; tone: "warn" | "ok" | "bad" }>
   rejected: { label: "已拒绝", tone: "bad" },
 };
 
-export default function UserVerifications() {
+type UserVerificationsProps = {
+  refreshKey?: number;
+  onChanged?: () => void;
+};
+
+export default function UserVerifications({ refreshKey = 0, onChanged }: UserVerificationsProps) {
   const { path } = useRouter();
   const { refresh: refreshInventory } = useInventory();
   const linkedRequest = new URLSearchParams(path.split("?")[1] ?? "").get("request") ?? "";
@@ -70,7 +75,7 @@ export default function UserVerifications() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [status, debouncedUsername, debouncedRealName, linkedRequest, reload]);
+  }, [status, debouncedUsername, debouncedRealName, linkedRequest, reload, refreshKey]);
 
   const perform = async () => {
     if (!confirm || busy) return;
@@ -81,6 +86,7 @@ export default function UserVerifications() {
       await refreshInventory();
       setConfirm(null);
       setReload((value) => value + 1);
+      onChanged?.();
     } catch (cause) {
       setError(requestFailureMessage(cause, "审批操作失败"));
       setConfirm(null);
@@ -91,11 +97,10 @@ export default function UserVerifications() {
 
   return (
     <>
-      <PageHeader title="用户认证" desc="审批注册用户的实名认证申请。通过后账号转为已认证的长期用户并永久有效，拒绝后可修改姓名重新申请。" />
       <Card>
         {error && <div className="p-4 pb-0"><Banner tone="bad">{error}</Banner></div>}
         <div className="p-4">
-          <FilterBar actions={<Button size="sm" onClick={() => setReload((value) => value + 1)}>刷新</Button>}>
+          <FilterBar>
             <SearchInput className="w-44" placeholder="用户名" value={username} onChange={setUsername} />
             <SearchInput className="w-44" placeholder="真实姓名" value={realName} onChange={setRealName} />
             <label className="flex items-center gap-2 text-sm text-ink-2">
