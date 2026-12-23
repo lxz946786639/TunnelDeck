@@ -21,7 +21,7 @@ func TestVpnCredentialLookupFailsWithoutDatabase(t *testing.T) {
 	defer db.Close()
 	s := &Store{DB: db}
 	id := uuid.New()
-	if _, err := s.FindVpnCredentialByDevice(context.Background(), id); err == nil {
+	if _, err := s.FindVpnCredentialByCertificateAsset(context.Background(), id); err == nil {
 		t.Fatal("expected database error without a database")
 	} else if errors.Is(err, ErrVpnCredentialNotFound) {
 		t.Fatal("database failure must not be reported as not-found")
@@ -31,8 +31,8 @@ func TestVpnCredentialLookupFailsWithoutDatabase(t *testing.T) {
 	}
 }
 
-// TestBuildVpnUsername covers the readable username rule: user devices become
-// "<login>-<deviceName>", standalone devices stay "<deviceName>", and blank
+// TestBuildVpnUsername covers the readable username rule: user certificates become
+// "<login>-<certificateName>", standalone certificates stay "<certificateName>", and blank
 // parts are trimmed.
 func TestBuildVpnUsername(t *testing.T) {
 	cases := []struct {

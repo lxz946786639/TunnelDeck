@@ -30,17 +30,15 @@ func TestTrafficRanksAggregateCertificateAndUserTrafficWithDB(t *testing.T) {
 	}
 
 	userOne, userTwo := uuid.New(), uuid.New()
-	deviceA, deviceB, deviceC, deviceD := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	certificateA, certificateB, certificateC, certificateD := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	userOneName, userTwoName := "traffic-user-"+userOne.String()[:8], "traffic-user-"+userTwo.String()[:8]
-	deviceIDs := []uuid.UUID{deviceA, deviceB, deviceC, deviceD}
 	certificateIDs := []uuid.UUID{certificateA, certificateB, certificateC, certificateD}
 	userIDs := []uuid.UUID{userOne, userTwo}
 	t.Cleanup(func() {
-		_, _ = db.ExecContext(ctx, `DELETE FROM traffic_samples WHERE session_id IN (SELECT id FROM vpn_sessions WHERE server_epoch = $1)`, "traffic-test-"+deviceA.String())
-		_, _ = db.ExecContext(ctx, `DELETE FROM vpn_sessions WHERE server_epoch = $1`, "traffic-test-"+deviceA.String())
+		_, _ = db.ExecContext(ctx, `DELETE FROM traffic_samples WHERE session_id IN (SELECT id FROM vpn_sessions WHERE server_epoch = $1)`, "traffic-test-"+certificateA.String())
+		_, _ = db.ExecContext(ctx, `DELETE FROM vpn_sessions WHERE server_epoch = $1`, "traffic-test-"+certificateA.String())
+		_, _ = db.ExecContext(ctx, `DELETE FROM certificate_versions WHERE id = ANY($1::uuid[])`, certificateIDs)
 		_, _ = db.ExecContext(ctx, `DELETE FROM certificates WHERE id = ANY($1::uuid[])`, certificateIDs)
-		_, _ = db.ExecContext(ctx, `DELETE FROM devices WHERE id = ANY($1::uuid[])`, deviceIDs)
 		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE id = ANY($1::uuid[])`, userIDs)
 	})
 	if _, err := db.ExecContext(ctx, `
@@ -50,34 +48,34 @@ func TestTrafficRanksAggregateCertificateAndUserTrafficWithDB(t *testing.T) {
 		userOne, userOneName, userTwo, userTwoName); err != nil {
 		t.Fatalf("seed users: %v", err)
 	}
-	for _, device := range []struct {
+	for _, certificate := range []struct {
 		id     uuid.UUID
 		certID uuid.UUID
 		owner  *uuid.UUID
 		common string
 		name   string
 	}{
-		{deviceA, certificateA, &userOne, "traffic-cn-a-" + deviceA.String()[:8], "设备 A"},
-		{deviceB, certificateB, &userOne, "traffic-cn-b-" + deviceB.String()[:8], "设备 B"},
-		{deviceC, certificateC, nil, "traffic-cn-c-" + deviceC.String()[:8], "独立设备 C"},
-		{deviceD, certificateD, &userTwo, "traffic-cn-d-" + deviceD.String()[:8], "设备 D"},
+		{certificateA, certificateA, &userOne, "traffic-cn-a-" + certificateA.String()[:8], "设备 A"},
+		{certificateB, certificateB, &userOne, "traffic-cn-b-" + certificateB.String()[:8], "设备 B"},
+		{certificateC, certificateC, nil, "traffic-cn-c-" + certificateC.String()[:8], "独立证书 C"},
+		{certificateD, certificateD, &userTwo, "traffic-cn-d-" + certificateD.String()[:8], "设备 D"},
 	} {
-		if _, err := db.ExecContext(ctx, `INSERT INTO devices(id, user_id, name, platform, current_cn, state) VALUES ($1, $2, $3, 'other', $4, 'active')`, device.id, device.owner, device.name, device.common); err != nil {
-			t.Fatalf("seed device %s: %v", device.id, err)
+		if _, err := db.ExecContext(ctx, `INSERT INTO certificates(id, user_id, name, platform, current_cn, state) VALUES ($1, $2, $3, 'other', $4, 'active')`, certificate.id, certificate.owner, certificate.name, certificate.common); err != nil {
+			t.Fatalf("seed certificate %s: %v", certificate.id, err)
 		}
-		if _, err := db.ExecContext(ctx, `INSERT INTO certificates(id, device_id, common_name, serial, state, not_after) VALUES ($1, $2, $3, $4, 'valid', now() + interval '1 year')`,
-			device.certID, device.id, device.common, "traffic-serial-"+device.id.String()); err != nil {
-			t.Fatalf("seed certificate for %s: %v", device.id, err)
+		if _, err := db.ExecContext(ctx, `INSERT INTO certificate_versions(id, certificate_id, common_name, serial, state, not_after) VALUES ($1, $2, $3, $4, 'valid', now() + interval '1 year')`,
+			certificate.certID, certificate.id, certificate.common, "traffic-serial-"+certificate.id.String()); err != nil {
+			t.Fatalf("seed certificate for %s: %v", certificate.id, err)
 		}
 	}
 
 	from := time.Date(2026, time.December, 22, 0, 0, 0, 0, trafficLocation)
 	to := from.Add(4*time.Hour + 30*time.Minute)
-	insertSession := func(id, deviceID, certID *uuid.UUID, commonName string, connection string) uuid.UUID {
+	insertSession := func(id, certificateID, certID *uuid.UUID, commonName string, connection string) uuid.UUID {
 		t.Helper()
 		sessionID := uuid.New()
-		if _, err := db.ExecContext(ctx, `INSERT INTO vpn_sessions(id, device_id, certificate_id, server_epoch, connection_id, common_name, source, confidence) VALUES ($1, $2, $3, $4, $5, $6, 'agent_snapshot', 'high')`,
-			sessionID, deviceID, certID, "traffic-test-"+deviceA.String(), connection, commonName); err != nil {
+		if _, err := db.ExecContext(ctx, `INSERT INTO vpn_sessions(id, certificate_id, certificate_version_id, server_epoch, connection_id, common_name, source, confidence) VALUES ($1, $2, $3, $4, $5, $6, 'agent_snapshot', 'high')`,
+			sessionID, certificateID, certID, "traffic-test-"+certificateA.String(), connection, commonName); err != nil {
 			t.Fatalf("seed session %s: %v", sessionID, err)
 		}
 		return sessionID
@@ -89,21 +87,21 @@ func TestTrafficRanksAggregateCertificateAndUserTrafficWithDB(t *testing.T) {
 		}
 	}
 
-	first := insertSession(&deviceA, &deviceA, &certificateA, "traffic-cn-a-"+deviceA.String()[:8], "session-a1")
+	first := insertSession(&certificateA, &certificateA, &certificateA, "traffic-cn-a-"+certificateA.String()[:8], "session-a1")
 	insertSample(first, from.Add(-time.Hour), 100, 40)
 	insertSample(first, from.Add(time.Hour), 150, 70)
 	insertSample(first, from.Add(2*time.Hour), 180, 90)
-	second := insertSession(&deviceA, &deviceA, &certificateA, "traffic-cn-a-"+deviceA.String()[:8], "session-a2")
+	second := insertSession(&certificateA, &certificateA, &certificateA, "traffic-cn-a-"+certificateA.String()[:8], "session-a2")
 	insertSample(second, from.Add(90*time.Minute), 25, 5)
-	third := insertSession(&deviceB, &deviceB, &certificateB, "traffic-cn-b-"+deviceB.String()[:8], "session-b1")
+	third := insertSession(&certificateB, &certificateB, &certificateB, "traffic-cn-b-"+certificateB.String()[:8], "session-b1")
 	insertSample(third, from.Add(time.Hour), 40, 80)
-	// Existing sessions without certificate/device foreign keys must be
+	// Existing sessions without certificate/certificate foreign keys must be
 	// resolved by CN for both certificate and account aggregation.
-	fourth := insertSession(nil, nil, nil, "traffic-cn-b-"+deviceB.String()[:8], "session-b-legacy")
+	fourth := insertSession(nil, nil, nil, "traffic-cn-b-"+certificateB.String()[:8], "session-b-legacy")
 	insertSample(fourth, from.Add(2*time.Hour), 10, 2)
-	fifth := insertSession(&deviceC, &deviceC, &certificateC, "traffic-cn-c-"+deviceC.String()[:8], "session-independent")
+	fifth := insertSession(&certificateC, &certificateC, &certificateC, "traffic-cn-c-"+certificateC.String()[:8], "session-independent")
 	insertSample(fifth, from.Add(time.Hour), 7, 3)
-	sixth := insertSession(&deviceD, &deviceD, &certificateD, "traffic-cn-d-"+deviceD.String()[:8], "session-user-two")
+	sixth := insertSession(&certificateD, &certificateD, &certificateD, "traffic-cn-d-"+certificateD.String()[:8], "session-user-two")
 	insertSample(sixth, from.Add(time.Hour), 200, 50)
 
 	certificates, err := s.trafficRanksInWindow(ctx, from, to, TrafficRankByCertificate, 10)
@@ -153,8 +151,8 @@ func TestTrafficRanksAggregateCertificateAndUserTrafficWithDB(t *testing.T) {
 	if ownerRank == nil || ownerRank.BytesIn != 155 || ownerRank.BytesOut != 137 || ownerRank.Sessions != 4 {
 		t.Fatalf("owned sessions were not aggregated by user: %+v", ownerRank)
 	}
-	if independentRank == nil || independentRank.Label != "独立设备" || independentRank.BytesIn != 7 || independentRank.Sessions != 1 {
-		t.Fatalf("independent-device traffic was not grouped: %+v", independentRank)
+	if independentRank == nil || independentRank.Label != "独立证书" || independentRank.BytesIn != 7 || independentRank.Sessions != 1 {
+		t.Fatalf("independent-certificate traffic was not grouped: %+v", independentRank)
 	}
 
 	series, err := s.trafficSeriesInWindow(ctx, "day", from, to)

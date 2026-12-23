@@ -31,6 +31,13 @@ func (c Client) ReadHookEvents(ctx context.Context, requestID string) (any, erro
 	return c.call(ctx, requestID, "ReadHookEvents", map[string]any{})
 }
 
+// ReadServiceStatus returns the OpenVPN service status snapshot (online,
+// version, sessions, pid, uptime, device and virtual address) collected by the
+// agent from the management interface and the shared control volume.
+func (c Client) ReadServiceStatus(ctx context.Context, requestID string) (any, error) {
+	return c.call(ctx, requestID, "ReadServiceStatus", map[string]any{})
+}
+
 func certificatePayload(commonName, oldCommonName string, days int, notAfter time.Time) map[string]any {
 	payload := map[string]any{"common_name": commonName, "days": days}
 	if oldCommonName != "" {

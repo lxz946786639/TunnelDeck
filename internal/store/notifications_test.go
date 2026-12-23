@@ -10,7 +10,7 @@ import (
 )
 
 // TestNotificationDerivedQueriesWithDB verifies the derived inbox aggregates
-// pending device requests, open/reopened alerts and attention operations, and
+// pending certificate requests, open/reopened alerts and attention operations, and
 // that read markers reduce the unread count. It requires a live PostgreSQL;
 // set TUNNELDECK_TEST_DATABASE_URL to run it.
 func TestNotificationDerivedQueriesWithDB(t *testing.T) {
@@ -39,14 +39,14 @@ func TestNotificationDerivedQueriesWithDB(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(ctx, `DELETE FROM notification_reads WHERE user_id = $1`, userID)
-		_, _ = db.ExecContext(ctx, `DELETE FROM device_requests WHERE user_id = $1`, userID)
+		_, _ = db.ExecContext(ctx, `DELETE FROM certificate_requests WHERE user_id = $1`, userID)
 		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, userID)
 	})
 
 	requestID := uuid.New()
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO device_requests(id, user_id, kind, device_name, platform, reason, state)
-		VALUES ($1, $2, 'new_device', '通知测试设备', 'Windows', 'test', 'pending')`, requestID, userID); err != nil {
+		INSERT INTO certificate_requests(id, user_id, kind, certificate_name, platform, reason, state)
+		VALUES ($1, $2, 'new_certificate', '通知测试设备', 'Windows', 'test', 'pending')`, requestID, userID); err != nil {
 		t.Fatalf("seed request: %v", err)
 	}
 
@@ -59,10 +59,10 @@ func TestNotificationDerivedQueriesWithDB(t *testing.T) {
 	}
 	var found bool
 	for _, item := range items {
-		if item.Key == "device_request:"+requestID.String() {
+		if item.Key == "certificate_request:"+requestID.String() {
 			found = true
-			if item.Type != NotificationTypeDeviceRequest {
-				t.Fatalf("expected device_request type, got %s", item.Type)
+			if item.Type != NotificationTypeCertificateRequest {
+				t.Fatalf("expected certificate_request type, got %s", item.Type)
 			}
 			if item.ReadAt != nil {
 				t.Fatalf("expected unread item, got read_at %v", item.ReadAt)
@@ -70,11 +70,11 @@ func TestNotificationDerivedQueriesWithDB(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("seeded device_request notification not found in %d items", len(items))
+		t.Fatalf("seeded certificate_request notification not found in %d items", len(items))
 	}
 
 	// Mark it read; unread count must drop by one.
-	if err := s.MarkNotificationRead(ctx, userID, "device_request:"+requestID.String()); err != nil {
+	if err := s.MarkNotificationRead(ctx, userID, "certificate_request:"+requestID.String()); err != nil {
 		t.Fatalf("mark read: %v", err)
 	}
 	items, unreadAfter, err := s.ListNotifications(ctx, userID, 50)
@@ -85,7 +85,7 @@ func TestNotificationDerivedQueriesWithDB(t *testing.T) {
 		t.Fatalf("expected unread %d after marking 1 read, got %d", unread-1, unreadAfter)
 	}
 	for _, item := range items {
-		if item.Key == "device_request:"+requestID.String() && item.ReadAt == nil {
+		if item.Key == "certificate_request:"+requestID.String() && item.ReadAt == nil {
 			t.Fatalf("expected read_at set after marking read")
 		}
 	}

@@ -65,7 +65,7 @@
 | 协议/端口 | TCP 1194 | TCP 1194 | 一致 |
 | 管理端口 | 18080→8080 | 8080 | 已变更 |
 | Management | `127.0.0.1:8989`（命令行启用） | 注释在 conf 中 | 运行时覆盖 |
-| 认证 | `OVPN_PASSWD_AUTH=false` | `true` | 旧基线记录；TunnelDeck 目标为证书加设备 VPN 用户名密码双因素认证 |
+| 认证 | `OVPN_PASSWD_AUTH=false` | `true` | 旧基线记录；TunnelDeck 目标为证书加证书 VPN 用户名密码双因素认证 |
 | 拓扑 | subnet | — | — |
 
 ### 2.3 全局 push 指令
@@ -176,7 +176,7 @@ push "dhcp-option DNS 1.1.1.1"
 
 | 功能 | 条件 | 状态 |
 |------|------|------|
-| 证书签发（用户/独立设备） | Staging + PKI 隔离测试通过 | ✅ 可开放 |
+| 证书签发（用户/独立证书） | Staging + PKI 隔离测试通过 | ✅ 可开放 |
 | 路由策略应用 | Staging 验证通过 | ✅ 可开放 |
 | 连接采集 | Management v7 验证通过 | ✅ 可开放 |
 | 告警与运维 | Staging 验证通过 | ✅ 可开放 |
@@ -284,11 +284,11 @@ push "dhcp-option DNS 1.1.1.1"
 
 ### 7.1 缺密钥导致签发失败但证书生效
 
-2026-12-20 在 227 验证设备签发时，任务显示失败，错误为 `initial password encryption failed: TUNNELDECK_VPN_CREDENTIAL_SECRET is required for VPN password storage`，但 Easy-RSA 已签出证书，证书状态为 `valid`，配置实际已生效。
+2026-12-20 在 227 验证证书签发时，任务显示失败，错误为 `initial password encryption failed: TUNNELDECK_VPN_CREDENTIAL_SECRET is required for VPN password storage`，但 Easy-RSA 已签出证书，证书状态为 `valid`，配置实际已生效。
 
 根因：
 
-- API 容器缺少 `TUNNELDECK_VPN_CREDENTIAL_SECRET`，无法加密保存设备初始密码。
+- API 容器缺少 `TUNNELDECK_VPN_CREDENTIAL_SECRET`，无法加密保存证书初始密码。
 - 旧签发流程先完成证书、CCD、CRL 和启用，再写 VPN 凭据，因此凭据失败时证书已经生效，任务却失败。
 
 修复：
@@ -302,12 +302,12 @@ push "dhcp-option DNS 1.1.1.1"
 
 旧坏证书信息：
 
-- 设备：PC02
+- 证书：PC02
 - device id：`87b25e0d-3ce4-4905-b576-accf41c57994`
 - CN：`td-dev-9d1cce77`
 - serial：`84E5D4DEE9B8C5914B9EE27C0E7E1B20`
 
-处理：撤销旧证书并发布 CRL，数据库清空 `current_cn`、关闭 `config_ready`、设备回到 `pending`、禁用凭据并将密码状态重置为 `uninitialized`。
+处理：撤销旧证书并发布 CRL，数据库清空 `current_cn`、关闭 `config_ready`、证书回到 `pending`、禁用凭据并将密码状态重置为 `uninitialized`。
 
 重新签发结果：
 

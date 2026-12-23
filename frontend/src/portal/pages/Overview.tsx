@@ -10,27 +10,27 @@ import { useSession } from "../../state/session";
 import Contact from "../Contact";
 
 import { usePortal } from "../store";
-import { CertTag, PlatformIcon, deviceUnavailable, expiryText } from "./Devices";
-import type { PortalDevice } from "../store";
+import { CertTag, PlatformIcon, certificateUnavailable, expiryText } from "./CertificateAssets";
+import type { PortalCertificateAsset } from "../store";
 
 export default function Overview() {
   const { session } = useSession();
 
   const personal = usePortal();
   const { stale, sample: statusAt, error: loadError } = personal;
-  const devices: PortalDevice[] = personal.devices;
+  const certificates: PortalCertificateAsset[] = personal.certificates;
   const requests = personal.requests;
   const me = { login: session!.login, displayName: session!.displayName, status: "active" as const };
   const conns = personal.sessions;
   const live = conns.find((c) => !c.endedAt);
-  const liveDev = live && devices.find((d) => d.id === live.deviceId);
-  const active = devices.filter((d) => !deviceUnavailable(d));
+  const liveDev = live && certificates.find((d) => d.id === live.certificateId);
+  const active = certificates.filter((d) => !certificateUnavailable(d));
   const expiringSoon = active.filter((d) => d.notAfter && daysUntil(d.notAfter) <= 30);
   const recent = conns.filter((c) => Date.parse(c.startedAt) >= Date.now() - 7 * 86400000);
   const usable = active.filter((d) => d.config_ready);
-  const online = new Set(conns.filter((c) => !c.endedAt).map((c) => c.deviceId)).size;
+  const online = new Set(conns.filter((c) => !c.endedAt).map((c) => c.certificateId)).size;
   const pending = requests.filter((r) => r.status === "pending");
-  const reserved = pending.filter((t) => t.kind === "new_device").length;
+  const reserved = pending.filter((t) => t.kind === "new_certificate").length;
   const monthIn = recent.reduce((s, c) => s + c.bytesIn, 0);
   const monthOut = recent.reduce((s, c) => s + c.bytesOut, 0);
   const am = accountStatusMeta[me.status];
@@ -41,14 +41,14 @@ export default function Overview() {
     <>
       <div className="mb-5">
         <h1 className="text-xl font-semibold">你好，{me.displayName}</h1>
-        <p className="mt-1 text-sm text-ink-2">这里只显示你本人的 VPN 状态、设备与使用记录。</p>
+        <p className="mt-1 text-sm text-ink-2">这里只显示你本人的 VPN 状态、证书与使用记录。</p>
       </div>
 
       {!loading &&
         !error &&
         expiringSoon.map((d) => {
           const req = requests.find(
-            (r) => r.deviceId === d.id && r.kind === "reissue" && r.status === "pending",
+            (r) => r.certificateId === d.id && r.kind === "reissue" && r.status === "pending",
           );
           return (
             <Banner
@@ -58,7 +58,7 @@ export default function Overview() {
               title={`“${d.name}” · ${expiryText(d)}`}
               action={
                 <Link
-                  to={req ? "/portal/requests" : "/portal/devices/" + d.id}
+                  to={req ? "/portal/requests" : "/portal/certificates/" + d.id}
                   className="text-sm font-medium text-brand hover:underline"
                 >
                   {req ? "查看进度" : "申请重签"}
@@ -134,9 +134,9 @@ export default function Overview() {
       {!loading && !error && (
         <Card className="mb-4 grid grid-cols-2 gap-y-5 py-5 sm:grid-cols-4">
           {[
-            ["VPN 可用性", !usable.length ? "暂无可用设备" : stale ? "未知" : "可用", "/portal/devices"],
-            ["在线设备", stale ? "未知" : online + " 台", "/portal/devices"],
-            ["设备名额（含预占）", `${active.length + reserved} / 3`, "/portal/devices"],
+            ["VPN 可用性", !usable.length ? "暂无可用证书" : stale ? "未知" : "可用", "/portal/certificates"],
+            ["在线证书", stale ? "未知" : online + " 台", "/portal/certificates"],
+            ["证书名额（含预占）", `${active.length + reserved} / 3`, "/portal/certificates"],
             ["待处理申请", pending.length + " 项", "/portal/requests"],
           ].map(([label, value, to]) => (
             <Link key={label} to={to} className="border-line px-4 even:border-l hover:text-brand sm:not-first:border-l">
@@ -148,7 +148,7 @@ export default function Overview() {
       )}
       {!loading && !error && !usable.length && (
         <Banner tone="neutral" className="mb-4">
-          请在我的设备中查看证书状态或申请新增设备。
+          请在我的证书中查看证书状态或申请新增证书。
           <Contact />
         </Banner>
       )}
@@ -175,7 +175,7 @@ export default function Overview() {
                 ]}
               />
               <p className="text-xs leading-relaxed text-ink-3">
-                登录密码只用于本门户；VPN 连接使用设备证书，两者相互独立。
+                登录密码只用于本门户；VPN 连接使用证书，两者相互独立。
               </p>
             </div>
           )}
@@ -183,10 +183,10 @@ export default function Overview() {
 
         <Card>
           <CardHeader
-            title="设备与证书"
-            desc={`已登记 ${active.length + reserved} 个设备`}
+            title="证书管理"
+            desc={`已登记 ${active.length + reserved} 个证书`}
             extra={
-              <Link to="/portal/devices" className="text-sm text-brand hover:underline">
+              <Link to="/portal/certificates" className="text-sm text-brand hover:underline">
                 管理
               </Link>
             }
@@ -195,15 +195,15 @@ export default function Overview() {
             <LoadingBlock rows={3} />
           ) : error ? (
             <ErrorState compact onRetry={() => void personal.refresh()} />
-          ) : !devices.length ? (
-            <EmptyState compact title="还没有设备" />
+          ) : !certificates.length ? (
+            <EmptyState compact title="还没有证书" />
           ) : (
             <ul className="divide-y divide-line">
-              {devices.map((d) => (
+              {certificates.map((d) => (
                 <li key={d.id} className="flex items-center gap-3 px-4 py-2.5">
                   <PlatformIcon p={d.platform} className="size-4 shrink-0 text-ink-3" />
                   <div className="min-w-0 flex-1">
-                    <Link className="block truncate text-sm text-brand" to={"/portal/devices/" + d.id}>
+                    <Link className="block truncate text-sm text-brand" to={"/portal/certificates/" + d.id}>
                       {d.name}
                     </Link>
                     <p className="truncate text-xs text-ink-3">{expiryText(d)}</p>
@@ -255,7 +255,7 @@ export default function Overview() {
         ) : (
           <ul className="divide-y divide-line">
             {conns.slice(0, 3).map((c) => {
-              const d = devices.find((x) => x.id === c.deviceId);
+              const d = certificates.find((x) => x.id === c.certificateId);
               return (
                 <li key={c.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 text-sm">
                   <span className="w-28 truncate">{d?.name}</span>

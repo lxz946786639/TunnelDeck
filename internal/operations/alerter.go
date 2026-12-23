@@ -41,7 +41,7 @@ func (a *Alerter) Run(ctx context.Context) {
 const CertExpiringFingerprintPrefix = "cert-expiring:"
 
 func (a *Alerter) evaluate(ctx context.Context) error {
-	// Certificate expiry alerts are owned by ExpiryWorker (see expiry.go).
+	// CertificateVersion expiry alerts are owned by ExpiryWorker (see expiry.go).
 	// Only stale alerts whose certificate is no longer expiring are closed
 	// here.
 	if err := a.resolveStaleCertificateAlerts(ctx); err != nil {
@@ -78,7 +78,7 @@ func (a *Alerter) evaluate(ctx context.Context) error {
 		if _, _, err := a.Store.UpsertAlert(ctx, "global_push_conflict", "info", "global-push", "system", nil,
 			"分流策略与全局默认可能不一致",
 			fmt.Sprintf("检测到 %d 台设备使用分流（split tunnel），全局默认路由变更后可能产生偏差，请核对。", len(conflicts)),
-			map[string]any{"label": "前往设备与证书", "to": "/admin/devices"},
+			map[string]any{"label": "前往设备与证书", "to": "/admin/certificates"},
 			map[string]any{"count": len(conflicts)},
 		); err != nil {
 			return err

@@ -145,7 +145,7 @@ export default function ClientEndpointPage() {
         />
       )}
       <Banner tone="neutral">
-        该地址仅影响新生成的 .ovpn 配置内容；证书、路由策略与已签发设备不受影响。已下载到本地的
+        该地址仅影响新生成的 .ovpn 配置内容；证书、路由策略与已签发证书不受影响。已下载到本地的
         .ovpn 文件仍保留下载时的地址，如需更新请重新下载。
       </Banner>
     </div>

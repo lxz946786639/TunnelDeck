@@ -1,23 +1,23 @@
 import type { ApiNotification } from "../../api/types"
 
-export type NotificationKind = "device_request" | "alert" | "operation"
+export type NotificationKind = "certificate_request" | "alert" | "operation"
 
 export const notificationKindLabels: Record<NotificationKind, string> = {
-  device_request: "签发申请",
+  certificate_request: "签发申请",
   alert: "告警",
   operation: "任务",
 }
 
 export function notificationKind(value: string): NotificationKind {
-  return value === "device_request" || value === "alert" || value === "operation" ? value : "alert"
+  return value === "certificate_request" || value === "alert" || value === "operation" ? value : "alert"
 }
 
 /** The business page a notification should open. Operations use the task
  *  drawer (opened via openOp) instead of a URL, so they return null. */
 export function notificationTarget(notification: ApiNotification): string | null {
   switch (notificationKind(notification.type)) {
-    case "device_request":
-      return "/admin/devices?request=" + encodeURIComponent(notification.key.split(":")[1] ?? "")
+    case "certificate_request":
+      return "/admin/certificates?request=" + encodeURIComponent(notification.key.split(":")[1] ?? "")
     case "alert":
       return "/admin/alerts?id=" + encodeURIComponent(notification.key.split(":")[1] ?? "")
     case "operation":

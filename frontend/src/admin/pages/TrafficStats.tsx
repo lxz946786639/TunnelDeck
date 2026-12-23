@@ -95,7 +95,7 @@ export default function TrafficStats({
     };
   });
   const byUser = new Map<string, Rank>(),
-    byDevice = new Map<string, Rank>();
+    byCertificateAsset = new Map<string, Rank>();
   let up = 0,
     down = 0,
     count = 0,
@@ -108,12 +108,12 @@ export default function TrafficStats({
     up += part.up;
     down += part.down;
     duration += part.duration;
-    if (!c.userId || !c.deviceId) {
+    if (!c.userId || !c.certificateId) {
       unknown++;
       continue;
     }
     rank(byUser, c.userId, owner(c), part.up + part.down);
-    rank(byDevice, c.deviceId, asset(c) + " · " + owner(c), part.up + part.down);
+    rank(byCertificateAsset, c.certificateId, asset(c) + " · " + owner(c), part.up + part.down);
   }
   const max = Math.max(1, ...series.map((d) => Math.max(d.up, d.down)));
   const selected = hover === null ? null : series[hover];
@@ -282,7 +282,7 @@ export default function TrafficStats({
           </Card>
           <div className="grid gap-4 lg:grid-cols-2">
             <Ranking title="用户排行" map={byUser} />
-            <Ranking title="设备排行" map={byDevice} />
+            <Ranking title="证书排行" map={byCertificateAsset} />
           </div>
         </>
       )}

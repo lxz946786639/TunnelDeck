@@ -67,7 +67,7 @@ func (w *Worker) execute(ctx context.Context, op domain.Operation, input json.Ra
 	if op.Type == "certificate_issue" && w.Issuer != nil {
 		return w.Issuer.Execute(ctx, op, input)
 	}
-	if (op.Type == "certificate_renew" || op.Type == "certificate_rotate" || op.Type == "certificate_revoke" || op.Type == "crl_publish" || op.Type == "device_delete" || op.Type == "user_delete") && w.Lifecycle != nil {
+	if (op.Type == "certificate_renew" || op.Type == "certificate_rotate" || op.Type == "certificate_revoke" || op.Type == "crl_publish" || op.Type == "certificate_delete" || op.Type == "user_delete") && w.Lifecycle != nil {
 		return w.Lifecycle.Execute(ctx, op, input)
 	}
 	if op.Type == "certificate_policy_apply" && w.PolicyApply != nil {
@@ -395,7 +395,7 @@ var operationDefinitions = map[string]operationDefinition{
 	"network_nat_apply":        {},
 	"server_restart":           {},
 	"backup_create":            {},
-	"device_delete":            {},
+	"certificate_delete":            {},
 }
 
 func autoRetryable(operationType string) bool {

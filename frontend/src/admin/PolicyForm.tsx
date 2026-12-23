@@ -284,24 +284,25 @@ export function PolicyFacts({ resolved }: { resolved: Resolved | null }) {
 
 /** 归属标签。 */
 export function ownerLabel(userId: string | undefined, users: { id: string; login: string }[]) {
-  if (!userId) return "独立设备";
+  if (!userId) return "独立证书";
   return users.find((u) => u.id === userId)?.login ?? "未知用户";
 }
 
 type PolicyAdjustProps = {
-  deviceId: string;
-  deviceName: string;
+  certificateId: string;
+  certificateName: string;
   current?: ApiPolicyRevision;
   revisions?: ApiPolicyRevision[];
   onClose: () => void;
   onApplied?: (operationId: string) => void;
 };
 
-/** 设备策略调整弹窗：预览 → 确认 → 提交真实 apply 任务。 */
-export function PolicyAdjust({ deviceId, deviceName, current, revisions = [], onClose, onApplied }: PolicyAdjustProps) {
+/** 证书策略调整弹窗：预览 → 确认 → 提交真实 apply 任务。 */
+export function PolicyAdjust({ certificateId, certificateName, current, revisions = [], onClose, onApplied }: PolicyAdjustProps) {
   const config = useConfig();
   const ops = useOps();
   const defaults = config?.defaults ?? null;
+  const routeCidrs = (config?.serverRoutes ?? []).map((r) => r.network + "/" + r.mask);
   const refresh = ops?.refresh;
   const [draft, setDraft] = useState<PolicyDraft>(() =>
     current
@@ -319,7 +320,7 @@ export function PolicyAdjust({ deviceId, deviceName, current, revisions = [], on
   const [preview, setPreview] = useState<{ policy: Record<string, unknown> } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [editing, setEditing] = useState(false);
-  const def = defaultsFrom(defaults);
+  const def = defaultsFrom(defaults, routeCidrs);
   const resolved = resolve(draft, def);
   const checks = precheck(draft, resolved, {
     defaults: def,
@@ -346,7 +347,7 @@ export function PolicyAdjust({ deviceId, deviceName, current, revisions = [], on
     setBusy(true);
     setError("");
     try {
-      const result = await previewRoutingPolicy(deviceId, {
+      const result = await previewRoutingPolicy(certificateId, {
         mode: resolved?.mode ?? "full_tunnel",
         route_cidrs: resolved?.mode === "full_tunnel" ? [] : normalize(resolved?.routes ?? []),
         dns_servers: resolved?.dns ?? [],
@@ -365,7 +366,7 @@ export function PolicyAdjust({ deviceId, deviceName, current, revisions = [], on
     setBusy(true);
     setError("");
     try {
-      const result = await applyRoutingPolicy(deviceId, {
+      const result = await applyRoutingPolicy(certificateId, {
         mode: resolved?.mode ?? "full_tunnel",
         route_cidrs: resolved?.mode === "full_tunnel" ? [] : normalize(resolved?.routes ?? []),
         dns_servers: resolved?.dns ?? [],
@@ -408,7 +409,7 @@ export function PolicyAdjust({ deviceId, deviceName, current, revisions = [], on
     <Drawer
       open
       width={720}
-      title={"路由策略 · " + deviceName}
+      title={"路由策略 · " + certificateName}
       subtitle={editing ? "修改策略后需预检并创建应用任务" : "查看当前生效策略与版本历史"}
       onClose={onClose}
       footer={
@@ -449,7 +450,7 @@ export function PolicyAdjust({ deviceId, deviceName, current, revisions = [], on
         ? policyPending(current)
           ? "已冻结，待证书签发后生效 · " + fmtDateTime(current.created_at)
           : "已应用 · " + fmtDateTime(current.applied_at ?? current.created_at)
-        : "该设备尚未生成路由策略版本"}
+        : "该证书尚未生成路由策略版本"}
             </p>
           </div>
           <div>
@@ -464,7 +465,7 @@ export function PolicyAdjust({ deviceId, deviceName, current, revisions = [], on
       ) : (
         <div className="space-y-5">
           <Banner tone="neutral">
-            策略变更生成新版本并由后台任务应用；应用前不会写入任何设备配置。当前版本：
+            策略变更生成新版本并由后台任务应用；应用前不会写入任何证书配置。当前版本：
             {current ? "v" + current.version + "（" + fmtDateTime(current.created_at) + "）" : "无"}
           </Banner>
           <PolicyEditor draft={draft} onChange={setDraft} defaults={def} />
@@ -507,7 +508,7 @@ export function PolicyAdjust({ deviceId, deviceName, current, revisions = [], on
           {!preview && !confirming && <Prechecks checks={checks} />}
           {confirming && (
             <Banner tone="warn" title="确认应用策略">
-              将为设备「{deviceName}」创建策略应用任务。若设备当前在线，新配置在下次连接后生效。
+              将为证书「{certificateName}」创建策略应用任务。若证书当前在线，新配置在下次连接后生效。
             </Banner>
           )}
         </div>
@@ -519,7 +520,7 @@ export function PolicyAdjust({ deviceId, deviceName, current, revisions = [], on
 /** 策略版本历史（只读）。 */
 export function PolicyHistory({ revisions }: { revisions: ApiPolicyRevision[] }) {
   if (!revisions.length)
-    return <Banner tone="neutral">该设备暂无策略版本记录。</Banner>;
+    return <Banner tone="neutral">该证书暂无策略版本记录。</Banner>;
   return (
     <ul className="space-y-2">
       {revisions.map((r) => (

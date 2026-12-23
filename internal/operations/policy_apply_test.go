@@ -12,7 +12,7 @@ import (
 
 type policyApplyStoreStub struct {
 	revision domain.PolicyRevision
-	device   domain.Device
+	certificate   domain.CertificateAsset
 	active   uuid.UUID
 	applied  uuid.UUID
 }
@@ -21,11 +21,11 @@ func (s *policyApplyStoreStub) FindPolicyRevisionByID(context.Context, uuid.UUID
 	return s.revision, nil
 }
 
-func (s *policyApplyStoreStub) FindDevice(context.Context, uuid.UUID) (domain.Device, error) {
-	return s.device, nil
+func (s *policyApplyStoreStub) FindCertificateAsset(context.Context, uuid.UUID) (domain.CertificateAsset, error) {
+	return s.certificate, nil
 }
 
-func (s *policyApplyStoreStub) SetDeviceActivePolicy(_ context.Context, _, revisionID uuid.UUID) error {
+func (s *policyApplyStoreStub) SetCertificateAssetActivePolicy(_ context.Context, _, revisionID uuid.UUID) error {
 	s.active = revisionID
 	return nil
 }
@@ -35,11 +35,11 @@ func (s *policyApplyStoreStub) MarkPolicyRevisionApplied(_ context.Context, revi
 	return nil
 }
 
-func TestPolicyApplyUnissuedDeviceDefersUntilIssuance(t *testing.T) {
-	deviceID, revisionID := uuid.New(), uuid.New()
+func TestPolicyApplyUnissuedCertificateAssetDefersUntilIssuance(t *testing.T) {
+	certificateID, revisionID := uuid.New(), uuid.New()
 	st := &policyApplyStoreStub{
-		revision: domain.PolicyRevision{ID: revisionID, DeviceID: deviceID, Mode: domain.PolicySplitTunnel},
-		device:   domain.Device{ID: deviceID},
+		revision: domain.PolicyRevision{ID: revisionID, CertificateID: certificateID, Mode: domain.PolicySplitTunnel},
+		certificate:   domain.CertificateAsset{ID: certificateID},
 	}
 	ccdCalls := 0
 	executor := &PolicyApplyExecutor{
@@ -49,13 +49,13 @@ func TestPolicyApplyUnissuedDeviceDefersUntilIssuance(t *testing.T) {
 		},
 	}
 	executor.Store = st
-	input, _ := json.Marshal(PolicyApplyInput{DeviceID: deviceID, PolicyRevisionID: revisionID})
+	input, _ := json.Marshal(PolicyApplyInput{CertificateID: certificateID, PolicyRevisionID: revisionID})
 	result, err := executor.Execute(context.Background(), domain.Operation{RequestID: "req-1"}, input)
 	if err != nil {
 		t.Fatalf("unissued policy apply must succeed: %v", err)
 	}
 	if ccdCalls != 0 {
-		t.Fatalf("unissued device must not write CCD, got %d calls", ccdCalls)
+		t.Fatalf("unissued certificate must not write CCD, got %d calls", ccdCalls)
 	}
 	if st.active != revisionID {
 		t.Fatalf("active policy was not set: %s", st.active)
@@ -73,11 +73,11 @@ func TestPolicyApplyUnissuedDeviceDefersUntilIssuance(t *testing.T) {
 	}
 }
 
-func TestPolicyApplyIssuedDeviceMarksApplied(t *testing.T) {
-	deviceID, revisionID := uuid.New(), uuid.New()
+func TestPolicyApplyIssuedCertificateAssetMarksApplied(t *testing.T) {
+	certificateID, revisionID := uuid.New(), uuid.New()
 	st := &policyApplyStoreStub{
-		revision: domain.PolicyRevision{ID: revisionID, DeviceID: deviceID, Mode: domain.PolicySplitTunnel},
-		device:   domain.Device{ID: deviceID, CurrentCN: "td-dev-test01"},
+		revision: domain.PolicyRevision{ID: revisionID, CertificateID: certificateID, Mode: domain.PolicySplitTunnel},
+		certificate:   domain.CertificateAsset{ID: certificateID, CurrentCN: "td-dev-test01"},
 	}
 	ccdCalls := 0
 	executor := &PolicyApplyExecutor{
@@ -87,7 +87,7 @@ func TestPolicyApplyIssuedDeviceMarksApplied(t *testing.T) {
 		},
 	}
 	executor.Store = st
-	input, _ := json.Marshal(PolicyApplyInput{DeviceID: deviceID, PolicyRevisionID: revisionID})
+	input, _ := json.Marshal(PolicyApplyInput{CertificateID: certificateID, PolicyRevisionID: revisionID})
 	if _, err := executor.Execute(context.Background(), domain.Operation{RequestID: "req-1"}, input); err != nil {
 		t.Fatalf("issued policy apply failed: %v", err)
 	}
@@ -100,10 +100,10 @@ func TestPolicyApplyIssuedDeviceMarksApplied(t *testing.T) {
 }
 
 func TestPolicyApplyCCDWriteFailure(t *testing.T) {
-	deviceID, revisionID := uuid.New(), uuid.New()
+	certificateID, revisionID := uuid.New(), uuid.New()
 	st := &policyApplyStoreStub{
-		revision: domain.PolicyRevision{ID: revisionID, DeviceID: deviceID, Mode: domain.PolicySplitTunnel},
-		device:   domain.Device{ID: deviceID, CurrentCN: "td-dev-test01"},
+		revision: domain.PolicyRevision{ID: revisionID, CertificateID: certificateID, Mode: domain.PolicySplitTunnel},
+		certificate:   domain.CertificateAsset{ID: certificateID, CurrentCN: "td-dev-test01"},
 	}
 	executor := &PolicyApplyExecutor{
 		WriteCCD: func(context.Context, string, map[string]any) (any, error) {
@@ -111,7 +111,7 @@ func TestPolicyApplyCCDWriteFailure(t *testing.T) {
 		},
 	}
 	executor.Store = st
-	input, _ := json.Marshal(PolicyApplyInput{DeviceID: deviceID, PolicyRevisionID: revisionID})
+	input, _ := json.Marshal(PolicyApplyInput{CertificateID: certificateID, PolicyRevisionID: revisionID})
 	if _, err := executor.Execute(context.Background(), domain.Operation{RequestID: "req-1"}, input); err == nil {
 		t.Fatal("CCD write failure must fail the operation")
 	}

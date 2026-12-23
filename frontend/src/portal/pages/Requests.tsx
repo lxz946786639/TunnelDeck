@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ClipboardList, FileText, LoaderCircle } from "lucide-react";
 
-import { myDeviceRequestDetail } from "../../api/portal";
+import { myCertificateRequestDetail } from "../../api/portal";
 import type { ApiAuditEvent, ApiOperation } from "../../api/types";
 import { Button, Card, DescList, Mono, PageHeader } from "../../ds/primitives";
 import { Drawer } from "../../ds/overlay";
@@ -36,7 +36,7 @@ function requestDisplayHint(r: PortalRequest) {
     case "issuing":
       return "已批准，证书签发任务进行中。";
     case "completed":
-      return "签发完成，可在「我的设备」中查看初始凭据。";
+      return "签发完成，可在「我的证书」中查看初始凭据。";
     case "issue_failed":
       return "签发任务未成功，请联系管理员处理。";
     case "rejected":
@@ -48,13 +48,13 @@ function requestDisplayHint(r: PortalRequest) {
 
 /** 审计动作中文映射（申请处理记录时间线用）。 */
 const auditActionLabels: Record<string, string> = {
-  "device_request.submit": "提交申请",
-  "device_request.approved": "管理员批准",
-  "device_request.rejected": "管理员拒绝",
-  "device_request.coverage_exception": "网段覆盖例外",
-  "device_request.auto_issue_requested": "签发任务已创建",
-  "device_request.auto_issue_failed": "签发任务创建失败",
-  "device_request.password_revealed": "一次性凭据已读取",
+  "certificate_request.submit": "提交申请",
+  "certificate_request.approved": "管理员批准",
+  "certificate_request.rejected": "管理员拒绝",
+  "certificate_request.coverage_exception": "网段覆盖例外",
+  "certificate_request.auto_issue_requested": "签发任务已创建",
+  "certificate_request.auto_issue_failed": "签发任务创建失败",
+  "certificate_request.password_revealed": "一次性凭据已读取",
 };
 
 function auditActionLabel(action: string) {
@@ -132,7 +132,7 @@ function RequestTimeline({ request }: { request: PortalRequest }) {
     let cancelled = false;
     setLoading(true);
     setError("");
-    myDeviceRequestDetail(request.id)
+    myCertificateRequestDetail(request.id)
       .then((detail) => {
         if (cancelled) return;
         setData({ audits: detail.audits ?? [], operations: detail.operations ?? [] });
@@ -194,7 +194,7 @@ export default function Requests() {
     <>
       <PageHeader
         title="我的申请"
-        desc="新增设备与证书重签均需管理员审核。批准后自动签发；签发完成后在「我的设备」中查看初始凭据。"
+        desc="新增证书管理重签均需管理员审核。批准后自动签发；签发完成后在「我的证书」中查看初始凭据。"
       />
       {error && !stale ? (
         <Card>
@@ -209,7 +209,7 @@ export default function Requests() {
           <EmptyState
             icon={<ClipboardList className="size-5" />}
             title="暂无申请"
-            desc="在「我的设备」中申请新增设备或重签证书，提交后可在这里跟踪处理进度。"
+            desc="在「我的证书」中申请新增证书或重签证书，提交后可在这里跟踪处理进度。"
           />
         </Card>
       ) : (
@@ -222,7 +222,7 @@ export default function Requests() {
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-ink">
-                        {r.kind === "new_device" ? "新增设备" : "证书重签"} · {r.deviceName}
+                        {r.kind === "new_certificate" ? "新增证书" : "证书重签"} · {r.certificateName}
                       </p>
                       <p className="mt-0.5 text-xs text-ink-3">
                         {r.platform} · 提交于 {fmtDateTime(r.createdAt)}
@@ -254,14 +254,14 @@ export default function Requests() {
         </ul>
       )}
 
-      <Drawer open={!!open} onClose={() => setOpenId(null)} title={open ? (open.kind === "new_device" ? "新增设备申请" : "证书重签申请") : ""} subtitle={open?.deviceName} width={560}>
+      <Drawer open={!!open} onClose={() => setOpenId(null)} title={open ? (open.kind === "new_certificate" ? "新增证书申请" : "证书重签申请") : ""} subtitle={open?.certificateName} width={560}>
         {open && (
           <div className="space-y-5">
             <section>
               <h3 className="mb-2 text-sm font-semibold text-ink">申请信息</h3>
               <DescList
                 items={[
-                  { label: "类型", value: open.kind === "new_device" ? "新增设备" : "证书重签" },
+                  { label: "类型", value: open.kind === "new_certificate" ? "新增证书" : "证书重签" },
                   { label: "平台", value: open.platform },
                   { label: "申请理由", value: open.reason || "—" },
                   { label: "有效期", value: open.validityDays + " 天" },

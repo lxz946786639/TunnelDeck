@@ -20,7 +20,7 @@ import (
 type SystemSettings struct {
 	DefaultAccountType      string    `json:"default_account_type"`
 	TempAccountDefaultDays  int       `json:"temp_account_default_days"`
-	DeviceLimitPerUser      int       `json:"device_limit_per_user"`
+	CertificateAssetLimitPerUser      int       `json:"certificate_limit_per_user"`
 	PasswordMinLength       int       `json:"password_min_length"`
 	CertExpiryWarnDays      []int     `json:"cert_expiry_warn_days"`
 	SessionIdleMinutes      int       `json:"session_idle_minutes"`
@@ -47,7 +47,7 @@ func DefaultSystemSettings() SystemSettings {
 	return SystemSettings{
 		DefaultAccountType:      "long",
 		TempAccountDefaultDays:  7,
-		DeviceLimitPerUser:      3,
+		CertificateAssetLimitPerUser:      3,
 		PasswordMinLength:       6,
 		CertExpiryWarnDays:      []int{30, 14, 7, 1},
 		SessionIdleMinutes:      30,
@@ -93,8 +93,8 @@ func (s SystemSettings) validate() error {
 	if s.TempAccountDefaultDays < 1 || s.TempAccountDefaultDays > 3650 {
 		return errors.New("临时账号默认期限必须在 1–3650 天之间")
 	}
-	if s.DeviceLimitPerUser < 1 || s.DeviceLimitPerUser > 100 {
-		return errors.New("每用户设备上限必须在 1–100 台之间")
+	if s.CertificateAssetLimitPerUser < 1 || s.CertificateAssetLimitPerUser > 100 {
+		return errors.New("每用户证书上限必须在 1–100 张之间")
 	}
 	if s.PasswordMinLength < MinSystemPasswordLength || s.PasswordMinLength > MaxSystemPasswordLength {
 		return fmt.Errorf("密码最小长度必须在 %d–%d 位之间", MinSystemPasswordLength, MaxSystemPasswordLength)
@@ -185,13 +185,13 @@ func (s *Store) GetSystemSettings(ctx context.Context) (SystemSettings, error) {
 	var value SystemSettings
 	var warnDays []byte
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT default_account_type, temp_account_default_days, device_limit_per_user,
+		SELECT default_account_type, temp_account_default_days, certificate_limit_per_user,
 		       password_min_length, cert_expiry_warn_days, session_idle_minutes,
 		       session_absolute_minutes, login_limit, login_lock_minutes,
 		       audit_retention_days, connection_retention_days, backup_retention_days,
 		       rpo_target, rto_target, updated_by, updated_at
 		FROM system_settings WHERE id = true`).Scan(
-		&value.DefaultAccountType, &value.TempAccountDefaultDays, &value.DeviceLimitPerUser,
+		&value.DefaultAccountType, &value.TempAccountDefaultDays, &value.CertificateAssetLimitPerUser,
 		&value.PasswordMinLength, &warnDays, &value.SessionIdleMinutes,
 		&value.SessionAbsoluteMinutes, &value.LoginLimit, &value.LoginLockMinutes,
 		&value.AuditRetentionDays, &value.ConnectionRetentionDays, &value.BackupRetentionDays,
@@ -242,7 +242,7 @@ func (s *Store) SaveSystemSettings(ctx context.Context, input SystemSettings, ac
 		UPDATE system_settings SET
 		  default_account_type = $1,
 		  temp_account_default_days = $2,
-		  device_limit_per_user = $3,
+		  certificate_limit_per_user = $3,
 		  password_min_length = $4,
 		  cert_expiry_warn_days = $5,
 		  session_idle_minutes = $6,
@@ -257,7 +257,7 @@ func (s *Store) SaveSystemSettings(ctx context.Context, input SystemSettings, ac
 		  updated_by = $15,
 		  updated_at = $16
 		WHERE id = true`,
-		input.DefaultAccountType, input.TempAccountDefaultDays, input.DeviceLimitPerUser,
+		input.DefaultAccountType, input.TempAccountDefaultDays, input.CertificateAssetLimitPerUser,
 		input.PasswordMinLength, warnDays, input.SessionIdleMinutes, input.SessionAbsoluteMinutes,
 		input.LoginLimit, input.LoginLockMinutes, input.AuditRetentionDays,
 		input.ConnectionRetentionDays, input.BackupRetentionDays, input.RPOTarget,

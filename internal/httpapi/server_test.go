@@ -67,39 +67,19 @@ func decodeError(t *testing.T, rec *httptest.ResponseRecorder) apiErrorBody {
 	return envelope.Error
 }
 
-func TestDeviceCreateRejectsInvalidJSON(t *testing.T) {
+func TestCertificateAssetDirectCreateIsDisabled(t *testing.T) {
 	s := newTestServer(t)
-	rec := callHandler(t, s, s.devices, http.MethodPost, "/api/v1/devices", `{"name":`)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for invalid JSON, got %d: %s", rec.Code, rec.Body.String())
-	}
-	if code := decodeError(t, rec).Code; code != "INVALID_JSON" {
-		t.Fatalf("expected INVALID_JSON, got %s", code)
-	}
-}
-
-func TestDeviceCreateRequiresName(t *testing.T) {
-	s := newTestServer(t)
-	rec := callHandler(t, s, s.devices, http.MethodPost, "/api/v1/devices", `{"platform":"other"}`)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for missing name, got %d: %s", rec.Code, rec.Body.String())
-	}
-	if code := decodeError(t, rec).Code; code != "DEVICE_INVALID" {
-		t.Fatalf("expected DEVICE_INVALID, got %s", code)
-	}
-}
-
-func TestDeviceCreateRejectsUnknownFields(t *testing.T) {
-	s := newTestServer(t)
-	rec := callHandler(t, s, s.devices, http.MethodPost, "/api/v1/devices", `{"name":"ok","hacker":true}`)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for unknown field, got %d: %s", rec.Code, rec.Body.String())
+	for _, body := range []string{`{"name":`, `{"platform":"other"}`, `{"name":"ok","hacker":true}`} {
+		rec := callHandler(t, s, s.certificates, http.MethodPost, "/api/v1/certificates", body)
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("expected 405 for disabled direct create, got %d: %s", rec.Code, rec.Body.String())
+		}
 	}
 }
 
 func TestCertificateIssueRejectsUnknownFields(t *testing.T) {
 	s := newTestServer(t)
-	rec := callHandler(t, s, s.certificateIssue, http.MethodPost, "/api/v1/certificates/issue", `{"device_id":"not-a-uuid","bogus":1}`)
+	rec := callHandler(t, s, s.certificateIssue, http.MethodPost, "/api/v1/certificates/issue", `{"certificate_id":"not-a-uuid","bogus":1}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid payload, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -116,21 +96,21 @@ func TestCertificateIssueWithoutDatabaseFails(t *testing.T) {
 	}
 }
 
-func TestDeviceRequestActionRejectsBadAction(t *testing.T) {
+func TestCertificateRequestActionRejectsBadAction(t *testing.T) {
 	s := newTestServer(t)
 	id := uuid.New()
-	rec := callHandler(t, s, s.deviceRequestAction, http.MethodPost, "/api/v1/device-requests/"+id.String()+"/maybe", `{}`)
+	rec := callHandler(t, s, s.certificateRequestAction, http.MethodPost, "/api/v1/certificate-requests/"+id.String()+"/maybe", `{}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for unknown action, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if code := decodeError(t, rec).Code; code != "DEVICE_REQUEST_ACTION_INVALID" {
-		t.Fatalf("expected DEVICE_REQUEST_ACTION_INVALID, got %s", code)
+	if code := decodeError(t, rec).Code; code != "CERTIFICATE_REQUEST_ACTION_INVALID" {
+		t.Fatalf("expected CERTIFICATE_REQUEST_ACTION_INVALID, got %s", code)
 	}
 }
 
-func TestDeviceRequestActionRejectsBadID(t *testing.T) {
+func TestCertificateRequestActionRejectsBadID(t *testing.T) {
 	s := newTestServer(t)
-	rec := callHandler(t, s, s.deviceRequestAction, http.MethodPost, "/api/v1/device-requests/not-a-uuid/approve", `{}`)
+	rec := callHandler(t, s, s.certificateRequestAction, http.MethodPost, "/api/v1/certificate-requests/not-a-uuid/approve", `{}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid id, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -139,9 +119,9 @@ func TestDeviceRequestActionRejectsBadID(t *testing.T) {
 	}
 }
 
-func TestDeviceRequestActionRejectsGet(t *testing.T) {
+func TestCertificateRequestActionRejectsGet(t *testing.T) {
 	s := newTestServer(t)
-	rec := callHandler(t, s, s.deviceRequestAction, http.MethodGet, "/api/v1/device-requests/"+uuid.NewString()+"/approve", "")
+	rec := callHandler(t, s, s.certificateRequestAction, http.MethodGet, "/api/v1/certificate-requests/"+uuid.NewString()+"/approve", "")
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("expected 405 for GET, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -218,8 +198,8 @@ func TestProtectedRoutesRequireSession(t *testing.T) {
 	s := newTestServer(t)
 	handler := s.Handler()
 	cases := []struct{ method, path string }{
-		{http.MethodGet, "/api/v1/devices"},
-		{http.MethodPost, "/api/v1/devices"},
+		{http.MethodGet, "/api/v1/certificates"},
+		{http.MethodPost, "/api/v1/certificates"},
 		{http.MethodPost, "/api/v1/certificates/issue"},
 		{http.MethodPost, "/api/v1/server/restart"},
 		{http.MethodPost, "/api/v1/backups"},
@@ -241,7 +221,7 @@ func TestCSRFProtectedWritesRequireToken(t *testing.T) {
 	s := newTestServer(t)
 	handler := s.Handler()
 	// A session cookie without a CSRF header must be rejected on writes.
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/devices", strings.NewReader(`{"name":"x"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/certificates", strings.NewReader(`{"name":"x"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.AddCookie(&http.Cookie{Name: s.Config.CookieName, Value: "any-token"})
 	rec := httptest.NewRecorder()
@@ -264,18 +244,18 @@ func TestHealthEndpointsWorkWithoutDB(t *testing.T) {
 	}
 }
 
-// TestAutoIssueForRequestRequiresValidDeviceName verifies the approval-time
-// auto-issuance guard: a request whose device name is too short must fail
+// TestAutoIssueForRequestRequiresValidCertificateName verifies the approval-time
+// auto-issuance guard: a request whose certificate name is too short must fail
 // before any database access, so the approval itself is never blocked by a
 // malformed request row.
-func TestAutoIssueForRequestRequiresValidDeviceName(t *testing.T) {
+func TestAutoIssueForRequestRequiresValidCertificateName(t *testing.T) {
 	s := newTestServer(t)
-	request := store.DeviceRequest{ID: uuid.New(), UserID: uuid.New(), Kind: "new_device", DeviceName: "x", Platform: "Windows", State: "approved"}
-	if _, err := s.autoIssueForRequest(context.Background(), httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/v1/device-requests/"+request.ID.String()+"/approve", nil), request, nil); err == nil {
-		t.Fatal("expected short device name to be rejected")
+	request := store.CertificateRequest{ID: uuid.New(), UserID: uuid.New(), Kind: "new_certificate", CertificateName: "x", Platform: "Windows", State: "approved"}
+	if _, err := s.autoIssueForRequest(context.Background(), httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/v1/certificate-requests/"+request.ID.String()+"/approve", nil), request, nil); err == nil {
+		t.Fatal("expected short certificate name to be rejected")
 	}
-	request.DeviceName = strings.Repeat("ab", 33) // 66 characters
-	if _, err := s.autoIssueForRequest(context.Background(), httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/v1/device-requests/"+request.ID.String()+"/approve", nil), request, nil); err == nil {
-		t.Fatal("expected over-long device name to be rejected")
+	request.CertificateName = strings.Repeat("ab", 33) // 66 characters
+	if _, err := s.autoIssueForRequest(context.Background(), httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/api/v1/certificate-requests/"+request.ID.String()+"/approve", nil), request, nil); err == nil {
+		t.Fatal("expected over-long certificate name to be rejected")
 	}
 }

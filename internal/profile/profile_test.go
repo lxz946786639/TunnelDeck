@@ -7,7 +7,7 @@ import (
 
 func TestBuild(t *testing.T) {
 	opts := Options{
-		DeviceName:       "dev-1",
+		CertificateName:       "dev-1",
 		CommonName:       "dev-1",
 		RemoteHost:       "vpn.example.com",
 		RemotePort:       11194,
@@ -48,7 +48,7 @@ func TestBuild(t *testing.T) {
 
 func TestBuildFullTunnelAddsDefaultGateway(t *testing.T) {
 	opts := Options{
-		DeviceName:       "dev-full",
+		CertificateName:       "dev-full",
 		CommonName:       "dev-full",
 		RemoteHost:       "vpn.example.com",
 		RemotePort:       11194,
@@ -79,7 +79,7 @@ func TestBuildFullTunnelAddsDefaultGateway(t *testing.T) {
 
 func TestBuildSplitTunnelDoesNotAddDefaultGateway(t *testing.T) {
 	opts := Options{
-		DeviceName:       "dev-split",
+		CertificateName:       "dev-split",
 		CommonName:       "dev-split",
 		RemoteHost:       "vpn.example.com",
 		RemotePort:       11194,
@@ -106,7 +106,7 @@ func TestBuildSplitTunnelDoesNotAddDefaultGateway(t *testing.T) {
 
 func TestBuildRejectsBadInput(t *testing.T) {
 	base := Options{
-		DeviceName:       "dev-1",
+		CertificateName:       "dev-1",
 		RemoteHost:       "vpn.example.com",
 		RemotePort:       1194,
 		Protocol:         "tcp",
@@ -165,7 +165,7 @@ func TestNormalizeRemoteHostAndIPv6Rendering(t *testing.T) {
 		}
 	}
 	opts := Options{
-		DeviceName:       "dev-v6",
+		CertificateName:       "dev-v6",
 		RemoteHost:       "2001:db8::1",
 		RemotePort:       1194,
 		Protocol:         "udp",

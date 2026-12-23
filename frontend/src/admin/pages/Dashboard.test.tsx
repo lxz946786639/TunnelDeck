@@ -28,7 +28,7 @@ vi.mock("../ConfigStore", () => ({
 }));
 vi.mock("../Inventory", () => ({
   useInventory: () => ({
-    devices: [],
+    certificates: [],
     users: [],
     online: () => "离线",
     stale: false,
@@ -47,7 +47,7 @@ const alert = (index: number) => ({
   code: `ALERT-${index}`,
   level: "warning",
   fingerprint: `fingerprint-${index}`,
-  target_type: "device",
+  target_type: "certificate",
   title: `告警 ${index}`,
   summary: `摘要 ${index}`,
   state: "open",

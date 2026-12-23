@@ -103,7 +103,7 @@ const operationLabels: Record<string, { title: string; category: string }> = {
   server_config_rollback: { title: "回滚服务配置", category: "服务配置" },
   network_apply: { title: "应用网络配置", category: "网络" },
   network_nat_apply: { title: "应用 NAT 配置", category: "网络" },
-  device_delete: { title: "删除设备", category: "设备" },
+  certificate_delete: { title: "删除证书", category: "证书" },
   session_disconnect: { title: "断开会话", category: "连接" },
   backup_create: { title: "创建备份", category: "备份" },
   backup_restore: { title: "恢复备份", category: "恢复" },

@@ -210,13 +210,13 @@ func (s *Store) trafficRanksInWindow(ctx context.Context, from, to time.Time, gr
 	if limit <= 0 || limit > 100 {
 		limit = 10
 	}
-	keyExpr := `COALESCE('certificate:' || COALESCE(s.certificate_id, legacy.id)::text, 'common_name:' || s.common_name)`
-	deviceIDExpr := `COALESCE(s.device_id, legacy.device_id)`
+	keyExpr := `COALESCE('certificate:' || COALESCE(s.certificate_id, legacy.certificate_id)::text, 'common_name:' || s.common_name)`
+	certificateIDExpr := `COALESCE(s.certificate_id, legacy.certificate_id)`
 	labelExpr := `COALESCE(NULLIF(d.name, ''), s.common_name)`
 	subtitleExpr := `s.common_name`
 	if groupBy == TrafficRankByUser {
 		keyExpr = `CASE WHEN d.user_id IS NULL THEN 'unassigned' ELSE 'user:' || d.user_id::text END`
-		labelExpr = `CASE WHEN d.user_id IS NULL THEN '独立设备' ELSE COALESCE(NULLIF(u.display_name, ''), u.username) END`
+		labelExpr = `CASE WHEN d.user_id IS NULL THEN '独立证书' ELSE COALESCE(NULLIF(u.display_name, ''), u.username) END`
 		subtitleExpr = `CASE WHEN d.user_id IS NULL THEN '' ELSE u.username END`
 	}
 	query := trafficBucketSQL + `
@@ -228,14 +228,14 @@ SELECT ` + keyExpr + ` AS rank_key,
 FROM increments i
 JOIN vpn_sessions s ON s.id = i.session_id
 LEFT JOIN LATERAL (
-  SELECT c.id, c.device_id
-  FROM certificates c
-  WHERE c.id = s.certificate_id
-     OR (s.certificate_id IS NULL AND c.common_name = s.common_name)
+  SELECT c.id, c.certificate_id
+  FROM certificate_versions c
+  WHERE c.id = s.certificate_version_id
+     OR (s.certificate_version_id IS NULL AND s.certificate_id IS NULL AND c.common_name = s.common_name)
   ORDER BY c.issued_at DESC, c.id DESC
   LIMIT 1
 ) legacy ON true
-LEFT JOIN devices d ON d.id = ` + deviceIDExpr + `
+LEFT JOIN certificates d ON d.id = ` + certificateIDExpr + `
 LEFT JOIN users u ON u.id = d.user_id
 GROUP BY ` + keyExpr + `
 ORDER BY SUM(i.bytes_in + i.bytes_out) DESC, rank_key
@@ -260,7 +260,7 @@ LIMIT $3`
 	return result, rows.Err()
 }
 
-// UserTrafficSummary applies the same incremental-counter rule to devices
+// UserTrafficSummary applies the same incremental-counter rule to certificates
 // owned by one portal user.
 func (s *Store) UserTrafficSummary(ctx context.Context, userID uuid.UUID, window string) (TrafficSummary, error) {
 	from, to, err := trafficWindow(window)
@@ -271,7 +271,7 @@ func (s *Store) UserTrafficSummary(ctx context.Context, userID uuid.UUID, window
 	err = s.DB.QueryRowContext(ctx, trafficBucketSQL+`, owned AS (
   SELECT DISTINCT ts.session_id
   FROM traffic_samples ts JOIN vpn_sessions s ON s.id = ts.session_id
-  JOIN devices d ON d.id = s.device_id
+  JOIN certificates d ON d.id = s.certificate_id
   WHERE d.user_id = $3 AND d.deleted_at IS NULL
 )
 SELECT COALESCE(SUM(i.bytes_in), 0), COALESCE(SUM(i.bytes_out), 0),

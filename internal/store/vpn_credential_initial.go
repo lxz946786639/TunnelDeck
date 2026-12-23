@@ -13,22 +13,22 @@ import (
 // SetVpnCredentialInitial creates or refreshes a credential with a real
 // initial password. This is the only path that allows an administrator to
 // reveal the initial password later.
-func (s *Store) SetVpnCredentialInitial(ctx context.Context, deviceID uuid.UUID, username, passwordHash, encryptedInitial, source string) (domain.DeviceVpnCredential, error) {
+func (s *Store) SetVpnCredentialInitial(ctx context.Context, certificateID uuid.UUID, username, passwordHash, encryptedInitial, source string) (domain.CertificateVpnCredential, error) {
 	if source == "" {
 		source = "auto"
 	}
 	if username == "" {
-		derived, err := s.VpnUsernameForDevice(ctx, deviceID)
+		derived, err := s.VpnUsernameForCertificateAsset(ctx, certificateID)
 		if err != nil {
-			return domain.DeviceVpnCredential{}, err
+			return domain.CertificateVpnCredential{}, err
 		}
 		username = derived
 	}
 	row := s.DB.QueryRowContext(ctx, `
-		INSERT INTO device_vpn_credentials(id, device_id, username, password_hash, mode, enabled, must_reset,
+		INSERT INTO certificate_vpn_credentials(id, certificate_id, username, password_hash, mode, enabled, must_reset,
 			initial_password_encrypted, initial_password_source, password_status, password_changed_at)
 		VALUES ($1, $2, $3, $4, 'password', true, false, $5, $6, 'initial', NULL)
-		ON CONFLICT (device_id) DO UPDATE SET
+		ON CONFLICT (certificate_id) DO UPDATE SET
 			username = EXCLUDED.username,
 			password_hash = EXCLUDED.password_hash,
 			mode = 'password',
@@ -42,33 +42,33 @@ func (s *Store) SetVpnCredentialInitial(ctx context.Context, deviceID uuid.UUID,
 			locked_until = NULL,
 			updated_at = now()
 		RETURNING `+vpnCredentialColumns,
-		uuid.New(), deviceID, username, passwordHash, encryptedInitial, source)
+		uuid.New(), certificateID, username, passwordHash, encryptedInitial, source)
 	return scanVpnCredential(row)
 }
 
 // SetVpnCredentialChanged stores a new password hash after an administrator
 // reset or user change, discarding the original initial password.
-func (s *Store) SetVpnCredentialChanged(ctx context.Context, deviceID uuid.UUID, passwordHash string) (domain.DeviceVpnCredential, error) {
+func (s *Store) SetVpnCredentialChanged(ctx context.Context, certificateID uuid.UUID, passwordHash string) (domain.CertificateVpnCredential, error) {
 	row := s.DB.QueryRowContext(ctx, `
-		UPDATE device_vpn_credentials
+		UPDATE certificate_vpn_credentials
 		SET password_hash = $2, must_reset = false, initial_password_encrypted = '',
 			password_status = 'changed', password_changed_at = now(),
 			failed_attempts = 0, locked_until = NULL, updated_at = now()
-		WHERE device_id = $1
-		RETURNING `+vpnCredentialColumns, deviceID, passwordHash)
+		WHERE certificate_id = $1
+		RETURNING `+vpnCredentialColumns, certificateID, passwordHash)
 	cred, err := scanVpnCredential(row)
 	if errors.Is(err, sql.ErrNoRows) {
-		return domain.DeviceVpnCredential{}, ErrVpnCredentialNotFound
+		return domain.CertificateVpnCredential{}, ErrVpnCredentialNotFound
 	}
 	return cred, err
 }
 
 // FindInitialVpnPassword returns the encrypted initial password only while
 // the credential is still in its initial state.
-func (s *Store) FindInitialVpnPassword(ctx context.Context, deviceID uuid.UUID) (string, error) {
+func (s *Store) FindInitialVpnPassword(ctx context.Context, certificateID uuid.UUID) (string, error) {
 	var ciphertext string
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT initial_password_encrypted FROM device_vpn_credentials
-		WHERE device_id = $1 AND password_status = 'initial' AND initial_password_encrypted <> ''`, deviceID).Scan(&ciphertext)
+		SELECT initial_password_encrypted FROM certificate_vpn_credentials
+		WHERE certificate_id = $1 AND password_status = 'initial' AND initial_password_encrypted <> ''`, certificateID).Scan(&ciphertext)
 	return ciphertext, err
 }

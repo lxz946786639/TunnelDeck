@@ -11,8 +11,7 @@ import { useSystemSettings } from "../state/systemSettings";
 import { count, useInventory, valid, type Asset } from "./Inventory";
 import { PolicyEditor, PolicyFacts, Prechecks, ownerLabel } from "./PolicyForm";
 import {
-  createDevice,
-  getDeviceRoutingPolicy,
+  getCertificateAssetRoutingPolicy,
   issuancePreview,
   issueCertificate,
   watchOperation,
@@ -28,19 +27,20 @@ import {
   type Resolved,
 } from "../state/policy";
 import type { ApiPolicyRevision } from "../api/types";
+import { uuid } from "../lib/uuid";
 
-const platforms = ["Windows", "macOS", "Linux", "iOS", "Android"];
+const platforms = ["other", "Windows", "macOS", "Linux", "iOS", "Android"];
 const steps = ["目标与归属", "流量转发与 DNS", "预览与预检", "提交与任务状态"];
 export const issuable = (d: Asset) => d.unissued || d.certStatus === "revoked" || !valid(d);
 
 export type IssuePreset = {
   kind: "standalone" | "existing" | "user";
-  deviceId?: string;
+  certificateId?: string;
   purpose?: "签发" | "续期" | "密钥轮换";
   request_id?: string;
 };
 
-/** 统一签发流程：独立设备、已有设备与新建用户设备共用；全部走真实 API。 */
+/** 统一签发流程：独立证书、已有证书与新建用户证书共用；全部走真实 API。 */
 export default function IssueWizard({
   preset,
   onClose,
@@ -48,19 +48,20 @@ export default function IssueWizard({
   preset: IssuePreset;
   onClose: () => void;
 }) {
-  const { users, devices, refresh } = useInventory();
-  const { defaults } = useConfig();
+  const { users, certificates, refresh } = useInventory();
+  const { defaults, serverRoutes } = useConfig();
   const settings = useSystemSettings();
   const { refresh: refreshOps } = useOps();
   const purpose = preset.purpose ?? "签发";
-  const locked = !!preset.deviceId;
+  const locked = !!preset.certificateId;
   useRefreshOnOpsComplete(() => refresh());
   const [step, go] = useState(0);
   const [kind, setKind] = useState(preset.kind);
-  const [deviceId, pick] = useState(preset.deviceId ?? "");
+  const [certificateId, pick] = useState(preset.certificateId ?? "");
   const [uid, setUid] = useState("");
   const [name, setName] = useState("");
-  const [platform, setPlatform] = useState("Windows");
+  const [platform, setPlatform] = useState("other");
+  const [deviceDescription, setDeviceDescription] = useState("");
   const [memo, setMemo] = useState("");
   const [fixedIp, setFixedIp] = useState("");
   const [validityDays, setValidityDays] = useState(365);
@@ -69,15 +70,16 @@ export default function IssueWizard({
   const [draft, setDraft] = useState<PolicyDraft>(() => draftFrom());
   const [busy, setBusy] = useState(false);
   const submitLock = useRef(false);
+  const idempotencyKey = useRef(uuid());
   const [error, setError] = useState("");
   const [blockers, setBlockers] = useState<string[]>([]);
   const [previewPolicy, setPreviewPolicy] = useState<Record<string, unknown> | null>(null);
   const [activePolicy, setActivePolicy] = useState<ApiPolicyRevision | null>(null);
   const [operation, setOperation] = useState<ApiOperation | null>(null);
-  const existing = devices.find((d) => d.id === deviceId);
-  const def = defaultsFrom(defaults);
+  const existing = certificates.find((d) => d.id === certificateId);
+  const def = defaultsFrom(defaults, serverRoutes.map((r) => r.network + "/" + r.mask));
   const rotation = purpose === "密钥轮换";
-  const options = devices.filter((d) => issuable(d));
+  const options = certificates.filter((d) => issuable(d));
   const owner =
     kind === "user"
       ? users.find((u) => u.id === uid)
@@ -86,19 +88,19 @@ export default function IssueWizard({
         : undefined;
   const isStandalone =
     kind === "standalone" || (kind === "existing" && !!existing && !existing.userId);
-  const used = owner ? count(devices, owner.id) : 0;
-  const deviceName = existing?.name ?? name.trim();
+  const used = owner ? count(certificates, owner.id) : 0;
+  const certificateName = existing?.name ?? name.trim();
 
   useEffect(() => {
     let active = true;
     setActivePolicy(null);
-    if (kind === "existing" && deviceId) {
-      getDeviceRoutingPolicy(deviceId)
+    if (kind === "existing" && certificateId) {
+      getCertificateAssetRoutingPolicy(certificateId)
         .then((result) => { if (active) setActivePolicy(result.active_policy ?? null); })
         .catch(() => { if (active) setActivePolicy(null); });
     }
     return () => { active = false; };
-  }, [kind, deviceId]);
+  }, [kind, certificateId]);
 
   const lockedPolicy = activePolicy ? {
     mode: activePolicy.mode as Resolved["mode"],
@@ -120,30 +122,28 @@ export default function IssueWizard({
   const problem = useMemo(() => {
     if (kind === "existing")
       return !existing
-        ? "请选择设备"
+        ? "请选择证书"
         : existing.userId && !owner
           ? "所属用户不存在"
           : owner && ["disabled", "expired"].includes(owner.status)
             ? "所属用户已停用或到期，不能签发"
-            : owner && used >= settings.device_limit_per_user && !rotation
-              ? `所属用户已有 ${used}/${settings.device_limit_per_user} 台有效设备，达到上限，不能重新签发`
-              : "";
-    if (name.trim().length < 2 || name.trim().length > 40)
-      return "设备名称需为 2–40 个字符";
+            : "";
+    if (name.trim().length < 2 || name.trim().length > 64)
+      return "证书名称需为 2–64 个字符";
     if (kind === "user" && !owner) return "请选择所属用户";
-    if (owner && used >= settings.device_limit_per_user && !rotation)
-      return `该用户已有 ${used}/${settings.device_limit_per_user} 台有效设备，达到上限，请先吊销不再使用的设备`;
+    if (owner && used >= settings.certificate_limit_per_user && !rotation)
+      return `该用户已有 ${used}/${settings.certificate_limit_per_user} 个有效证书，达到上限`;
     if (
-      devices.some(
+      certificates.some(
         (d) =>
           d.name === name.trim() &&
           d.certStatus !== "revoked" &&
           (kind === "user" ? d.userId === uid : !d.userId),
       )
     )
-      return kind === "user" ? "与该用户现有设备重名" : "与现有独立设备重名";
+      return kind === "user" ? "与该用户现有证书重名" : "与现有独立证书重名";
     return credentialProblem;
-  }, [kind, existing, owner, used, rotation, name, uid, devices, credentialProblem, settings.device_limit_per_user]);
+  }, [kind, existing, owner, used, rotation, name, uid, certificates, credentialProblem, settings.certificate_limit_per_user]);
 
   const resolved = lockedPolicy ?? resolve(draft, def);
   const checks = precheck(draft, resolved, {
@@ -167,8 +167,8 @@ export default function IssueWizard({
     try {
       const result = await issuancePreview({
         user_id: owner?.id ?? null,
-        device_id: kind === "existing" && existing ? existing.id : null,
-        name: deviceName,
+        certificate_id: kind === "existing" && existing ? existing.id : null,
+        name: certificateName,
         platform,
         policy: activePolicy ? undefined : policyBody,
         policy_revision_id: activePolicy?.id,
@@ -193,23 +193,13 @@ export default function IssueWizard({
     setBusy(true);
     setError("");
     try {
-      let targetDeviceId: string | null = null;
-      if (kind === "existing" && existing) {
-        targetDeviceId = existing.id;
-      } else {
-        const created = await createDevice({
-          user_id: kind === "user" ? uid || null : null,
-          name: name.trim(),
-          platform,
-          note: memo,
-        });
-        targetDeviceId = created.device.id;
-      }
       const result = await issueCertificate({
         user_id: kind === "user" ? uid || null : null,
-        device_id: targetDeviceId,
-        name: deviceName,
+        certificate_id: kind === "existing" && existing ? existing.id : null,
+        name: certificateName,
         platform,
+        note: memo,
+        device_description: deviceDescription,
         policy: activePolicy ? undefined : policyBody,
         policy_revision_id: activePolicy?.id,
         fixed_ip: fixedIp,
@@ -217,7 +207,7 @@ export default function IssueWizard({
         validity_days: validityDays,
         vpn_credential_mode: vpnMode,
         vpn_password: vpnMode === "manual" ? vpnPassword : undefined,
-      });
+      }, idempotencyKey.current);
       setOperation(result.operation);
       watchOperation(result.operation_id, (op) => {
         setOperation(op);
@@ -241,7 +231,7 @@ export default function IssueWizard({
     <Modal
       open
       width={680}
-      title={"签发向导 · " + (kind === "existing" ? "已有设备" : kind === "user" ? "用户新设备" : "独立设备")}
+      title={"签发向导 · " + (kind === "existing" ? "已有证书" : kind === "user" ? "用户新证书" : "独立证书")}
       onClose={onClose}
       footer={
         <>
@@ -299,16 +289,16 @@ export default function IssueWizard({
                     setDraft(draftFrom());
                   }}
                 >
-                  <option value="standalone">独立设备（不归属用户）</option>
-                  <option value="user">为用户新建设备</option>
-                  <option value="existing">为已有设备签发 / 重签</option>
+                  <option value="standalone">独立证书（不归属用户）</option>
+                  <option value="user">为用户新建证书</option>
+                  <option value="existing">为已有证书签发 / 重签</option>
                 </Select>
               </Field>
             )}
             {kind === "existing" && (
-              <Field label="选择设备" required error={problem && !existing ? problem : null}>
-                <Select value={deviceId} onChange={(e) => pick(e.target.value)}>
-                  <option value="">选择可签发设备…</option>
+              <Field label="选择证书" required error={problem && !existing ? problem : null}>
+                <Select value={certificateId} onChange={(e) => pick(e.target.value)}>
+                  <option value="">选择可签发证书…</option>
                   {options.map((d) => (
                     <option key={d.id} value={d.id}>
                       {d.name}（{ownerLabel(d.userId, users)} · {d.certStatus}）
@@ -333,19 +323,22 @@ export default function IssueWizard({
             )}
             {kind !== "existing" && (
               <>
-                <Field label="设备名称" required error={name.trim() && problem ? problem : null}>
-                  <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：办公笔记本" />
+                <Field label="证书名称" required error={name.trim() && problem ? problem : null}>
+                  <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：办公 VPN" maxLength={64} />
                 </Field>
                 <Field label={<span className="inline-flex items-center gap-1.5">平台 <Tag tone="neutral">标签</Tag></span>} hint="平台仅用于管理分类、筛选与审计，不限制证书使用；证书不能限制平台。">
                   <Select value={platform} onChange={(e) => setPlatform(e.target.value)}>
                     {platforms.map((p) => (
                       <option key={p} value={p}>
-                        {p}
+                        {p === "other" ? "其他 / 未指定" : p}
                       </option>
                     ))}
                   </Select>
                 </Field>
-                <Field label="备注" hint="可选，将记录在设备信息中">
+                <Field label="设备说明" hint="可选，仅用于管理备注；证书可在其他设备上使用。">
+                  <Input value={deviceDescription} onChange={(e) => setDeviceDescription(e.target.value)} placeholder="例如：办公笔记本" />
+                </Field>
+                <Field label="备注" hint="可选">
                   <Textarea value={memo} onChange={(e) => setMemo(e.target.value)} />
                 </Field>
               </>
@@ -383,7 +376,7 @@ export default function IssueWizard({
               )}
             </div>
             <div className="rounded-md border border-line bg-subtle px-3 py-2 text-sm text-ink-2">
-              用途：{purpose} · 归属：{isStandalone ? "独立设备" : ownerLabel(owner?.id, users)} · 已用设备额度：{used}/{settings.device_limit_per_user}
+              用途：{purpose} · 归属：{isStandalone ? "独立证书" : ownerLabel(owner?.id, users)} · 已用证书额度：{used}/{settings.certificate_limit_per_user}
             </div>
           </div>
         )}
@@ -392,7 +385,7 @@ export default function IssueWizard({
             {activePolicy ? (
               <>
                 <Banner tone="neutral">
-                  已有设备复用当前路由策略版本 v{activePolicy.version}，不再单独配置流量转发与 DNS。
+                  已有证书复用当前路由策略版本 v{activePolicy.version}，不再单独配置流量转发与 DNS。
                   {activePolicy.result === "pending" ? " 已冻结，待证书签发后生效。" : ""}
                   需要调整时请先通过“路由策略”抽屉修改。
                 </Banner>
@@ -435,7 +428,7 @@ export default function IssueWizard({
               </Banner>
             )}
             {blockers.length === 0 && (
-              <Banner tone="ok">预检通过，可提交签发任务。任务将依次执行：校验 → 设备 → 额度 → 策略 → IP → 签发 → 核验 → CCD → CRL → 启用 → 审计。</Banner>
+              <Banner tone="ok">预检通过，可提交签发任务。任务将依次执行：校验 → 证书 → 额度 → 策略 → IP → 签发 → 核验 → CCD → CRL → 启用 → 审计。</Banner>
             )}
           </div>
         )}
@@ -462,7 +455,7 @@ export default function IssueWizard({
                 {operation.error_message && <Banner tone="bad">{operation.error_message}</Banner>}
                 {terminal && opState === "succeeded" && (
                   <Banner tone="ok">
-                    证书已签发，设备配置已就绪。可在设备页下载配置。
+                    证书已签发，证书配置已就绪。可在证书页下载配置。
                     {Boolean(
                       operation.result &&
                         typeof operation.result === "object" &&
@@ -472,7 +465,7 @@ export default function IssueWizard({
                       <span className="mt-1 block text-xs">
                       {preset?.request_id
                         ? "VPN 密码已设置：用户可在门户申请界面一次性查看。"
-                        : "VPN 密码已设置：管理员可在设备列表或详情查看初始密码。"}
+                        : "VPN 密码已设置：管理员可在证书列表或详情查看初始密码。"}
                       </span>
                     )}
                   </Banner>

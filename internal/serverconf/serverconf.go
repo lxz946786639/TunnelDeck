@@ -19,6 +19,34 @@ import (
 // configuration page expects: strings for protocol/cipher/topology/keepalive/
 // log/status-version, integers for port/max_clients, and booleans for the flags.
 func Parse(path string) (map[string]any, error) {
+	return parseFile(path, false)
+}
+
+// ParseRaw returns the full server.conf text split into lines (line 1 first).
+// The server configuration detail dialog renders it verbatim; no parsing is
+// applied and no value is interpreted.
+func ParseRaw(path string) ([]string, error) {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read server.conf: %w", err)
+	}
+	text := strings.ReplaceAll(string(body), "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines, nil
+}
+
+// ParseWithNetwork reads path and additionally extracts the tunnel network:
+// "dev" (device name) and "server" ("network/mask" pair). The service status
+// endpoint uses it to render the device name and virtual address; the network
+// fields are absent when the directives are missing.
+func ParseWithNetwork(path string) (map[string]any, error) {
+	return parseFile(path, true)
+}
+
+func parseFile(path string, includeNetwork bool) (map[string]any, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("open server.conf: %w", err)
@@ -75,6 +103,17 @@ func Parse(path string) (map[string]any, error) {
 			}
 		case "duplicate-cn":
 			values["duplicate_cn"] = true
+		case "dev":
+			if includeNetwork && value != "" {
+				values["dev"] = value
+			}
+		case "server":
+			if includeNetwork {
+				network, mask, ok := splitServerPair(value)
+				if ok {
+					values["server"] = network + "/" + mask
+				}
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
@@ -92,6 +131,16 @@ func splitDirective(line string) (string, string) {
 		value = strings.TrimSpace(parts[1])
 	}
 	return key, value
+}
+
+// splitServerPair splits the value of the "server" directive ("network mask")
+// into its two parts. Both must be non-empty and contain no spaces.
+func splitServerPair(value string) (network, mask string, ok bool) {
+	parts := strings.Fields(value)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return "", "", false
+	}
+	return parts[0], parts[1], true
 }
 
 func normalizeProto(v string) string {

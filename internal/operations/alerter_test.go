@@ -48,7 +48,7 @@ func TestCertificateAlertSingleSourceAndAutoResolveWithDB(t *testing.T) {
 	cn := "td-" + seed
 	cnOther := "td-" + seed + "-2"
 	userID := uuid.New()
-	deviceID := uuid.New()
+	certificateID := uuid.New()
 	certID := uuid.New()
 	if _, err := db.ExecContext(ctx, `
 		INSERT INTO users(id, username, display_name, password_hash, role, account_type, state)
@@ -56,24 +56,24 @@ func TestCertificateAlertSingleSourceAndAutoResolveWithDB(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO devices(id, user_id, name, platform, current_cn, state, config_ready)
-		VALUES ($1, $2, $3, 'other', $4, 'active', true)`, deviceID, userID, seed, cn); err != nil {
-		t.Fatalf("seed device: %v", err)
+		INSERT INTO certificates(id, user_id, name, platform, current_cn, state, config_ready)
+		VALUES ($1, $2, $3, 'other', $4, 'active', true)`, certificateID, userID, seed, cn); err != nil {
+		t.Fatalf("seed certificate: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO certificates(id, device_id, common_name, serial, state, not_after)
-		VALUES ($1, $2, $3, $4, 'valid', now() + interval '10 days')`, certID, deviceID, cn, "SN-"+seed); err != nil {
+		INSERT INTO certificate_versions(id, certificate_id, common_name, serial, state, not_after)
+		VALUES ($1, $2, $3, $4, 'valid', now() + interval '10 days')`, certID, certificateID, cn, "SN-"+seed); err != nil {
 		t.Fatalf("seed certificate: %v", err)
 	}
 	t.Cleanup(func() {
 		if _, err := db.ExecContext(ctx, `DELETE FROM alerts WHERE fingerprint LIKE 'cert-expiring:td-`+seed+`%'`); err != nil {
 			t.Logf("cleanup alerts: %v", err)
 		}
-		if _, err := db.ExecContext(ctx, `DELETE FROM certificates WHERE device_id = $1`, deviceID); err != nil {
+		if _, err := db.ExecContext(ctx, `DELETE FROM certificate_versions WHERE certificate_id = $1`, certificateID); err != nil {
 			t.Logf("cleanup certificates: %v", err)
 		}
-		if _, err := db.ExecContext(ctx, `DELETE FROM devices WHERE id = $1`, deviceID); err != nil {
-			t.Logf("cleanup device: %v", err)
+		if _, err := db.ExecContext(ctx, `DELETE FROM certificates WHERE id = $1`, certificateID); err != nil {
+			t.Logf("cleanup certificate: %v", err)
 		}
 		if _, err := db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, userID); err != nil {
 			t.Logf("cleanup user: %v", err)
@@ -111,8 +111,8 @@ func TestCertificateAlertSingleSourceAndAutoResolveWithDB(t *testing.T) {
 	if summary == "" || !strings.Contains(summary, cn) {
 		t.Errorf("summary = %q, want it to mention the certificate name %q", summary, cn)
 	}
-	if actionLabel != "前往设备与证书" || actionTo != "/admin/devices?cert=1" {
-		t.Errorf("action = %q -> %q, want 前往设备与证书 -> /admin/devices?cert=1", actionLabel, actionTo)
+	if actionLabel != "前往设备与证书" || actionTo != "/admin/certificates?cert=1" {
+		t.Errorf("action = %q -> %q, want 前往设备与证书 -> /admin/certificates?cert=1", actionLabel, actionTo)
 	}
 
 	// 2. A second run with identical content keeps the hit count stable.
@@ -128,12 +128,12 @@ func TestCertificateAlertSingleSourceAndAutoResolveWithDB(t *testing.T) {
 
 	// 3. The Alerter closes the alert when the certificate is no longer
 	// expiring (renewed) and keeps a certificate that is still expiring.
-	if _, err := db.ExecContext(ctx, `UPDATE certificates SET not_after = now() + interval '90 days' WHERE id = $1`, certID); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE certificate_versions SET not_after = now() + interval '90 days' WHERE id = $1`, certID); err != nil {
 		t.Fatalf("renew certificate: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO certificates(id, device_id, common_name, serial, state, not_after)
-		VALUES (gen_random_uuid(), $1, $2, $3, 'valid', now() + interval '5 days')`, deviceID, cnOther, "SN-"+cnOther); err != nil {
+		INSERT INTO certificate_versions(id, certificate_id, common_name, serial, state, not_after)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'valid', now() + interval '5 days')`, certificateID, cnOther, "SN-"+cnOther); err != nil {
 		t.Fatalf("seed second certificate: %v", err)
 	}
 	// Raise the still-expiring alert first, then verify the alerter keeps it

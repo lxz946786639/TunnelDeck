@@ -12,7 +12,7 @@ export default function Security() {
     [open, set] = useState(false);
   return (
     <>
-      <PageHeader title="个人安全" desc="账号资料由管理员维护。修改登录密码不会影响设备证书。" />
+      <PageHeader title="个人安全" desc="账号资料由管理员维护。修改登录密码不会影响证书。" />
       <div className="grid gap-4 md:grid-cols-2">
         <Card>
           <CardHeader title="本人资料" />

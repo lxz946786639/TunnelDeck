@@ -58,7 +58,7 @@ function parseWarnDays(text: string): { value: number[]; error: string } {
 type SettingsFormState = {
   default_account_type: "long" | "temp";
   temp_account_default_days: string;
-  device_limit_per_user: string;
+  certificate_limit_per_user: string;
   password_min_length: string;
   cert_expiry_warn_days: string;
   session_idle_minutes: string;
@@ -78,7 +78,7 @@ function formFrom(s: ApiSystemSettings): SettingsFormState {
   return {
     default_account_type: s.default_account_type,
     temp_account_default_days: int(s.temp_account_default_days),
-    device_limit_per_user: int(s.device_limit_per_user),
+    certificate_limit_per_user: int(s.certificate_limit_per_user),
     password_min_length: int(s.password_min_length),
     cert_expiry_warn_days: warnDaysText(s.cert_expiry_warn_days),
     session_idle_minutes: int(s.session_idle_minutes),
@@ -97,7 +97,7 @@ function editableKey(s: ApiSystemSettings): string {
   return JSON.stringify({
     default_account_type: s.default_account_type,
     temp_account_default_days: s.temp_account_default_days,
-    device_limit_per_user: s.device_limit_per_user,
+    certificate_limit_per_user: s.certificate_limit_per_user,
     password_min_length: s.password_min_length,
     cert_expiry_warn_days: s.cert_expiry_warn_days,
     session_idle_minutes: s.session_idle_minutes,
@@ -117,7 +117,7 @@ function formToSettings(form: SettingsFormState): ApiSystemSettings {
     ...SYSTEM_SETTINGS_DEFAULTS,
     default_account_type: form.default_account_type,
     temp_account_default_days: Number(form.temp_account_default_days),
-    device_limit_per_user: Number(form.device_limit_per_user),
+    certificate_limit_per_user: Number(form.certificate_limit_per_user),
     password_min_length: Number(form.password_min_length),
     cert_expiry_warn_days: parseWarnDays(form.cert_expiry_warn_days).value,
     session_idle_minutes: Number(form.session_idle_minutes),
@@ -141,7 +141,7 @@ function validateForm(form: SettingsFormState): string {
     return "默认账号类型必须为长期或临时";
   for (const [key, min, max, label] of [
     ["temp_account_default_days", 1, 3650, "临时账号默认期限"],
-    ["device_limit_per_user", 1, 100, "每用户设备上限"],
+    ["certificate_limit_per_user", 1, 100, "每用户证书上限"],
     ["session_idle_minutes", 1, 1440, "会话空闲时长"],
     ["session_absolute_minutes", 1, 14400, "会话绝对时长"],
     ["login_limit", 1, 100, "登录锁定阈值"],
@@ -232,7 +232,7 @@ function Policies() {
   return (
     <div className="space-y-4">
       <Banner tone="neutral">
-        全局策略保存后立即生效：新登录会话、新账号与设备校验、证书告警与数据清理均使用此处配置；已签发的会话与数据不受影响。
+        全局策略保存后立即生效：新登录会话、新账号与证书校验、证书告警与数据清理均使用此处配置；已签发的会话与数据不受影响。
       </Banner>
       {error && <Banner tone="bad">{error}</Banner>}
       {loading && (
@@ -243,7 +243,7 @@ function Policies() {
       {form && !loading && (
         <div className="grid gap-4 lg:grid-cols-2">
           <Card>
-            <CardHeader title={<span className="flex items-center gap-2"><ShieldCheck size={18} className="text-ok" />账号与设备</span>} />
+            <CardHeader title={<span className="flex items-center gap-2"><ShieldCheck size={18} className="text-ok" />账号与证书</span>} />
             <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
               <Field label="默认账号类型" hint="新建账号对话框的默认选择">
                 <Select value={form.default_account_type} onChange={(e) => set({ default_account_type: e.target.value as "long" | "temp" })}>
@@ -254,8 +254,8 @@ function Policies() {
               <Field label="临时账号默认期限（天）" hint="1–3650">
                 <Input inputMode="numeric" value={form.temp_account_default_days} onChange={(e) => set({ temp_account_default_days: e.target.value })} />
               </Field>
-              <Field label="每用户设备上限（台）" hint="1–100；影响签发与申请的额度校验">
-                <Input inputMode="numeric" value={form.device_limit_per_user} onChange={(e) => set({ device_limit_per_user: e.target.value })} />
+              <Field label="每用户证书上限（台）" hint="1–100；影响签发与申请的额度校验">
+                <Input inputMode="numeric" value={form.certificate_limit_per_user} onChange={(e) => set({ certificate_limit_per_user: e.target.value })} />
               </Field>
               <Field label="密码最小长度（位）" hint="6–128；影响所有密码校验">
                 <Input inputMode="numeric" value={form.password_min_length} onChange={(e) => set({ password_min_length: e.target.value })} />

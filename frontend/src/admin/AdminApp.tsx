@@ -21,11 +21,11 @@ const ServiceConfig = lazy(() => import("./pages/ServiceConfig"));
 const Connections = lazy(() => import("./pages/Connections"));
 const Users = lazy(() => import("./pages/Users"));
 const Trash = lazy(() => import("./pages/Trash"));
-const Devices = lazy(() => import("./pages/Devices"));
+const CertificateAssets = lazy(() => import("./pages/CertificateAssets"));
 const DesignSystem = lazy(() => import("./pages/DesignSystem"));
 const System = lazy(() => import("./pages/System"));
 
-/** Lets the notification SSE stream refresh device data without provider cycles. */
+/** Lets the notification SSE stream refresh certificate data without provider cycles. */
 function NotificationRefreshBridge({ children }: { children: React.ReactNode }) {
   const { refresh } = useInventory();
   return <NotificationsProvider onChanged={refresh}>{children}</NotificationsProvider>;
@@ -51,8 +51,8 @@ export default function AdminApp({ path }: { path: string }) {
         <Trash />
       ) : item.path === "/admin/connections" ? (
         <Connections />
-      ) : item.path === "/admin/devices" ? (
-        <Devices />
+      ) : item.path === "/admin/certificates" ? (
+        <CertificateAssets />
       ) : item.path === "/admin/alerts" ? (
         <Alerts />
       ) : item.path === "/admin/notifications" ? (

@@ -8,17 +8,17 @@ import {
   type ReactNode,
 } from "react";
 import {
-  changeMyDeviceVpnPassword,
-  myDeviceRequests,
-  myDevices,
+  changeMyCertificateAssetVpnPassword,
+  myCertificateRequests,
+  myCertificateAssets,
   mySessions,
   myTraffic,
-  renameMyDevice,
+  renameMyCertificateAsset,
   revealRequestPassword,
-  submitDeviceRequest,
-  type SubmitDeviceRequestInput,
+  submitCertificateRequest,
+  type SubmitCertificateRequestInput,
 } from "../api/portal";
-import type { ApiDevice, ApiDeviceCertificate, ApiSession, ApiTrafficSummary } from "../api/types";
+import type { ApiCertificateAsset, ApiCertificateAssetCertificate, ApiSession, ApiTrafficSummary } from "../api/types";
 import type { Session } from "../state/session";
 import { isAbortError, LatestRequest, startVisiblePolling } from "../lib/requests";
 
@@ -26,7 +26,7 @@ import { requestFailureMessage } from "../lib/format";
 export type PortalConnection = {
   id: string;
   userId: string;
-  deviceId: string;
+  certificateId: string;
   startedAt: string;
   endedAt: string | null;
   sourceAddr: string;
@@ -39,9 +39,9 @@ export type PortalConnection = {
 export type PortalRequest = {
   id: string;
   userId: string;
-  deviceId?: string;
+  certificateId?: string;
   kind: string;
-  deviceName: string;
+  certificateName: string;
   platform: string;
   reason: string;
   status: string;
@@ -68,18 +68,18 @@ export type PortalOneTimeCredential = {
   saved: boolean;
 };
 
-export type PortalDevice = ApiDevice & {
+export type PortalCertificateAsset = ApiCertificateAsset & {
   /**
-   * Certificate history (newest first) fetched on demand from
-   * /me/devices/{id}/certificates for the detail view. The list endpoint only
+   * CertificateVersion history (newest first) fetched on demand from
+   * /me/certificates/{id}/certificates for the detail view. The list endpoint only
    * carries the latest certificate projection, so this is empty until the
    * detail fetch lands.
    */
-  certificates: ApiDeviceCertificate[];
+  certificates: ApiCertificateAssetCertificate[];
   certCN: string;
   certSerial: string;
   /**
-   * Certificate status derived from the server's portal_status (authoritative
+   * CertificateVersion status derived from the server's portal_status (authoritative
    * latest-certificate + live-operation derivation). One of valid, expiring,
    * expired, revoked, issuing, unissued, failed, disabled, pending, rejected.
    */
@@ -97,9 +97,9 @@ export type PortalDevice = ApiDevice & {
   fixedIp: string | null;
   notBefore: string;
   notAfter: string;
-  /** True while a certificate issuance task is live for this device. */
+  /** True while a certificate issuance task is live for this certificate. */
   issuing: boolean;
-  /** True when the device has never had a certificate. */
+  /** True when the certificate has never had a certificate. */
   unissued: boolean;
   /** True when the latest certificate row is not in a usable state. */
   failed: boolean;
@@ -119,20 +119,20 @@ const KNOWN_CERT_STATUSES = [
 ] as const;
 
 /**
- * Normalize the server portal_status into the portal device shape. The server
- * is authoritative: a device that already has a certificate is never "issuing"
- * and a revoked certificate always wins over device flags.
+ * Normalize the server portal_status into the portal certificate shape. The server
+ * is authoritative: a certificate that already has a certificate is never "issuing"
+ * and a revoked certificate always wins over certificate flags.
  */
-export function normalizePortalDevice(device: ApiDevice): PortalDevice {
+export function normalizePortalCertificateAsset(certificate: ApiCertificateAsset): PortalCertificateAsset {
   // The list endpoint carries only the latest certificate projection (id,
   // serial, state, not_after, config_ready). Full history is loaded on demand
   // for the detail view; list rows stay authoritative via portal_status.
-  const cert = device.certificate;
-  const server = device.portal_status;
-  let certStatus: PortalDevice["certStatus"];
+  const cert = certificate.certificate;
+  const server = certificate.portal_status;
+  let certStatus: PortalCertificateAsset["certStatus"];
   let issuing = false;
-  if (server && KNOWN_CERT_STATUSES.includes(server.cert_status as PortalDevice["certStatus"])) {
-    certStatus = server.cert_status as PortalDevice["certStatus"];
+  if (server && KNOWN_CERT_STATUSES.includes(server.cert_status as PortalCertificateAsset["certStatus"])) {
+    certStatus = server.cert_status as PortalCertificateAsset["certStatus"];
     issuing = !!server.issuing;
   } else if (cert) {
     switch (cert.state) {
@@ -151,13 +151,13 @@ export function normalizePortalDevice(device: ApiDevice): PortalDevice {
     }
   } else {
     certStatus =
-      device.state === "pending"
+      certificate.state === "pending"
         ? "pending"
-        : device.state === "disabled"
+        : certificate.state === "disabled"
           ? "disabled"
-          : device.state === "failed"
+          : certificate.state === "failed"
             ? "failed"
-            : device.state === "rejected"
+            : certificate.state === "rejected"
               ? "rejected"
               : "unissued";
   }
@@ -174,9 +174,9 @@ export function normalizePortalDevice(device: ApiDevice): PortalDevice {
   }
   const notAfter = cert?.not_after || "";
   return {
-    ...device,
+    ...certificate,
     certificates: [],
-    certCN: device.current_cn || "",
+    certCN: certificate.current_cn || "",
     certSerial: cert?.serial || "",
     certStatus,
     fixedIp: null,
@@ -190,7 +190,7 @@ export function normalizePortalDevice(device: ApiDevice): PortalDevice {
 
 type PersonalData = {
   sample: string;
-  devices: PortalDevice[];
+  certificates: PortalCertificateAsset[];
   sessions: PortalConnection[];
   requests: PortalRequest[];
   oneTimeCredentials: PortalOneTimeCredential[];
@@ -198,22 +198,22 @@ type PersonalData = {
   stale: boolean;
   error: string;
   refresh: () => Promise<void>;
-  renameDevice: (id: string, name: string) => Promise<void>;
+  renameCertificateAsset: (id: string, name: string, deviceDescription: string) => Promise<void>;
   addRequest: (
     input: Omit<
-      SubmitDeviceRequestInput,
-      "kind" | "device_id" | "device_name" | "platform" | "reason"
+      SubmitCertificateRequestInput,
+      "kind" | "certificate_id" | "certificate_name" | "platform" | "reason"
     > & {
       kind: string;
-      deviceId?: string;
-      deviceName: string;
+      certificateId?: string;
+      certificateName: string;
       platform: string;
       reason: string;
     },
   ) => Promise<void>;
   revealRequestPassword: (id: string) => Promise<void>;
   markCredentialSaved: (requestId: string) => void;
-  changeDeviceVpnPassword: (
+  changeCertificateAssetVpnPassword: (
     id: string,
     currentPassword: string,
     newPassword: string,
@@ -222,7 +222,7 @@ type PersonalData = {
 };
 
 function usePersonalData(session: Session): PersonalData {
-  const [devices, setDevices] = useState<PortalDevice[]>([]);
+  const [certificates, setCertificateAssets] = useState<PortalCertificateAsset[]>([]);
   const [sessions, setSessions] = useState<PortalConnection[]>([]);
   const [requests, setRequests] = useState<PortalRequest[]>([]);
   const [oneTimeCredentials, setOneTimeCredentials] = useState<PortalOneTimeCredential[]>([]);
@@ -237,9 +237,9 @@ function usePersonalData(session: Session): PersonalData {
     let results;
     try {
       results = await Promise.all([
-        myDevices(request.signal),
+        myCertificateAssets(request.signal),
         mySessions(request.signal),
-        myDeviceRequests(request.signal),
+        myCertificateRequests(request.signal),
         myTraffic("day", request.signal),
       ]);
     } catch (cause) {
@@ -249,13 +249,13 @@ function usePersonalData(session: Session): PersonalData {
       throw cause;
     }
     if (!request.isLatest()) return;
-    const [deviceResult, sessionResult, requestResult, trafficResult] = results;
-    setDevices(deviceResult.items.map((device) => normalizePortalDevice(device)));
+    const [certificateResult, sessionResult, requestResult, trafficResult] = results;
+    setCertificateAssets(certificateResult.items.map((certificate) => normalizePortalCertificateAsset(certificate)));
     setSessions(
       sessionResult.items.map((item: ApiSession) => ({
         id: item.id,
         userId: session.userId,
-        deviceId: item.device_id || "",
+        certificateId: item.certificate_id || "",
         startedAt: item.started_at || item.last_sampled_at || "",
         endedAt: item.ended_at ?? null,
         sourceAddr: item.source_ip || "",
@@ -269,9 +269,9 @@ function usePersonalData(session: Session): PersonalData {
       requestResult.items.map((item) => ({
         id: item.id,
         userId: item.user_id,
-        deviceId: item.device_id,
+        certificateId: item.certificate_id || undefined,
         kind: item.kind,
-        deviceName: item.device_name,
+        certificateName: item.certificate_name,
         platform: item.platform,
         reason: item.reason,
         status: item.state,
@@ -305,16 +305,16 @@ function usePersonalData(session: Session): PersonalData {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.userId]);
 
-  const renameDevice = async (id: string, name: string) => {
-    await renameMyDevice(id, name);
+  const renameCertificateAsset = async (id: string, name: string, deviceDescription: string) => {
+    await renameMyCertificateAsset(id, name, deviceDescription);
     await refresh();
   };
 
   const addRequest: PersonalData["addRequest"] = async (input) => {
-    await submitDeviceRequest({
+    await submitCertificateRequest({
       kind: input.kind,
-      device_id: input.deviceId,
-      device_name: input.deviceName,
+      certificate_id: input.certificateId,
+      certificate_name: input.certificateName,
       platform: input.platform,
       reason: input.reason,
       validity_days: input.validity_days,
@@ -351,13 +351,13 @@ function usePersonalData(session: Session): PersonalData {
     );
   };
 
-  const changeDeviceVpnPassword = async (
+  const changeCertificateAssetVpnPassword = async (
     id: string,
     currentPassword: string,
     newPassword: string,
     confirmPassword: string,
   ) => {
-    await changeMyDeviceVpnPassword(id, {
+    await changeMyCertificateAssetVpnPassword(id, {
       current_password: currentPassword,
       new_password: newPassword,
       confirm_password: confirmPassword,
@@ -368,7 +368,7 @@ function usePersonalData(session: Session): PersonalData {
   return useMemo(
     () => ({
       sample,
-      devices,
+      certificates,
       sessions,
       requests,
       oneTimeCredentials,
@@ -376,15 +376,15 @@ function usePersonalData(session: Session): PersonalData {
       stale,
       error,
       refresh,
-      renameDevice,
+      renameCertificateAsset,
       addRequest,
       revealRequestPassword: revealOneTimePassword,
       markCredentialSaved,
-      changeDeviceVpnPassword,
+      changeCertificateAssetVpnPassword,
     }),
     [
       sample,
-      devices,
+      certificates,
       sessions,
       requests,
       oneTimeCredentials,

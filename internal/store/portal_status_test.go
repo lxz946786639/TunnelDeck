@@ -9,122 +9,122 @@ import (
 	"ovpn-admin/internal/domain"
 )
 
-// TestDeriveDeviceCertStatus covers the portal status rules: a device with an
+// TestDeriveCertificateAssetCertStatus covers the portal status rules: a certificate with an
 // existing usable certificate is never reported as "issuing", a revoked latest
-// certificate disables the device, and "issuing" only applies to a device that
+// certificate disables the certificate, and "issuing" only applies to a certificate that
 // has no certificate while a live issuance operation is queued.
-func TestDeriveDeviceCertStatus(t *testing.T) {
+func TestDeriveCertificateAssetCertStatus(t *testing.T) {
 	notAfter := time.Now().UTC().Add(24 * time.Hour)
 	cases := []struct {
 		name       string
-		cert       *domain.DeviceCertificateBrief
-		state      domain.DeviceState
-		ops        []ActiveDeviceOperation
+		cert       *domain.CertificateVersionBrief
+		state      domain.CertificateAssetState
+		ops        []ActiveCertificateAssetOperation
 		issueState string
 		want       string
 		issuing    bool
 	}{
 		{
 			name:  "valid certificate wins over live operations",
-			cert:  &domain.DeviceCertificateBrief{State: domain.CertificateValid, NotAfter: &notAfter},
-			state: domain.DeviceActive,
-			ops: []ActiveDeviceOperation{
+			cert:  &domain.CertificateVersionBrief{State: domain.CertificateValid, NotAfter: &notAfter},
+			state: domain.CertificateAssetActive,
+			ops: []ActiveCertificateAssetOperation{
 				{Type: "certificate_issue", State: "running"},
 				{Type: "certificate_revoke", State: "queued"},
 			},
 			want: CertStatusValid,
 		},
 		{
-			name:  "revoked certificate disables the device",
-			cert:  &domain.DeviceCertificateBrief{State: domain.CertificateRevoked},
-			state: domain.DeviceDisabled,
+			name:  "revoked certificate disables the certificate",
+			cert:  &domain.CertificateVersionBrief{State: domain.CertificateRevoked},
+			state: domain.CertificateAssetDisabled,
 			want:  CertStatusRevoked,
 		},
 		{
-			name:    "pending device without certificate but live issuance",
+			name:    "pending certificate without certificate but live issuance",
 			cert:    nil,
-			state:   domain.DevicePending,
-			ops:     []ActiveDeviceOperation{{Type: "certificate_issue", State: "queued"}},
+			state:   domain.CertificateAssetPending,
+			ops:     []ActiveCertificateAssetOperation{{Type: "certificate_issue", State: "queued"}},
 			want:    CertStatusIssuing,
 			issuing: true,
 		},
 		{
-			name:  "pending device without certificate and no live task waits for review",
+			name:  "pending certificate without certificate and no live task waits for review",
 			cert:  nil,
-			state: domain.DevicePending,
+			state: domain.CertificateAssetPending,
 			want:  CertStatusPending,
 		},
 		{
-			name:  "rejected application device stays rejected",
+			name:  "rejected application certificate stays rejected",
 			cert:  nil,
-			state: domain.DeviceRejected,
+			state: domain.CertificateAssetRejected,
 			want:  CertStatusRejected,
 		},
 		{
-			name:  "rejected device cannot be relabelled as issuing",
+			name:  "rejected certificate cannot be relabelled as issuing",
 			cert:  nil,
-			state: domain.DeviceRejected,
-			ops:   []ActiveDeviceOperation{{Type: "certificate_issue", State: "running"}},
+			state: domain.CertificateAssetRejected,
+			ops:   []ActiveCertificateAssetOperation{{Type: "certificate_issue", State: "running"}},
 			want:  CertStatusRejected,
 		},
 		{
-			name:  "disabled device without certificate",
+			name:  "disabled certificate without certificate",
 			cert:  nil,
-			state: domain.DeviceDisabled,
+			state: domain.CertificateAssetDisabled,
 			want:  CertStatusDisabled,
 		},
 		{
-			name:  "failed device without certificate",
+			name:  "failed certificate without certificate",
 			cert:  nil,
-			state: domain.DeviceFailed,
+			state: domain.CertificateAssetFailed,
 			want:  CertStatusFailed,
 		},
 		{
 			name:  "revoking certificate row blocks issuing label",
-			cert:  &domain.DeviceCertificateBrief{State: domain.CertificateRevoking},
-			state: domain.DeviceActive,
+			cert:  &domain.CertificateVersionBrief{State: domain.CertificateRevoking},
+			state: domain.CertificateAssetActive,
 			want:  CertStatusFailed,
 		},
 		{
-			name:       "pending device whose latest issue task failed shows failed",
+			name:       "pending certificate whose latest issue task failed shows failed",
 			cert:       nil,
-			state:      domain.DevicePending,
+			state:      domain.CertificateAssetPending,
 			issueState: "failed",
 			want:       CertStatusFailed,
 		},
 		{
 			name:       "partially failed issue task shows failed",
 			cert:       nil,
-			state:      domain.DevicePending,
+			state:      domain.CertificateAssetPending,
 			issueState: "partially_failed",
 			want:       CertStatusFailed,
 		},
 		{
 			name:       "rolled back issue task shows failed",
 			cert:       nil,
-			state:      domain.DevicePending,
+			state:      domain.CertificateAssetPending,
 			issueState: "rolled_back",
 			want:       CertStatusFailed,
 		},
 		{
 			name:       "manual recovery issue task shows failed",
 			cert:       nil,
-			state:      domain.DevicePending,
+			state:      domain.CertificateAssetPending,
 			issueState: "manual_recovery_required",
 			want:       CertStatusFailed,
 		},
 		{
 			name:       "cancelled issue task shows failed",
 			cert:       nil,
-			state:      domain.DevicePending,
+			state:      domain.CertificateAssetPending,
 			issueState: "cancelled",
 			want:       CertStatusFailed,
 		},
 		{
 			name:       "live issue task wins over stale failed task",
 			cert:       nil,
-			state:      domain.DevicePending,
-			ops:        []ActiveDeviceOperation{{Type: "certificate_issue", State: "running"}},
+			state:      domain.CertificateAssetPending,
+			ops:        []ActiveCertificateAssetOperation{{Type: "certificate_issue", State: "running"}},
 			issueState: "failed",
 			want:       CertStatusIssuing,
 			issuing:    true,
@@ -132,25 +132,25 @@ func TestDeriveDeviceCertStatus(t *testing.T) {
 		{
 			name:       "successful issue task without certificate row stays unissued",
 			cert:       nil,
-			state:      domain.DevicePending,
+			state:      domain.CertificateAssetPending,
 			issueState: "succeeded",
 			want:       CertStatusPending,
 		},
 		{
 			name:       "certificate row wins over failed issue task",
-			cert:       &domain.DeviceCertificateBrief{State: domain.CertificateValid},
-			state:      domain.DeviceActive,
+			cert:       &domain.CertificateVersionBrief{State: domain.CertificateValid},
+			state:      domain.CertificateAssetActive,
 			issueState: "failed",
 			want:       CertStatusValid,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			device := domain.Device{ID: uuid.New(), State: tc.state}
+			certificate := domain.CertificateAsset{ID: uuid.New(), State: tc.state}
 			if tc.cert != nil {
-				device.Certificate = tc.cert
+				certificate.CertificateVersion = tc.cert
 			}
-			status := DeriveDeviceCertStatus(device, tc.ops, tc.issueState)
+			status := DeriveCertificateAssetCertStatus(certificate, tc.ops, tc.issueState)
 			if status.CertStatus != tc.want {
 				t.Fatalf("cert status = %q, want %q", status.CertStatus, tc.want)
 			}
@@ -198,22 +198,22 @@ func TestPortalRequestDisplayState(t *testing.T) {
 	}
 }
 
-// TestDeviceHasLiveOperation documents the operation gating used by the portal.
-func TestDeviceHasLiveOperation(t *testing.T) {
-	ops := []ActiveDeviceOperation{
+// TestCertificateAssetHasLiveOperation documents the operation gating used by the portal.
+func TestCertificateAssetHasLiveOperation(t *testing.T) {
+	ops := []ActiveCertificateAssetOperation{
 		{Type: "certificate_issue", State: "running"},
 		{Type: "certificate_revoke", State: "queued"},
 	}
-	if !DeviceHasLiveOperation(ops, "certificate_issue") {
+	if !CertificateAssetHasLiveOperation(ops, "certificate_issue") {
 		t.Fatal("expected live issue operation to match")
 	}
-	if !DeviceHasLiveOperation(ops, "certificate_revoke", "device_delete") {
+	if !CertificateAssetHasLiveOperation(ops, "certificate_revoke", "certificate_delete") {
 		t.Fatal("expected live revoke operation to match")
 	}
-	if DeviceHasLiveOperation(ops, "device_delete") {
-		t.Fatal("device_delete must not match certificate operations")
+	if CertificateAssetHasLiveOperation(ops, "certificate_delete") {
+		t.Fatal("certificate_delete must not match certificate operations")
 	}
-	if DeviceHasLiveOperation(nil, "certificate_issue") {
+	if CertificateAssetHasLiveOperation(nil, "certificate_issue") {
 		t.Fatal("no operations must not match")
 	}
 }

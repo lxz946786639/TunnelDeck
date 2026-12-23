@@ -10,12 +10,12 @@ import (
 	"ovpn-admin/internal/domain"
 )
 
-// PolicyApplyExecutor applies a frozen routing policy revision to a device by
+// PolicyApplyExecutor applies a frozen routing policy revision to a certificate by
 // writing the CCD through the agent and marking the revision applied.
 type policyApplyStore interface {
 	FindPolicyRevisionByID(context.Context, uuid.UUID) (domain.PolicyRevision, error)
-	FindDevice(context.Context, uuid.UUID) (domain.Device, error)
-	SetDeviceActivePolicy(context.Context, uuid.UUID, uuid.UUID) error
+	FindCertificateAsset(context.Context, uuid.UUID) (domain.CertificateAsset, error)
+	SetCertificateAssetActivePolicy(context.Context, uuid.UUID, uuid.UUID) error
 	MarkPolicyRevisionApplied(context.Context, uuid.UUID) error
 }
 type PolicyApplyExecutor struct {
@@ -35,20 +35,20 @@ func (e *PolicyApplyExecutor) Execute(ctx context.Context, op domain.Operation, 
 	if err != nil {
 		return nil, fmt.Errorf("policy revision not found: %w", err)
 	}
-	device, err := e.Store.FindDevice(ctx, in.DeviceID)
+	certificate, err := e.Store.FindCertificateAsset(ctx, in.CertificateID)
 	if err != nil {
-		return nil, fmt.Errorf("device not found: %w", err)
+		return nil, fmt.Errorf("certificate not found: %w", err)
 	}
-	if err := e.Store.SetDeviceActivePolicy(ctx, in.DeviceID, in.PolicyRevisionID); err != nil {
-		return nil, fmt.Errorf("set device policy failed: %w", err)
+	if err := e.Store.SetCertificateAssetActivePolicy(ctx, in.CertificateID, in.PolicyRevisionID); err != nil {
+		return nil, fmt.Errorf("set certificate policy failed: %w", err)
 	}
-	// An unissued device has no CCD file yet. Freeze the immutable policy
-	// revision as the device target and let certificate issuance write the CCD
+	// An unissued certificate has no CCD file yet. Freeze the immutable policy
+	// revision as the certificate target and let certificate issuance write the CCD
 	// and mark the revision applied. This keeps the apply task successful
 	// without pretending that the policy is already active on the VPN server.
-	if device.CurrentCN == "" {
+	if certificate.CurrentCN == "" {
 		return map[string]any{
-			"device_id":               in.DeviceID,
+			"certificate_id":               in.CertificateID,
 			"policy_revision_id":      in.PolicyRevisionID,
 			"mode":                    revision.Mode,
 			"applied":                 false,
@@ -57,9 +57,9 @@ func (e *PolicyApplyExecutor) Execute(ctx context.Context, op domain.Operation, 
 	}
 	// CCD push entries: routes become "route CIDR" push directives and DNS
 	// becomes "push dns-server" entries. The agent writes these into the CCD
-	// file for the device.
+	// file for the certificate.
 	payload := map[string]any{
-		"common_name": device.CurrentCN,
+		"common_name": certificate.CurrentCN,
 		"addresses":   []string{},
 		"dns_servers": revision.DNSServers,
 		"routes":      revision.RouteCIDRs,
@@ -75,7 +75,7 @@ func (e *PolicyApplyExecutor) Execute(ctx context.Context, op domain.Operation, 
 		return nil, fmt.Errorf("mark revision applied failed: %w", err)
 	}
 	return map[string]any{
-		"device_id":          in.DeviceID,
+		"certificate_id":          in.CertificateID,
 		"policy_revision_id": in.PolicyRevisionID,
 		"mode":               revision.Mode,
 		"applied":            true,

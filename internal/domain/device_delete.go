@@ -2,23 +2,23 @@ package domain
 
 import "time"
 
-// DeviceDeleteEligibility describes whether a device can enter the delete
+// CertificateAssetDeleteEligibility describes whether a certificate can enter the delete
 // queue. Expired and revoked certificates are considered cleared; pending,
 // revoking, failed and any unexpired valid/expiring certificate block delete.
-type DeviceDeleteEligibility struct {
+type CertificateAssetDeleteEligibility struct {
 	Allowed   bool
 	Reason    string
 	CertState CertificateState
 	NotAfter  *time.Time
 }
 
-// CanDeleteDevice applies the strict delete gate shared by API and worker.
-// A nil certificate means the device has never been issued and is deletable.
-func CanDeleteDevice(cert *DeviceCertificateBrief, now time.Time) DeviceDeleteEligibility {
+// CanDeleteCertificateAsset applies the strict delete gate shared by API and worker.
+// A nil certificate means the certificate has never been issued and is deletable.
+func CanDeleteCertificateAsset(cert *CertificateVersionBrief, now time.Time) CertificateAssetDeleteEligibility {
 	if cert == nil {
-		return DeviceDeleteEligibility{Allowed: true}
+		return CertificateAssetDeleteEligibility{Allowed: true}
 	}
-	result := DeviceDeleteEligibility{CertState: cert.State, NotAfter: cert.NotAfter}
+	result := CertificateAssetDeleteEligibility{CertState: cert.State, NotAfter: cert.NotAfter}
 	switch cert.State {
 	case CertificateExpired, CertificateRevoked:
 		result.Allowed = true

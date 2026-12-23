@@ -49,6 +49,11 @@ func (e *NetworkNatApplyExecutor) Execute(ctx context.Context, op domain.Operati
 	if err != nil {
 		return nil, fmt.Errorf("network defaults not found: %w", err)
 	}
+	// NAT destinations follow the authoritative server route table.
+	destinations, err := e.Store.ServerRouteCIDRs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("server routes read failed: %w", err)
+	}
 	pool, err := e.Store.FindDefaultPool(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("address pool not found: %w", err)
@@ -61,7 +66,7 @@ func (e *NetworkNatApplyExecutor) Execute(ctx context.Context, op domain.Operati
 		Enable:       defaults.NATEnabled,
 		Chain:        chain,
 		Source:       pool.CIDR,
-		Destinations: defaults.RouteCIDRs,
+		Destinations: destinations,
 		Forward:      defaults.ForwardEnabled,
 	}
 	if e.HostNAT == nil {

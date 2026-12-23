@@ -31,7 +31,7 @@ const usernamePattern = /^[A-Za-z][A-Za-z0-9._-]{1,31}$/;
 const future = (days = 7) => new Date(Date.now() + days * 86400000).toISOString();
 
 export default function Users() {
-  const { users, devices, refresh } = useInventory();
+  const { users, certificates, refresh } = useInventory();
   const { openOp, upsertOperation, setCenterOpen } = useOps();
   const settings = useSystemSettings();
   const [q, setQ] = useState("");
@@ -69,7 +69,7 @@ export default function Users() {
       (!role || u.role === role) &&
       (!state || u.status === state),
   );
-  const deviceCount = (id: string) => devices.filter((d) => d.userId === id && d.certStatus !== "revoked").length;
+  const certificateCount = (id: string) => certificates.filter((d) => d.userId === id && d.certStatus !== "revoked").length;
 
   const doCreate = async () => {
     if (busy) return;
@@ -226,7 +226,7 @@ export default function Users() {
               </span>
             ) },
             { key: "status", title: "状态", render: (u) => <Status user={u} /> },
-            { key: "devices", title: "设备数", sortValue: (u) => deviceCount(u.id), render: (u) => deviceCount(u.id) + "/3" },
+            { key: "certificates", title: "证书数", sortValue: (u) => certificateCount(u.id), render: (u) => certificateCount(u.id) + "/3" },
             {
               key: "created",
               title: "创建时间",
@@ -267,7 +267,7 @@ export default function Users() {
               { label: "账号类型", value: detail.accountType === "temp" ? "临时账号" : "长期账号" },
               { label: "状态", value: <Status user={detail} /> },
               { label: "有效期", value: detail.expiresAt ? fmtDate(detail.expiresAt) + " 到期" : "长期有效" },
-              { label: "设备数", value: deviceCount(detail.id) + "/3" },
+              { label: "证书数", value: certificateCount(detail.id) + "/3" },
               { label: "创建时间", value: fmtDateTime(detail.createdAt, true) },
               { label: "备注", value: detail.note || "—" },
             ]}
@@ -373,7 +373,7 @@ export default function Users() {
         spec={{
           title: "停用账号",
           target: confirmDisable ? confirmDisable.login + "（" + confirmDisable.displayName + "）" : "",
-          impact: ["账号立即停用，所有会话被吊销。", "名下设备证书不会自动吊销，可在设备页处理。", "可随时恢复。"],
+          impact: ["账号立即停用，所有会话被吊销。", "名下证书不会自动吊销，可在证书页处理。", "可随时恢复。"],
           interruption: "该用户将无法登录与连接。",
           danger: true,
           confirmLabel: "确认停用",
@@ -385,10 +385,10 @@ export default function Users() {
       <ConfirmDialog
         open={!!confirmDelete}
         spec={{
-          title: "删除用户及其设备",
+          title: "删除用户及其证书",
           target: confirmDelete ? confirmDelete.login + "（" + confirmDelete.displayName + "）" : "",
-          impact: ["账号将立即停用并吊销全部登录会话。", "名下设备凭据立即停用；后台逐张吊销有效证书、断开连接并发布 CRL。", "完成后用户和设备进入回收站；恢复的设备保持停用，需重新签发证书。"],
-          interruption: "证书或 CRL 操作失败时，账号和设备保持停用并留在普通列表，任务可在运维管理中查看。",
+          impact: ["账号将立即停用并吊销全部登录会话。", "名下证书凭据立即停用；后台逐张吊销有效证书、断开连接并发布 CRL。", "完成后用户和证书进入回收站；恢复的证书保持停用，需重新签发证书。"],
+          interruption: "证书或 CRL 操作失败时，账号和证书保持停用并留在普通列表，任务可在运维管理中查看。",
           danger: true,
           confirmLabel: "提交删除任务",
         }}

@@ -13,8 +13,8 @@ import (
 // profile. All values are produced by the API layer (store + config), never
 // from user input, and are validated here.
 type Options struct {
-	// DeviceName is the profile file name (sanitized before use).
-	DeviceName string
+	// CertificateName is the profile file name (sanitized before use).
+	CertificateName string
 	// CommonName is the certificate CN. It is only used for validation here;
 	// the profile itself embeds the client key/cert, not the CN.
 	CommonName string
@@ -37,7 +37,7 @@ type Options struct {
 	// RouteCIDRs are pushed to the client for split tunnel policies.
 	RouteCIDRs []string
 	// FullTunnel enables the default IPv4 gateway through the tunnel. It is
-	// resolved by the API from the device's active full_tunnel policy.
+	// resolved by the API from the certificate's active full_tunnel policy.
 	FullTunnel bool
 	// DNSServers are pushed to the client.
 	DNSServers []string
@@ -95,8 +95,8 @@ func NormalizeRemoteHost(raw string) (string, error) {
 // Build renders the client profile. The output is a complete .ovpn file that
 // can be imported into TunnelDeck-issued configurations without extra edits.
 func Build(opts Options) ([]byte, error) {
-	if !nameRe.MatchString(opts.DeviceName) {
-		return nil, errors.New("device name is invalid")
+	if !nameRe.MatchString(opts.CertificateName) {
+		return nil, errors.New("certificate name is invalid")
 	}
 	remoteHost, err := NormalizeRemoteHost(opts.RemoteHost)
 	if err != nil {

@@ -55,25 +55,25 @@ func (c *Collector) collect(ctx context.Context) error {
 		return err
 	}
 	for _, session := range snapshot.Sessions {
-		certificateID, deviceID, err := c.certificateIDsForCN(ctx, session.CommonName)
+		certificateID, certificateVersionID, err := c.certificateIDsForCN(ctx, session.CommonName)
 		if err != nil {
 			return err
 		}
 		record := store.VPNSession{
-			ID:            uuid.New(),
-			DeviceID:      deviceID,
-			CertificateID: certificateID,
-			ServerEpoch:   snapshot.Epoch,
-			ConnectionID:  itoa(session.CID),
-			CommonName:    session.CommonName,
-			SourceIP:      sourceIP(session.SourceIP, session.RealAddress),
-			VPNIP:         session.VPNAddress,
-			StartedAt:     parseTime(session.StartedAt),
-			LastSampledAt: &snapshot.CapturedAt,
-			BytesIn:       session.BytesIn,
-			BytesOut:      session.BytesOut,
-			Source:        "agent_snapshot",
-			Confidence:    "high",
+			ID:                   uuid.New(),
+			CertificateID:        certificateID,
+			CertificateVersionID: certificateVersionID,
+			ServerEpoch:          snapshot.Epoch,
+			ConnectionID:         itoa(session.CID),
+			CommonName:           session.CommonName,
+			SourceIP:             sourceIP(session.SourceIP, session.RealAddress),
+			VPNIP:                session.VPNAddress,
+			StartedAt:            parseTime(session.StartedAt),
+			LastSampledAt:        &snapshot.CapturedAt,
+			BytesIn:              session.BytesIn,
+			BytesOut:             session.BytesOut,
+			Source:               "agent_snapshot",
+			Confidence:           "high",
 		}
 		if err := c.Store.UpsertVPNSession(ctx, record); err != nil {
 			return err
@@ -100,7 +100,7 @@ func (c *Collector) certificateIDsForCN(ctx context.Context, cn string) (*uuid.U
 	if err != nil {
 		return nil, nil, err
 	}
-	return &cert.ID, &cert.DeviceID, nil
+	return &cert.CertificateID, &cert.ID, nil
 }
 
 type snapshotPayload struct {
@@ -201,6 +201,11 @@ func (c *Collector) recordHookEvent(ctx context.Context, event openvpn.HookEvent
 	var sessionID uuid.UUID
 	switch event.Event {
 	case "connected":
+		// 连接 hook 是"最近连接"的第一手信号：立即推进证书的 last_seen_at，
+		// 不必等下一次 15 秒快照轮询。
+		if err := c.Store.TouchCertificateLastSeenByCN(ctx, event.CommonName, eventAt); err != nil {
+			return err
+		}
 		session, err := c.Store.FindLatestSessionByCN(ctx, event.CommonName)
 		if err != nil {
 			return err

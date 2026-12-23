@@ -12,22 +12,22 @@ import (
 
 // VPNSession mirrors one row of the vpn_sessions table.
 type VPNSession struct {
-	ID            uuid.UUID  `json:"id"`
-	DeviceID      *uuid.UUID `json:"device_id,omitempty"`
-	CertificateID *uuid.UUID `json:"certificate_id,omitempty"`
-	ServerEpoch   string     `json:"server_epoch"`
-	ConnectionID  string     `json:"connection_id"`
-	CommonName    string     `json:"common_name"`
-	SourceIP      string     `json:"source_ip,omitempty"`
-	VPNIP         string     `json:"vpn_ip,omitempty"`
-	StartedAt     *time.Time `json:"started_at,omitempty"`
-	EndedAt       *time.Time `json:"ended_at,omitempty"`
-	LastSampledAt *time.Time `json:"last_sampled_at,omitempty"`
-	BytesIn       int64      `json:"bytes_in"`
-	BytesOut      int64      `json:"bytes_out"`
-	EndReason     string     `json:"end_reason,omitempty"`
-	Source        string     `json:"source"`
-	Confidence    string     `json:"confidence"`
+	ID                   uuid.UUID  `json:"id"`
+	CertificateID        *uuid.UUID `json:"certificate_id,omitempty"`
+	CertificateVersionID *uuid.UUID `json:"certificate_version_id,omitempty"`
+	ServerEpoch          string     `json:"server_epoch"`
+	ConnectionID         string     `json:"connection_id"`
+	CommonName           string     `json:"common_name"`
+	SourceIP             string     `json:"source_ip,omitempty"`
+	VPNIP                string     `json:"vpn_ip,omitempty"`
+	StartedAt            *time.Time `json:"started_at,omitempty"`
+	EndedAt              *time.Time `json:"ended_at,omitempty"`
+	LastSampledAt        *time.Time `json:"last_sampled_at,omitempty"`
+	BytesIn              int64      `json:"bytes_in"`
+	BytesOut             int64      `json:"bytes_out"`
+	EndReason            string     `json:"end_reason,omitempty"`
+	Source               string     `json:"source"`
+	Confidence           string     `json:"confidence"`
 }
 
 // UpsertVPNSession inserts or updates a session snapshot from the agent.
@@ -39,20 +39,20 @@ func (s *Store) UpsertVPNSession(ctx context.Context, session VPNSession) error 
 	var persistedID uuid.UUID
 	err := s.DB.QueryRowContext(ctx, `
 		INSERT INTO vpn_sessions(
-			id, device_id, certificate_id, server_epoch, connection_id, common_name,
+			id, certificate_id, certificate_version_id, server_epoch, connection_id, common_name,
 			source_ip, vpn_ip, started_at, last_sampled_at, bytes_in, bytes_out, source, confidence)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		ON CONFLICT (server_epoch, connection_id) DO UPDATE SET
-			device_id = COALESCE(vpn_sessions.device_id, EXCLUDED.device_id),
 			certificate_id = COALESCE(vpn_sessions.certificate_id, EXCLUDED.certificate_id),
+			certificate_version_id = COALESCE(vpn_sessions.certificate_version_id, EXCLUDED.certificate_version_id),
 			last_sampled_at = EXCLUDED.last_sampled_at,
 			bytes_in = EXCLUDED.bytes_in,
 			bytes_out = EXCLUDED.bytes_out,
 			source_ip = EXCLUDED.source_ip,
 			vpn_ip = EXCLUDED.vpn_ip
 		RETURNING id`,
-		session.ID, session.DeviceID, session.CertificateID, session.ServerEpoch,
-		session.ConnectionID, session.CommonName, session.SourceIP, session.VPNIP,
+		session.ID, session.CertificateID, session.CertificateVersionID, session.ServerEpoch, session.ConnectionID, session.CommonName,
+		nullIfEmpty(session.SourceIP), nullIfEmpty(session.VPNIP),
 		session.StartedAt, session.LastSampledAt, session.BytesIn, session.BytesOut,
 		session.Source, session.Confidence).Scan(&persistedID)
 	if err != nil {
@@ -63,13 +63,29 @@ func (s *Store) UpsertVPNSession(ctx context.Context, session VPNSession) error 
 			return err
 		}
 	}
+	// 连接采集是 last_seen_at 的主要写入路径：每次快照落库时同步推进证书最近
+	// 连接时间。WHERE 中的时间守卫保证乱序/回退的旧快照不会覆盖更新的时间。
+	if session.CertificateID != nil {
+		seen := session.StartedAt
+		if seen == nil {
+			seen = session.LastSampledAt
+		}
+		if seen != nil {
+			if _, err := s.DB.ExecContext(ctx, `
+				UPDATE certificates SET last_seen_at = $2
+				WHERE id = $1 AND (last_seen_at IS NULL OR last_seen_at < $2)`,
+				*session.CertificateID, seen.UTC()); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
 // FindVPNSessionByID returns one session row by primary key.
 func (s *Store) FindVPNSessionByID(ctx context.Context, id uuid.UUID) (*VPNSession, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT id, device_id, certificate_id, server_epoch, connection_id, common_name,
+		SELECT id, certificate_id, certificate_version_id, server_epoch, connection_id, common_name,
 			COALESCE(source_ip::text, ''), COALESCE(vpn_ip::text, ''), started_at, ended_at,
 			last_sampled_at, bytes_in, bytes_out, COALESCE(end_reason, ''), source, confidence
 		FROM vpn_sessions WHERE id = $1`, id)
@@ -118,7 +134,7 @@ func (s *Store) ActiveVPNSessions(ctx context.Context, limit int) ([]VPNSession,
 		limit = 50
 	}
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT id, device_id, certificate_id, server_epoch, connection_id, common_name,
+		SELECT id, certificate_id, certificate_version_id, server_epoch, connection_id, common_name,
 			COALESCE(source_ip::text, ''), COALESCE(vpn_ip::text, ''), started_at, ended_at,
 			last_sampled_at, bytes_in, bytes_out, COALESCE(end_reason, ''), source, confidence
 		FROM vpn_sessions WHERE ended_at IS NULL
@@ -131,7 +147,7 @@ func (s *Store) ActiveVPNSessions(ctx context.Context, limit int) ([]VPNSession,
 }
 
 func (s *Store) ActiveVPNSessionsByCommonName(ctx context.Context, commonName string) ([]VPNSession, error) {
-	query := "SELECT id, device_id, certificate_id, server_epoch, connection_id, common_name, COALESCE(source_ip::text, ''), COALESCE(vpn_ip::text, ''), started_at, ended_at, last_sampled_at, bytes_in, bytes_out, COALESCE(end_reason, ''), source, confidence FROM vpn_sessions WHERE ended_at IS NULL AND common_name=$1 ORDER BY started_at DESC"
+	query := "SELECT id, certificate_id, certificate_version_id, server_epoch, connection_id, common_name, COALESCE(source_ip::text, ''), COALESCE(vpn_ip::text, ''), started_at, ended_at, last_sampled_at, bytes_in, bytes_out, COALESCE(end_reason, ''), source, confidence FROM vpn_sessions WHERE ended_at IS NULL AND common_name=$1 ORDER BY started_at DESC"
 	rows, err := s.DB.QueryContext(ctx, query, commonName)
 	if err != nil {
 		return nil, err
@@ -148,7 +164,7 @@ func (s *Store) HistoryVPNSessions(ctx context.Context, limit int) ([]VPNSession
 		limit = 50
 	}
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT id, device_id, certificate_id, server_epoch, connection_id, common_name,
+		SELECT id, certificate_id, certificate_version_id, server_epoch, connection_id, common_name,
 			COALESCE(source_ip::text, ''), COALESCE(vpn_ip::text, ''), started_at, ended_at,
 			last_sampled_at, bytes_in, bytes_out, COALESCE(end_reason, ''), source, confidence
 		FROM vpn_sessions WHERE ended_at IS NOT NULL ORDER BY COALESCE(started_at, last_sampled_at) DESC LIMIT $1`, limit)
@@ -163,7 +179,7 @@ func (s *Store) scanSessions(rows *sql.Rows) ([]VPNSession, error) {
 	result := make([]VPNSession, 0)
 	for rows.Next() {
 		var session VPNSession
-		if err := rows.Scan(&session.ID, &session.DeviceID, &session.CertificateID,
+		if err := rows.Scan(&session.ID, &session.CertificateID, &session.CertificateVersionID,
 			&session.ServerEpoch, &session.ConnectionID, &session.CommonName,
 			&session.SourceIP, &session.VPNIP, &session.StartedAt, &session.EndedAt,
 			&session.LastSampledAt, &session.BytesIn, &session.BytesOut,
@@ -190,7 +206,7 @@ func (s *Store) RecordConnectionEvent(ctx context.Context, sessionID uuid.UUID, 
 // used to associate hook events with the snapshot-tracked session.
 func (s *Store) FindLatestSessionByCN(ctx context.Context, cn string) (*VPNSession, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT id, device_id, certificate_id, server_epoch, connection_id, common_name,
+		SELECT id, certificate_id, certificate_version_id, server_epoch, connection_id, common_name,
 			COALESCE(source_ip::text, ''), COALESCE(vpn_ip::text, ''), started_at, ended_at,
 			last_sampled_at, bytes_in, bytes_out, COALESCE(end_reason, ''), source, confidence
 		FROM vpn_sessions WHERE common_name = $1
@@ -241,4 +257,32 @@ func (s *Store) UpsertTrafficSample(ctx context.Context, sessionID uuid.UUID, sa
 			epoch = EXCLUDED.epoch`,
 		uuid.New(), sessionID, sampledAt, bytesIn, bytesOut, epoch)
 	return err
+}
+
+// TouchCertificateLastSeenByCN advances the certificate's last_seen_at for a
+// common name, used by the connect hook so a fresh connection is reflected
+// immediately. The timestamp guard keeps out-of-order events from rewinding a
+// newer value. An unknown CN is a no-op, not an error.
+func (s *Store) TouchCertificateLastSeenByCN(ctx context.Context, cn string, at time.Time) error {
+	cert, err := s.FindCertificateByCN(ctx, cn)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	_, err = s.DB.ExecContext(ctx, `
+		UPDATE certificates SET last_seen_at = $2
+		WHERE id = $1 AND (last_seen_at IS NULL OR last_seen_at < $2)`,
+		cert.CertificateID, at.UTC())
+	return err
+}
+
+// nullIfEmpty maps an empty string to nil so inet columns receive NULL
+// instead of an invalid empty string literal.
+func nullIfEmpty(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
 }

@@ -34,7 +34,7 @@ describe("api client mutation and download handling", () => {
           ),
       ),
     );
-    await expect(apiBlob("/me/devices/d-1/profile")).rejects.toMatchObject({
+    await expect(apiBlob("/me/certificates/d-1/profile")).rejects.toMatchObject({
       status: 401,
       requestId: "req-blob",
     });

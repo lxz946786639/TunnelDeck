@@ -7,7 +7,7 @@ import (
 // PolicyApplyInput is the frozen payload of a certificate_policy_apply operation.
 type PolicyApplyInput struct {
 	PolicyRevisionID uuid.UUID  `json:"policy_revision_id"`
-	DeviceID         uuid.UUID  `json:"device_id"`
+	CertificateID         uuid.UUID  `json:"certificate_id"`
 	ActorID          *uuid.UUID `json:"actor_id,omitempty"`
 }
 

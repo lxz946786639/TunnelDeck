@@ -19,7 +19,7 @@ import (
 // It first repairs database expiry/expiring states and raises the corresponding
 // alerts. For accounts past valid_until it disables the account, revokes every
 // owned certificate through the restricted agent RPC, refreshes the CRL once,
-// and disconnects matching live sessions. Certificate warning thresholds are
+// and disconnects matching live sessions. CertificateVersion warning thresholds are
 // read from system settings (cert_expiry_warn_days) on every run.
 type ExpiryWorker struct {
 	Store    *store.Store
@@ -88,7 +88,7 @@ func (w *ExpiryWorker) RunOnce(ctx context.Context) error {
 		if _, _, err := w.Store.UpsertAlert(ctx, "certificate.expiring", "warning", CertExpiringFingerprintPrefix+cert.CommonName, "certificate", nil,
 			"证书即将到期",
 			fmt.Sprintf("证书「%s」将在约 %d 天内到期，请尽快续期或重新签发。", cert.CommonName, daysLeft),
-			map[string]any{"label": "前往设备与证书", "to": "/admin/devices?cert=1"},
+			map[string]any{"label": "前往设备与证书", "to": "/admin/certificates?cert=1"},
 			map[string]any{"common_name": cert.CommonName, "days": daysLeft},
 		); err != nil {
 			return err
@@ -113,16 +113,16 @@ func (w *ExpiryWorker) expireAccount(ctx context.Context, userID uuid.UUID) erro
 	if err != nil || !claimed {
 		return err
 	}
-	certs, err := w.Store.DeviceCertificates(ctx, userID)
+	certs, err := w.Store.CertificateAssetCertificates(ctx, userID)
 	if err != nil {
 		return err
 	}
 	if err := w.Store.SetUserState(ctx, userID, domain.AccountExpired); err != nil {
 		return err
 	}
-	// Disable device access before remote PKI work so a partial failure cannot
+	// Disable certificate access before remote PKI work so a partial failure cannot
 	// leave an expired account with usable configuration downloads.
-	if err := w.Store.SetDeviceStateForUser(ctx, userID, domain.DeviceDisabled); err != nil {
+	if err := w.Store.SetCertificateAssetStateForUser(ctx, userID, domain.CertificateAssetDisabled); err != nil {
 		return err
 	}
 	sessions, err := w.Store.ActiveSessionsForUser(ctx, userID)

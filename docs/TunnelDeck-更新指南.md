@@ -66,35 +66,35 @@ ssh app227 'cd /opt/docker-data/TunnelDeck && ./deploy/deploy-tunneldeck.sh api 
 
 > agent 的 `--prebuilt` 支持：当前脚本已支持 `agent --prebuilt`；只改 Go 代码时也可交叉编译两个二进制，分别执行 `api --prebuilt` 与 `agent --prebuilt`。
 
-## 平台标签与设备 VPN 用户名密码认证
+## 平台标签与证书 VPN 用户名密码认证
 
 ### 行为变化
 
-- 新建设备默认平台为 `Windows`；平台仅用于管理分类、筛选与审计，不写入证书，也不能限制证书使用平台。
-- OpenVPN 全局启用用户名密码校验（`auth-user-pass-verify`）。客户端证书仍是必需的第一因素；每台设备独立的用户名密码是第二因素。管理门户登录密码与设备 VPN 密码完全独立。
-- 所有证书必须使用设备级 VPN 用户名密码认证，没有“启用/禁用密码认证”的业务入口。
+- 新建证书默认平台为 `Windows`；平台仅用于管理分类、筛选与审计，不写入证书，也不能限制证书使用平台。
+- OpenVPN 全局启用用户名密码校验（`auth-user-pass-verify`）。客户端证书仍是必需的第一因素；每台证书独立的用户名密码是第二因素。管理门户登录密码与证书 VPN 密码完全独立。
+- 所有证书必须使用证书级 VPN 用户名密码认证，没有“启用/禁用密码认证”的业务入口。
 - 管理员主动签发时先设置密码方式（手动/自动生成）、有效期、固定 IP 和路由策略，再提交签发。自动密码由系统生成，手动密码由管理员输入；凭据密钥和初始密码在证书签发前准备完成。
 - 用户申请时填写密码方式、有效期、可选固定 VPN IP、访问网段、路由模式和 DNS；原始固定 IP 与访问网段独立保存，审批修改不会覆盖。默认策略已包含申请网段时提示“已覆盖，无需重复添加”，全流量模式覆盖所有 IPv4 申请网段；多条相邻或重叠策略网段按区间并集判断覆盖，并集覆盖整个申请网段时同样视为已覆盖。固定 VPN IP 是隧道地址，不写入访问网段且不参与覆盖判断。用户可提交未覆盖网段，管理员审批必须调整策略覆盖或填写例外说明，否则返回 `POLICY_ROUTE_COVERAGE_REQUIRED`，例外说明写入审计。管理员审批通过后必须创建签发任务；若任务创建失败，接口返回 `DEVICE_REQUEST_AUTO_ISSUE_FAILED` 409，不得返回 200 假成功。管理员审批可修改非密码配置，密码方式和内容对管理员只读。
 - 密码状态分为 `uninitialized`（未初始化）、`initial`（初始密码未修改）、`changed`（已修改或重置）。初始密码只在 `initial` 状态可由管理员查看，查看写审计；修改或重置后旧密码不再展示并标记 `changed`。
-- 用户可在门户修改本人设备 VPN 密码，需输入当前密码、新密码和确认密码。管理员可在设备列表/详情手动设置或自动生成新密码。
+- 用户可在门户修改本人证书 VPN 密码，需输入当前密码、新密码和确认密码。管理员可在证书列表/详情手动设置或自动生成新密码。
 - 证书、CCD、路由策略全部成功后才创建可用 VPN 凭据并开放下载；中间步骤失败时补偿回滚，避免“证书已生效但任务失败”。
-- 网络管理保存默认值后立即刷新前端全局配置缓存；路由策略抽屉打开时重新拉取当前策略与历史。未签发设备可先冻结策略版本，apply 任务以 `deferred_until_issuance=true` 成功返回，待证书签发时写 CCD 并标记版本已应用。已有当前策略版本的设备在签发向导第 2 步只读复用；续期、轮换和审批后签发复用当前版本，请求同时携带策略正文时以版本内容为准；`failed` / `manual_recovery_required` 版本禁止复用，`pending` 可复用。
+- 网络管理保存默认值后立即刷新前端全局配置缓存；路由策略抽屉打开时重新拉取当前策略与历史。未签发证书可先冻结策略版本，apply 任务以 `deferred_until_issuance=true` 成功返回，待证书签发时写 CCD 并标记版本已应用。已有当前策略版本的证书在签发向导第 2 步只读复用；续期、轮换和审批后签发复用当前版本，请求同时携带策略正文时以版本内容为准；`failed` / `manual_recovery_required` 版本禁止复用，`pending` 可复用。
 - `.ovpn` 配置新增 `auth-user-pass` 指令，客户端连接时提示输入用户名密码；配置文件本身不包含任何凭据。
 
 ### 部署顺序（必须遵守）
 
-1. **配置密钥**：在 227 的 `.env` 中设置 `TUNNELDECK_VPN_AUTH_SHARED_SECRET`（强随机，如 `openssl rand -hex 32`），用于 OpenVPN 校验脚本调用受限内部接口；同时设置 `TUNNELDECK_VPN_CREDENTIAL_SECRET`（强随机），用于 AES-GCM 加密保存设备初始密码和用户申请密码。缺少 `TUNNELDECK_VPN_CREDENTIAL_SECRET` 时 API 启动失败，签发/审批入口也会拒绝请求，不能带病部署。
-2. **应用数据库迁移**：更新 `migrations/`，确认 `004_device_vpn_credentials.sql`、`007_certificate_validity_password_delivery.sql`、`008_certificate_password_request_config.sql`、`009_request_credential_delivery_ciphertext.sql`、`010_request_policy_coverage.sql` 已同步；重启 api 容器自动执行迁移。存量没有可用密码的设备为 `uninitialized`，必须设置密码后才能连接。
+1. **配置密钥**：在 227 的 `.env` 中设置 `TUNNELDECK_VPN_AUTH_SHARED_SECRET`（强随机，如 `openssl rand -hex 32`），用于 OpenVPN 校验脚本调用受限内部接口；同时设置 `TUNNELDECK_VPN_CREDENTIAL_SECRET`（强随机），用于 AES-GCM 加密保存证书初始密码和用户申请密码。缺少 `TUNNELDECK_VPN_CREDENTIAL_SECRET` 时 API 启动失败，签发/审批入口也会拒绝请求，不能带病部署。
+2. **应用数据库迁移**：更新 `migrations/`，确认 `004_device_vpn_credentials.sql`、`007_certificate_validity_password_delivery.sql`、`008_certificate_password_request_config.sql`、`009_request_credential_delivery_ciphertext.sql`、`010_request_policy_coverage.sql` 已同步；重启 api 容器自动执行迁移。存量没有可用密码的证书为 `uninitialized`，必须设置密码后才能连接。
 3. **更新 API 和前端**：部署新 API（含前端），迁移与凭据接口生效。
-4. **设置存量设备密码**：管理员在设备列表/详情为存量未初始化设备设置密码或自动生成密码；用户申请获批后，自动密码在门户一次性展示，手动密码沿用用户申请时设置的值。
-5. **用户重新下载配置**：用户重新下载 `.ovpn`（不含密码），并在客户端输入设备 VPN 用户名密码。
-6. **启用 OpenVPN 校验**：部署新 openvpn 配置（`auth-user-pass-verify`）并重启 openvpn 容器。此步骤之后所有设备必须同时具备有效证书与可用凭据。
+4. **设置存量证书密码**：管理员在证书列表/详情为存量未初始化证书设置密码或自动生成密码；用户申请获批后，自动密码在门户一次性展示，手动密码沿用用户申请时设置的值。
+5. **用户重新下载配置**：用户重新下载 `.ovpn`（不含密码），并在客户端输入证书 VPN 用户名密码。
+6. **启用 OpenVPN 校验**：部署新 openvpn 配置（`auth-user-pass-verify`）并重启 openvpn 容器。此步骤之后所有证书必须同时具备有效证书与可用凭据。
 
 ### 回滚说明
 
-- 新 API 强制要求 `TUNNELDECK_VPN_CREDENTIAL_SECRET` 和设备 VPN 凭据；把 API 回滚到旧镜像会造成门户状态、凭据状态和 OpenVPN 双因素认证不一致，只能作为经审批的整体回滚方案的一部分。
-- 若整体回退到仅证书认证，需要同时回滚 API、移除 `conf/server.conf` 中的 `auth-user-pass-verify` 并重启 openvpn 容器，并明确旧版本不再适配当前设备列表/申请审批流程。
-- 凭据表与迁移保留在数据库中不会损坏旧版本，但旧版本不会维护 `uninitialized`/`initial`/`changed` 状态，也不能查看或管理设备 VPN 密码。
+- 新 API 强制要求 `TUNNELDECK_VPN_CREDENTIAL_SECRET` 和证书 VPN 凭据；把 API 回滚到旧镜像会造成门户状态、凭据状态和 OpenVPN 双因素认证不一致，只能作为经审批的整体回滚方案的一部分。
+- 若整体回退到仅证书认证，需要同时回滚 API、移除 `conf/server.conf` 中的 `auth-user-pass-verify` 并重启 openvpn 容器，并明确旧版本不再适配当前证书列表/申请审批流程。
+- 凭据表与迁移保留在数据库中不会损坏旧版本，但旧版本不会维护 `uninitialized`/`initial`/`changed` 状态，也不能查看或管理证书 VPN 密码。
 
 ### 缺密钥导致签发失败的排障
 
@@ -104,23 +104,23 @@ ssh app227 'cd /opt/docker-data/TunnelDeck && ./deploy/deploy-tunneldeck.sh api 
 
 1. 在 227 的 `.env` 补全 `TUNNELDECK_VPN_CREDENTIAL_SECRET`，重建并重启 api 容器，确认 `/health/live` 返回正常。
 2. 检查相关 operation 的 steps：当前版本会在签发后步骤失败时补偿撤销证书、发布 CRL、关闭 `config_ready`、禁用凭据并标记策略失败。
-3. 若发现历史数据仍显示证书有效但任务失败，先撤销该 serial、发布 CRL、重置设备为待签发并禁用凭据，然后重新签发；不要直接把旧任务改为成功。
+3. 若发现历史数据仍显示证书有效但任务失败，先撤销该 serial、发布 CRL、重置证书为待签发并禁用凭据，然后重新签发；不要直接把旧任务改为成功。
 4. 重新签发后核验：证书 `valid`、`config_ready=true`、凭据 `enabled=true`、密码状态为 `initial` 或 `changed`，且所有 operation steps 均成功。
 
 ## 全局策略（系统设置）与自动清理
 
 - 新增 `017_system_settings.sql`：单例行 `system_settings`（`id = true`），首次迁移自动播种默认值；API 启动时预热缓存并运行迁移，无需手工写入初始行。
 - 管理端 `GET/PUT /api/v1/system/settings`（仅管理员）提供完整策略的读写，严格校验入参并写 `system.settings_updated` 审计；门户 `GET /api/v1/me/system-settings` 仅返回密码最小长度供输入校验。
-- 可编辑项及默认值：默认账号类型 `long`、临时账号默认 7 天、每用户设备上限 3、密码最小长度 6（范围 6–128）、证书提醒梯度 `[30,14,7,1]`、会话空闲 30 / 绝对 720 分钟、登录失败 5 次锁定 15 分钟、审计/连接/备份保留 180/90/30 天（0 表示禁用清理）、RPO/RTO 说明（仅保存展示）。
-- 设备上限、密码最小长度、会话时长、登录锁定、证书提醒梯度全部从缓存读取并即时生效；不再使用 `TUNNELDECK_SESSION_*` / `TUNNELDECK_LOGIN_*` 环境变量作为第二配置源。
+- 可编辑项及默认值：默认账号类型 `long`、临时账号默认 7 天、每用户证书上限 3、密码最小长度 6（范围 6–128）、证书提醒梯度 `[30,14,7,1]`、会话空闲 30 / 绝对 720 分钟、登录失败 5 次锁定 15 分钟、审计/连接/备份保留 180/90/30 天（0 表示禁用清理）、RPO/RTO 说明（仅保存展示）。
+- 证书上限、密码最小长度、会话时长、登录锁定、证书提醒梯度全部从缓存读取并即时生效；不再使用 `TUNNELDECK_SESSION_*` / `TUNNELDECK_LOGIN_*` 环境变量作为第二配置源。
 - `RetentionWorker` 每小时按保留期清理过期 `audit_events`、`vpn_sessions`（级联连接事件/流量样本）以及超期且非 `running` 的 `backup_records` 与 `BackupPath/<id>/` 归档目录，并写 `system.retention_cleanup` 审计；将保留期设为 0 可禁用对应清理。
 - 前端「系统管理 → 全局策略」以及「网络管理」「服务配置」「客户端接入」页统一使用底部全局操作栏 `FormActionBar`（左侧状态提示 + 右侧重置/主操作）；通过 Dockerfile 重建前端时记得同步 `frontend/src`，不能只复制 `frontend/static`。
 
-## 用户与设备回收站
+## 用户与证书回收站
 
-- 新增 `019_recycle_bin.sql`：用户增加 `deleted_at`、`deleted_state`、`purged_at`，设备增加 `purged_at`；重启 API 自动执行。
-- 用户管理和设备管理删除会先撤销会话并停用凭据，后台任务逐张吊销有效证书、断开会话、发布 CRL，成功后对象进入“运维 → 回收站”。证书吊销或 CRL 失败时对象保持不可连接并留在普通列表，operation 保留失败步骤。
-- 回收站支持恢复和永久删除。恢复用户会还原删除前账号状态并连带恢复设备资料，设备保持停用且需重新签发；恢复单台设备不恢复证书或 VPN 凭据。永久删除清除业务数据、释放用户名，并保留匿名化 PKI/审计历史。
+- 新增 `019_recycle_bin.sql`：用户增加 `deleted_at`、`deleted_state`、`purged_at`，证书增加 `purged_at`；重启 API 自动执行。
+- 用户管理和证书管理删除会先撤销会话并停用凭据，后台任务逐张吊销有效证书、断开会话、发布 CRL，成功后对象进入“运维 → 回收站”。证书吊销或 CRL 失败时对象保持不可连接并留在普通列表，operation 保留失败步骤。
+- 回收站支持恢复和永久删除。恢复用户会还原删除前账号状态并连带恢复证书资料，证书保持停用且需重新签发；恢复单台证书不恢复证书或 VPN 凭据。永久删除清除业务数据、释放用户名，并保留匿名化 PKI/审计历史。
 - 删除任务进行中时，新签发、续期、轮换、吊销和申请审批后的自动签发会被拒绝。
 
 ## 注意事项

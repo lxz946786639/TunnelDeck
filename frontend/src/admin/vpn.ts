@@ -3,7 +3,7 @@ import { fmtDate } from "../lib/format";
 
 export type VpnRow = {
   id: string;
-  deviceId: string;
+  certificateId: string;
   userId: string;
   startedAt: string;
   endedAt: string | null;
@@ -23,12 +23,12 @@ export type VpnRow = {
 
 export function sessionRow(
   session: ApiSession,
-  device: { id: string; userId?: string } | undefined,
+  certificate: { id: string; userId?: string } | undefined,
 ): VpnRow {
   return {
     id: session.id,
-    deviceId: session.device_id || "",
-    userId: device?.userId || "",
+    certificateId: session.certificate_id || "",
+    userId: certificate?.userId || "",
     startedAt: session.started_at || session.last_sampled_at || "",
     endedAt: session.ended_at ?? null,
     sourceAddr: session.source_ip || "",
@@ -47,7 +47,7 @@ export function sessionRow(
 }
 
 export const identity = (c: VpnRow) =>
-  [c.id, c.client, c.epoch, c.startedAt, c.cn, c.deviceId, c.userId, c.sourceAddr, c.vpn].join("|");
+  [c.id, c.client, c.epoch, c.startedAt, c.cn, c.certificateId, c.userId, c.sourceAddr, c.vpn].join("|");
 
 export function scope(data: VpnRow[], row: VpnRow) {
   return data.filter(

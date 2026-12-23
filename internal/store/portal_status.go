@@ -19,27 +19,27 @@ const (
 
 // certificateIssueOperation is the operation type that produces a new client
 // certificate. Revoke operations are tracked separately so the portal can
-// explain a device that is being taken out of service.
+// explain a certificate that is being taken out of service.
 const certificateIssueOperation = "certificate_issue"
 
-// DeriveDeviceCertStatus derives the portal certificate state for one device.
+// DeriveCertificateAssetCertStatus derives the portal certificate state for one certificate.
 //
 // Rules:
-//   - A device that already has a certificate is never "issuing": the latest
+//   - A certificate that already has a certificate is never "issuing": the latest
 //     certificate row wins (revoked, expired, expiring, valid, failed).
-//   - A device without a certificate is "issuing" only while a certificate
-//     issuance task is live; a pending device (submitted, waiting for
+//   - A certificate without a certificate is "issuing" only while a certificate
+//     issuance task is live; a pending certificate (submitted, waiting for
 //     approval) is "pending", otherwise it is "unissued".
-//   - A device whose latest issuance task ended in a terminal failure keeps
+//   - A certificate whose latest issuance task ended in a terminal failure keeps
 //     no certificate row, so it is "failed" (issuance failed) rather than
 //     "unissued" (never issued). issueState carries the latest
 //     certificate_issue operation state; empty means never submitted.
-//   - A disabled device without a certificate is "disabled"; a failed device
-//     without a certificate is "failed"; a rejected device is "rejected".
-func DeriveDeviceCertStatus(device domain.Device, ops []ActiveDeviceOperation, issueState string) domain.DevicePortalStatus {
-	status := domain.DevicePortalStatus{CertStatus: CertStatusUnissued}
-	if device.Certificate != nil {
-		switch device.Certificate.State {
+//   - A disabled certificate without a certificate is "disabled"; a failed certificate
+//     without a certificate is "failed"; a rejected certificate is "rejected".
+func DeriveCertificateAssetCertStatus(certificate domain.CertificateAsset, ops []ActiveCertificateAssetOperation, issueState string) domain.CertificatePortalStatus {
+	status := domain.CertificatePortalStatus{CertStatus: CertStatusUnissued}
+	if certificate.CertificateVersion != nil {
+		switch certificate.CertificateVersion.State {
 		case domain.CertificateRevoked:
 			status.CertStatus = CertStatusRevoked
 		case domain.CertificateExpired:
@@ -50,22 +50,22 @@ func DeriveDeviceCertStatus(device domain.Device, ops []ActiveDeviceOperation, i
 			status.CertStatus = CertStatusValid
 		default:
 			// pending/revoking/failed rows still block the "issuing" label:
-			// the device has a certificate record, so the portal must not
+			// the certificate has a certificate record, so the portal must not
 			// claim a fresh issuance is in progress.
 			status.CertStatus = CertStatusFailed
 		}
 		return status
 	}
-	switch device.State {
-	case domain.DeviceFailed:
+	switch certificate.State {
+	case domain.CertificateAssetFailed:
 		status.CertStatus = CertStatusFailed
-	case domain.DeviceDisabled:
+	case domain.CertificateAssetDisabled:
 		status.CertStatus = CertStatusDisabled
-	case domain.DeviceRejected:
+	case domain.CertificateAssetRejected:
 		status.CertStatus = CertStatusRejected
 		return status
-	case domain.DevicePending:
-		// A pending device with a live issuance task is being issued;
+	case domain.CertificateAssetPending:
+		// A pending certificate with a live issuance task is being issued;
 		// otherwise it waits for administrator review.
 		status.CertStatus = CertStatusPending
 	}
@@ -78,7 +78,7 @@ func DeriveDeviceCertStatus(device domain.Device, ops []ActiveDeviceOperation, i
 		}
 	}
 	// A terminal issuance failure is the newest fact about a certificate-less
-	// device: it failed issuance, it was never issued. A live task or retry in
+	// certificate: it failed issuance, it was never issued. A live task or retry in
 	// progress wins over the stale failure.
 	if !liveIssue {
 		switch issueState {
@@ -101,7 +101,7 @@ const (
 	RequestDisplayRejected     = "rejected"
 )
 
-// PortalRequestDisplayState derives the state the portal shows for a device
+// PortalRequestDisplayState derives the state the portal shows for a certificate
 // request. Only the issuance task state decides "issuing" versus "completed":
 // an approved request whose issuance task succeeded is completed even when the
 // one-time password has not been revealed yet (or was revealed and consumed).
@@ -140,9 +140,9 @@ func PortalRequestDisplayState(state string, issueOpState string) string {
 	}
 }
 
-// DeviceHasLiveOperation reports whether any live operation of the given kinds
-// targets the device. It gates portal actions and request progress labels.
-func DeviceHasLiveOperation(ops []ActiveDeviceOperation, kinds ...string) bool {
+// CertificateAssetHasLiveOperation reports whether any live operation of the given kinds
+// targets the certificate. It gates portal actions and request progress labels.
+func CertificateAssetHasLiveOperation(ops []ActiveCertificateAssetOperation, kinds ...string) bool {
 	wanted := make(map[string]bool, len(kinds))
 	for _, kind := range kinds {
 		wanted[kind] = true

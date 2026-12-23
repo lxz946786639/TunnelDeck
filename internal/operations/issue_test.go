@@ -71,10 +71,10 @@ func TestIssueTargetStandalone(t *testing.T) {
 	if target.UserID != nil {
 		t.Fatal("expected standalone target to have no user")
 	}
-	deviceID := uuid.New()
-	target.ID = &deviceID
+	certificateID := uuid.New()
+	target.ID = &certificateID
 	if target.ID == nil {
-		t.Fatal("expected existing device target to keep ID")
+		t.Fatal("expected existing certificate target to keep ID")
 	}
 }
 

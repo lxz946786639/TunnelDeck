@@ -27,7 +27,7 @@ func TestSystemSettingsGetReturnsDefaultsWhenUnprimed(t *testing.T) {
 	}
 	var resp struct {
 		Settings struct {
-			DeviceLimitPerUser     int    `json:"device_limit_per_user"`
+			CertificateAssetLimitPerUser     int    `json:"certificate_limit_per_user"`
 			PasswordMinLength      int    `json:"password_min_length"`
 			SessionAbsoluteMinutes int    `json:"session_absolute_minutes"`
 		} `json:"settings"`
@@ -35,14 +35,14 @@ func TestSystemSettingsGetReturnsDefaultsWhenUnprimed(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode: %v (%s)", err, rec.Body.String())
 	}
-	if resp.Settings.DeviceLimitPerUser != 3 || resp.Settings.PasswordMinLength != 6 || resp.Settings.SessionAbsoluteMinutes != 720 {
+	if resp.Settings.CertificateAssetLimitPerUser != 3 || resp.Settings.PasswordMinLength != 6 || resp.Settings.SessionAbsoluteMinutes != 720 {
 		t.Fatalf("unexpected defaults: %+v", resp.Settings)
 	}
 }
 
 func TestSystemSettingsPutRejectsUnknownFields(t *testing.T) {
 	s := newTestServer(t)
-	rec := callHandler(t, s, s.systemSettings, http.MethodPut, "/api/v1/system/settings", `{"device_limit_per_user":3,"hacker":true}`)
+	rec := callHandler(t, s, s.systemSettings, http.MethodPut, "/api/v1/system/settings", `{"certificate_limit_per_user":3,"hacker":true}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
 	}

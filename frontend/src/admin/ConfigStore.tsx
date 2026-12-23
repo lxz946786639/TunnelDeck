@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { listAlerts, ackAlert, resolveAlert, getNetworkDefaults } from "../api/admin";
+import { listAlerts, ackAlert, resolveAlert, getNetworkDefaults, listServerRoutes } from "../api/admin";
 import { useRefreshOnOpsComplete } from "../state/ops";
-import type { ApiAlert, ApiNetworkDefaults } from "../api/types";
+import type { ApiAlert, ApiNetworkDefaults, ApiServerRoute } from "../api/types";
 import { isAbortError, LatestRequest, startVisiblePolling } from "../lib/requests";
 
 import { requestFailureMessage } from "../lib/format";
@@ -18,6 +18,10 @@ type StoreValue = {
   defaultsLoading: boolean;
   defaultsError: string;
   refreshDefaults: () => Promise<void>;
+  serverRoutes: ApiServerRoute[];
+  serverRoutesLoading: boolean;
+  serverRoutesError: string;
+  refreshServerRoutes: () => Promise<void>;
 };
 
 function useStore(): StoreValue {
@@ -27,11 +31,16 @@ function useStore(): StoreValue {
   const [defaults, setDefaults] = useState<ApiNetworkDefaults | null>(null);
   const [defaultsLoading, setDefaultsLoading] = useState(true);
   const [defaultsError, setDefaultsError] = useState("");
+  const [serverRoutes, setServerRoutes] = useState<ApiServerRoute[]>([]);
+  const [serverRoutesLoading, setServerRoutesLoading] = useState(true);
+  const [serverRoutesError, setServerRoutesError] = useState("");
 
   const alertRequest = useRef(new LatestRequest());
   const defaultsRequest = useRef(new LatestRequest());
+  const serverRoutesRequest = useRef(new LatestRequest());
   const alertsLoaded = useRef(false);
   const defaultsLoaded = useRef(false);
+  const serverRoutesLoaded = useRef(false);
 
   const refreshAlerts = async () => {
     const request = alertRequest.current.start();
@@ -68,18 +77,39 @@ function useStore(): StoreValue {
     }
   };
 
+  const refreshServerRoutes = async () => {
+    const request = serverRoutesRequest.current.start();
+    if (!serverRoutesLoaded.current) setServerRoutesLoading(true);
+    try {
+      const result = await listServerRoutes(request.signal);
+      if (!request.isLatest()) return;
+      setServerRoutes(result.routes ?? []);
+      setServerRoutesError("");
+      serverRoutesLoaded.current = true;
+    } catch (cause) {
+      if (!request.isLatest() || isAbortError(cause)) return;
+      setServerRoutes([]);
+      setServerRoutesError(requestFailureMessage(cause, "路由表读取失败"));
+    } finally {
+      if (request.isLatest()) setServerRoutesLoading(false);
+    }
+  };
+
   useRefreshOnOpsComplete(() => {
     void refreshAlerts();
     void refreshDefaults();
+    void refreshServerRoutes();
   });
 
   useEffect(() => {
     void refreshAlerts();
     void refreshDefaults();
+    void refreshServerRoutes();
     const stopPolling = startVisiblePolling(refreshAlerts, 60000);
     return () => {
       alertRequest.current.cancel();
       defaultsRequest.current.cancel();
+      serverRoutesRequest.current.cancel();
       stopPolling();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -106,6 +136,10 @@ function useStore(): StoreValue {
     defaultsLoading,
     defaultsError,
     refreshDefaults,
+    serverRoutes,
+    serverRoutesLoading,
+    serverRoutesError,
+    refreshServerRoutes,
   };
 }
 

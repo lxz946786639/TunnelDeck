@@ -19,8 +19,8 @@ import {
 } from "../ds/status";
 import { EmptyState } from "../ds/feedback";
 import { Select } from "../ds/primitives";
-import { listDevices, listSessions, listUsers, watchOperation } from "../api/admin";
-import type { ApiDevice, ApiSession, ApiUser } from "../api/types";
+import { listCertificateAssets, listSessions, listUsers, watchOperation } from "../api/admin";
+import type { ApiCertificateAsset, ApiSession, ApiUser } from "../api/types";
 import { sessionRow, type VpnRow } from "./vpn";
 import { isAbortError, LatestRequest, startVisiblePolling } from "../lib/requests";
 
@@ -56,12 +56,12 @@ export type Asset = {
   failed: boolean;
   disconnected: boolean;
   memo: string;
-  /** Raw device lifecycle state from the API. */
-  deviceState: string;
+  /** Raw certificate lifecycle state from the API. */
+  certificateState: string;
   vpnUsername?: string;
   vpnCredentialState?: string;
   /** Active routing policy projection from the API (list rows). */
-  policy?: NonNullable<ApiDevice["policy"]>;
+  policy?: NonNullable<ApiCertificateAsset["policy"]>;
 };
 
 export const now = () => new Date().toISOString();
@@ -129,47 +129,47 @@ const SERVER_CERT_STATUSES: CertStatus[] = [
   "rejected",
 ];
 
-function mapDevice(device: ApiDevice): Asset {
-  const cert = device.certificate;
+function mapCertificateAsset(certificate: ApiCertificateAsset): Asset {
+  const cert = certificate.certificate;
   // The server derivation (portal_status) is authoritative: it knows about
-  // the latest issuance task, so a device whose issuance failed shows
+  // the latest issuance task, so a certificate whose issuance failed shows
   // "failed" instead of the misleading "unissued". Fall back to the
   // client-side mapping for rows without a derivation.
-  const server = device.portal_status;
+  const server = certificate.portal_status;
   const certStatus: CertStatus =
     server && SERVER_CERT_STATUSES.includes(server.cert_status as CertStatus)
       ? (server.cert_status as CertStatus)
       : cert
         ? (CERT_STATUS_MAP[cert.state] ?? "pending")
-        : device.state === "rejected"
+        : certificate.state === "rejected"
           ? "rejected"
-          : device.state === "failed"
+          : certificate.state === "failed"
             ? "failed"
-            : device.config_ready
+            : certificate.config_ready
               ? "valid"
               : "unissued";
-  const cred = device.vpn_credential;
+  const cred = certificate.vpn_credential;
   return {
-    id: device.id,
-    userId: device.user_id || "",
-    name: device.name,
-    platform: device.platform,
+    id: certificate.id,
+    userId: certificate.user_id || "",
+    name: certificate.name,
+    platform: certificate.platform,
     certificateId: cert?.id,
-    certCN: device.current_cn || "",
+    certCN: certificate.current_cn || "",
     certSerial: cert?.serial || "",
     certStatus,
-    notBefore: device.created_at,
+    notBefore: certificate.created_at,
     notAfter: cert?.not_after || "",
     fixedIp: null,
-    lastSeenAt: device.last_seen_at,
-    configReady: cert ? cert.config_ready : device.config_ready,
-    unissued: !device.current_cn && !cert,
-    failed: device.state === "failed",
-    disconnected: device.state !== "active",
-    memo: device.note,
-    deviceState: device.state,
+    lastSeenAt: certificate.last_seen_at,
+    configReady: cert ? cert.config_ready : certificate.config_ready,
+    unissued: !certificate.current_cn && !cert,
+    failed: certificate.state === "failed",
+    disconnected: certificate.state !== "active",
+    memo: certificate.note,
+    certificateState: certificate.state,
     vpnUsername: cred?.username,
-    policy: device.policy,
+    policy: certificate.policy,
     vpnCredentialState: cred
       ? cred.locked
         ? "locked"
@@ -197,7 +197,7 @@ function useInventoryState() {
   const { session } = useSession();
   const { ops } = useOps();
   const [users, setUsers] = useState<Account[]>([]);
-  const [devices, setDevices] = useState<Asset[]>([]);
+  const [certificates, setCertificateAssets] = useState<Asset[]>([]);
   const [sessions, setSessions] = useState<VpnRow[]>([]);
   const [sample, setSample] = useState(() => new Date().toISOString());
   const [stale, setStale] = useState(true);
@@ -207,24 +207,24 @@ function useInventoryState() {
   const refresh = async () => {
     const request = requests.current.start();
     try {
-      const [userResult, deviceResult, sessionResult] = await Promise.all([
+      const [userResult, certificateResult, sessionResult] = await Promise.all([
         listUsers(request.signal),
-        listDevices(request.signal),
+        listCertificateAssets(request.signal),
         listSessions(request.signal),
       ]);
       if (!request.isLatest()) return;
       const userItems = Array.isArray(userResult?.items) ? userResult.items : [];
-      const deviceItems = Array.isArray(deviceResult?.items) ? deviceResult.items : [];
+      const certificateItems = Array.isArray(certificateResult?.items) ? certificateResult.items : [];
       const sessionItems = Array.isArray(sessionResult?.items) ? sessionResult.items : [];
       const mappedUsers = userItems.map(mapUser);
-      const mappedDevices = deviceItems.map(mapDevice);
+      const mappedCertificateAssets = certificateItems.map(mapCertificateAsset);
       setUsers(mappedUsers);
-      setDevices(mappedDevices);
+      setCertificateAssets(mappedCertificateAssets);
       setSessions(
         sessionItems.map((item: ApiSession) =>
           sessionRow(
             item,
-            mappedDevices.find((d) => d.id === item.device_id),
+            mappedCertificateAssets.find((d) => d.id === item.certificate_id),
           ),
         ),
       );
@@ -261,14 +261,14 @@ function useInventoryState() {
     );
 
   const online = (d: Asset) =>
-    sessions.some((c) => !c.endedAt && c.deviceId === d.id) ? "在线" : "离线";
+    sessions.some((c) => !c.endedAt && c.certificateId === d.id) ? "在线" : "离线";
 
   const value = useMemo(
     () => ({
       users,
       setUsers,
-      devices,
-      setDevices,
+      certificates,
+      setCertificateAssets,
       sessions,
       setSessions,
       online,
@@ -280,7 +280,7 @@ function useInventoryState() {
       refresh,
       me: session?.userId ?? "",
     }),
-    [users, devices, sessions, stale, error, sample, ops],
+    [users, certificates, sessions, stale, error, sample, ops],
   );
 
   return value;

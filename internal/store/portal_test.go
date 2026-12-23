@@ -10,27 +10,27 @@ import (
 	"github.com/google/uuid"
 )
 
-// TestUpdateDeviceRequestStateRejectsInvalidState covers the review-state
+// TestUpdateCertificateRequestStateRejectsInvalidState covers the review-state
 // guard: only approved/rejected may be written, and the check happens before
 // any database access so a bad state can never mutate a request row.
-func TestUpdateDeviceRequestStateRejectsInvalidState(t *testing.T) {
+func TestUpdateCertificateRequestStateRejectsInvalidState(t *testing.T) {
 	s := &Store{}
 	for _, state := range []string{"", "pending", "APPROVED", "approve", "approved ", "revoked"} {
-		err := s.UpdateDeviceRequestState(context.Background(), uuid.New(), state, uuid.New())
+		err := s.UpdateCertificateRequestState(context.Background(), uuid.New(), state, uuid.New())
 		if err == nil {
 			t.Fatalf("expected state %q to be rejected", state)
 		}
-		if err.Error() != "invalid device request state" {
+		if err.Error() != "invalid certificate request state" {
 			t.Fatalf("expected guard error for %q, got %v", state, err)
 		}
 	}
 }
 
-// TestUpdateDeviceRequestStateAcceptsValidStates documents the accepted set.
+// TestUpdateCertificateRequestStateAcceptsValidStates documents the accepted set.
 // The store is built with an unparsable DSN so sql.Open fails before any
 // connection is attempted: the call must therefore fail at the database layer,
 // not at the guard, proving approved/rejected pass validation.
-func TestUpdateDeviceRequestStateAcceptsValidStates(t *testing.T) {
+func TestUpdateCertificateRequestStateAcceptsValidStates(t *testing.T) {
 	db, err := sql.Open("postgres", "postgres://invalid@127.0.0.1:1/db?sslmode=disable&connect_timeout=1")
 	if err != nil {
 		t.Skipf("sql.Open unavailable in this environment: %v", err)
@@ -38,11 +38,11 @@ func TestUpdateDeviceRequestStateAcceptsValidStates(t *testing.T) {
 	defer db.Close()
 	s := &Store{DB: db}
 	for _, state := range []string{"approved", "rejected"} {
-		err := s.UpdateDeviceRequestState(context.Background(), uuid.New(), state, uuid.New())
+		err := s.UpdateCertificateRequestState(context.Background(), uuid.New(), state, uuid.New())
 		if err == nil {
 			t.Fatalf("expected database error for state %q without a database", state)
 		}
-		if err.Error() == "invalid device request state" {
+		if err.Error() == "invalid certificate request state" {
 			t.Fatalf("state %q must pass the guard", state)
 		}
 	}
