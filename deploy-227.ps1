@@ -66,6 +66,16 @@ $ExcludePatterns = @('node_modules', '.git', 'dist', '.turbo')
 function Write-Step { param([string]$Msg) Write-Host "==> $Msg" -ForegroundColor Cyan }
 function Write-Ok   { param([string]$Msg) Write-Host "    [OK] $Msg" -ForegroundColor Green }
 function Write-Warn { param([string]$Msg) Write-Host "    [!!] $Msg" -ForegroundColor Yellow }
+function Write-LfScript { param([string]$Text, [string]$Path)
+    # Remote bash scripts must use LF line endings. Set-Content on Windows PowerShell
+    # writes CRLF even with -NoNewline, and bash then fails on every line with
+    # CR + ": command not found" or "set: pipefail: invalid option name". Write raw LF bytes.
+    $normalized = $Text.Replace("
+", "
+").Replace("", "
+")
+    [System.IO.File]::WriteAllText($Path, $normalized, [System.Text.Encoding]::ASCII)
+}
 
 function Invoke-Remote {
     param([string]$Cmd, [switch]$IgnoreError)
@@ -217,9 +227,9 @@ export DOCKER_BUILDKIT=1
 docker compose -f $ComposeFile build $ApiService tunneldeck-agent
 "@
 $buildScriptPath = Join-Path $repoRoot ".build\remote-build-$stamp.sh"
-$buildScript | Set-Content -Encoding ascii -NoNewline $buildScriptPath
+Write-LfScript $buildScript $buildScriptPath
 scp $buildScriptPath "${RemoteHost}:/tmp/remote-build.sh" | Out-Null
-$buildOutput = Invoke-Remote 'bash /tmp/remote-build.sh'
+$buildOutput = Invoke-Remote 'bash /tmp/remote-build.sh 2>&1'
 Invoke-Remote 'rm -f /tmp/remote-build.sh' | Out-Null
 Write-Host $buildOutput
 Write-Ok 'Image built'
@@ -232,6 +242,10 @@ $retireScript = @'
 set -euo pipefail
 cd __REMOTE_DIR__
 version=$(docker exec tunneldeck-postgres psql -U tunneldeck -d tunneldeck -tA -c 'select coalesce(max(version),0) from schema_migrations')
+if [ "$version" -ge 20 ]; then
+  echo "migration 020 already applied (schema v$version); skipping legacy certificate retirement"
+  exit 0
+fi
 active=$(docker exec tunneldeck-postgres psql -U tunneldeck -d tunneldeck -tA -c "select count(*) from operations where state in ('queued','running','rollback_running')")
 if [ "$active" != 0 ]; then
   echo "refusing PKI cutover with $active active operation(s)"
@@ -257,27 +271,23 @@ touch /tmp/remote-retire.done
 '@
 $retireScript = $retireScript.Replace('__REMOTE_DIR__', $RemoteDir).Replace('__COMPOSE__', $ComposeFile)
 $retireScriptPath = Join-Path $repoRoot ('.build/remote-retire-' + $stamp + '.sh')
-$retireScript | Set-Content -Encoding ascii -NoNewline $retireScriptPath
+Write-LfScript $retireScript $retireScriptPath
 scp $retireScriptPath ($RemoteHost + ':/tmp/remote-retire.sh') | Out-Null
-Invoke-Remote 'rm -f /tmp/remote-retire.awk /tmp/remote-retire.log /tmp/remote-retire.done /tmp/remote-retire.pid' | Out-Null
-Invoke-Remote 'nohup bash /tmp/remote-retire.sh > /tmp/remote-retire.log 2>&1 < /dev/null & echo $! > /tmp/remote-retire.pid' | Out-Null
-$retireOutput = $null
-$retireDeadline = (Get-Date).AddSeconds(300)
-while ((Get-Date) -lt $retireDeadline) {
-    Start-Sleep -Seconds 3
-    $retireStatus = Invoke-Remote 'if [ -f /tmp/remote-retire.done ]; then cat /tmp/remote-retire.log; echo __RETIRE_DONE__; elif [ -f /tmp/remote-retire.pid ] && kill -0 $(cat /tmp/remote-retire.pid) 2>/dev/null; then echo __RETIRE_RUNNING__; else cat /tmp/remote-retire.log 2>/dev/null || true; echo __RETIRE_FAILED__; fi' -IgnoreError
-    if ($retireStatus -match '__RETIRE_DONE__') {
-        $retireOutput = $retireStatus
-        break
-    }
-    if ($retireStatus -match '__RETIRE_FAILED__') {
-        Invoke-Remote 'rm -f /tmp/remote-retire.sh /tmp/remote-retire.awk /tmp/remote-retire.log /tmp/remote-retire.done /tmp/remote-retire.pid' | Out-Null
-        throw "remote certificate retirement failed: $($retireStatus -join [Environment]::NewLine)"
-    }
+# Run the retire script synchronously and capture its exit code. The previous
+# nohup + polling approach left the background process holding files in /tmp,
+# so the follow-up rm failed under SELinux ("Operation not permitted") and the
+# step falsely reported failure even when the retirement had succeeded.
+$retireOutput = Invoke-Remote 'setsid bash /tmp/remote-retire.sh 2>&1; echo __RETIRE_EXIT__$?'
+$retireExitLine = $retireOutput | Select-String -Pattern '__RETIRE_EXIT__([0-9]+)$' | Select-Object -Last 1
+if (-not $retireExitLine) {
+    Invoke-Remote 'rm -f /tmp/remote-retire.sh /tmp/remote-retire.awk /tmp/remote-retire.log /tmp/remote-retire.done /tmp/remote-retire.pid' | Out-Null
+    throw "remote certificate retirement produced no exit marker: $($retireOutput -join [Environment]::NewLine)"
 }
-if (-not $retireOutput) { throw 'remote certificate retirement timed out; inspect /tmp/remote-retire.log on 227' }
-Write-Host $retireOutput
+$retireExit = [int]$retireExitLine.Matches[0].Groups[1].Value
+$retireLog = ($retireOutput | Where-Object { $_ -notmatch '__RETIRE_EXIT__' }) -join [Environment]::NewLine
 Invoke-Remote 'rm -f /tmp/remote-retire.sh /tmp/remote-retire.awk /tmp/remote-retire.log /tmp/remote-retire.done /tmp/remote-retire.pid' | Out-Null
+if ($retireExit -ne 0) { throw "remote certificate retirement failed (exit=$retireExit): $retireLog" }
+Write-Host $retireLog
 Write-Ok 'Legacy PKI and CCD retired'
 
 # -- 5. restart -------------------------------------------------------------
@@ -288,16 +298,34 @@ set -euo pipefail
 cd $RemoteDir
 export TUNNELDECK_DOCKER_GID=`$(stat -c '%g' /var/run/docker.sock)
 docker compose -f $ComposeFile up -d --force-recreate $ApiService tunneldeck-agent tunneldeck-openvpn
+touch /tmp/remote-restart.done
 "@
 $restartScriptPath = Join-Path $repoRoot ".build\remote-restart-$stamp.sh"
-$restartScript | Set-Content -Encoding ascii -NoNewline $restartScriptPath
+Write-LfScript $restartScript $restartScriptPath
 scp $restartScriptPath "${RemoteHost}:/tmp/remote-restart.sh" | Out-Null
-$restartOutput = Invoke-Remote 'bash /tmp/remote-restart.sh'
-Invoke-Remote 'rm -f /tmp/remote-restart.sh' | Out-Null
+# Run the restart detached on the remote host and poll its log. The deploy SSH
+# session can drop mid-restart (container churn, network resets); with output
+# persisted remotely the step still reports the true result afterwards.
+Invoke-Remote 'rm -f /tmp/remote-restart.log' | Out-Null
+Invoke-Remote 'setsid bash /tmp/remote-restart.sh > /tmp/remote-restart.log 2>&1 < /dev/null & echo started' | Out-Null
+$restartOutput = $null
+$restartDeadline = (Get-Date).AddSeconds(240)
+while ((Get-Date) -lt $restartDeadline) {
+    Start-Sleep -Seconds 3
+    $restartStatus = Invoke-Remote "if [ -f /tmp/remote-restart.done ]; then cat /tmp/remote-restart.log; echo __RESTART_DONE__; elif [ -f /tmp/remote-restart.pid ] && kill -0 `$(cat /tmp/remote-restart.pid) 2>/dev/null; then echo __RESTART_RUNNING__; else cat /tmp/remote-restart.log 2>/dev/null || true; echo __RESTART_FAILED__; fi" -IgnoreError
+    if ($restartStatus -match "__RESTART_DONE__") {
+        $restartOutput = $restartStatus
+        break
+    }
+    if ($restartStatus -match "__RESTART_FAILED__") {
+        Invoke-Remote 'rm -f /tmp/remote-restart.sh /tmp/remote-restart.log /tmp/remote-restart.done /tmp/remote-restart.pid' | Out-Null
+        throw "remote service restart failed: $(restartStatus -join [Environment]::NewLine)"
+    }
+}
+if (-not $restartOutput) { throw "remote service restart timed out; inspect /tmp/remote-restart.log on 227" }
 Write-Host $restartOutput
-Write-Ok 'Service restarted'
-
-# -- 6. verify --------------------------------------------------------------
+Invoke-Remote 'rm -f /tmp/remote-restart.sh /tmp/remote-restart.log /tmp/remote-restart.done /tmp/remote-restart.pid' | Out-Null
+Write-Ok 'Service restarted'# -- 6. verify --------------------------------------------------------------
 if (-not $SkipVerify) {
     Write-Step 'Health verification'
     Start-Sleep -Seconds 8
@@ -323,7 +351,7 @@ echo '=== api log tail ==='
 docker logs $ApiService 2>&1 | tail -5
 "@
     $verifyScriptPath = Join-Path $repoRoot ".build\remote-verify-$stamp.sh"
-    $verifyScript | Set-Content -Encoding ascii -NoNewline $verifyScriptPath
+    Write-LfScript $verifyScript $verifyScriptPath
     scp $verifyScriptPath "${RemoteHost}:/tmp/remote-verify.sh" | Out-Null
     $verifyOutput = Invoke-Remote "bash /tmp/remote-verify.sh 2>&1; rm -f /tmp/remote-verify.sh"
     Write-Host $verifyOutput
