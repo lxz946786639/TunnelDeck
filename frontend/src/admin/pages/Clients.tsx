@@ -20,6 +20,7 @@ import {
   createClientPackageLink,
   publishClientPackage,
   withdrawClientPackage,
+  updateClientPackage,
 } from "../../api/admin";
 import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import type { ApiClientPackage } from "../../api/types";
@@ -49,6 +50,12 @@ export default function Clients() {
   const [detail, view] = useState<ApiClientPackage>();
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState("");
+  const [editing, setEditing] = useState(false);
+  // edit form
+  const [editName, setEditName] = useState("");
+  const [editVersion, setEditVersion] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editUrl, setEditUrl] = useState("");
 
   // package form
   const [file, setFile] = useState<File | null>(null);
