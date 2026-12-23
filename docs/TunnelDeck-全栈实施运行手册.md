@@ -81,7 +81,7 @@ bash scripts/e2e-issue-test.sh
 
 **认证与账号**：图片验证码、用户注册、登录、登出、当前用户、改密、用户列表/创建/编辑/删除/停用/恢复、重置密码、CSV 导入预览/应用、最后管理员保护、登录限速。登录与注册均强制校验一次性图片验证码；注册账号默认普通用户、注册来源、临时账号、未认证，管理员创建和导入账号来源自动记为手动创建。管理员可在用户管理中维护真实姓名和认证状态。用户删除进入后台安全删除流程，成功后可在回收站恢复或永久删除。管理员角色账号不允许停用或删除（服务端 409 `ADMIN_PROTECTED`）。停用普通用户会立即禁用账号、会话、证书与 VPN 凭据，并创建 `user_disable` 任务逐张吊销证书、断开连接、发布 CRL；恢复账号时重置名下证书为需重新签发状态（disabled、config_ready=false、current_cn 清空），用户须重新申请证书。用户本人可通过 `PATCH /api/v1/me/profile` 修改显示姓名（1–64 位，仅显示姓名），备注、角色、真实姓名和认证状态由管理员通过 `PUT /api/v1/users/{id}` 维护。
 
-**实名认证**：`GET /api/v1/auth/captcha`、`POST /api/v1/auth/register`；门户 `GET/POST /api/v1/me/verification` 查询和提交本人真实姓名申请；管理员 `GET /api/v1/user-verifications`（支持 `state`、`username`、`real_name` 组合字面过滤）与 `POST /api/v1/user-verifications/{id}/approve|reject` 审批。仅注册来源、临时且未认证账号可申请；同一时间仅允许一个待审批申请。通过后写入真实姓名、设为已认证、转为长期账号并清除有效期并消除该账号到期提醒；拒绝后保留临时未认证状态，可修改姓名重新提交。
+**实名认证**：`GET /api/v1/auth/captcha`、`POST /api/v1/auth/register`；门户 `GET/POST /api/v1/me/verification` 查询和提交本人真实姓名申请；管理员 `GET /api/v1/user-verifications`（支持 `state`、`username`、`real_name` 组合字面过滤，返回当前账号摘要）与 `POST /api/v1/user-verifications/{id}/approve|reject`（请求体 `{"review_note":"..."}`，通过可选、拒绝必填且最多 500 字符）审批。仅注册来源、临时且未认证账号可申请；同一时间仅允许一个待审批申请。待审批行通过「审批」弹窗明确选择通过或拒绝并填写意见；通过后写入真实姓名、设为已认证、转为长期账号并清除有效期并消除该账号到期提醒；拒绝后保留临时未认证状态，可修改姓名重新提交。审批意见持久化并在门户申请端展示。迁移 028 为申请表增加 `review_note`。
 
 **临时账号到期提醒与续期**：全局策略 `account_expiry_warn_days`（默认 3、范围 1–3650）控制 `ExpiryWorker` 的账号提醒窗口。有效临时账号进入窗口时每账号生成一条 `account.expiring` 告警并派生到系统通知；续期、认证转长期及失去资格后自动解决。`POST /api/v1/users/{id}/renew`（`{"days":<正整数>}`）仅允许未删除且未处于删除流程、临时账号、`active`/`first_login` 且 `valid_until` 晚于当前时间的账号，在行锁内按当前到期时间累加天数并写 `user.renew` 审计。
 

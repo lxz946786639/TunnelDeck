@@ -24,10 +24,17 @@ export type ApiUserVerificationRequest = {
   id: string
   user_id: string
   username: string
+  display_name: string
+  source: "registration" | "manual"
+  role: "admin" | "user"
+  account_type: "long" | "temp"
+  account_state: string
+  valid_until?: string
   real_name: string
   state: "pending" | "approved" | "rejected"
   reviewed_by?: string
   reviewed_at?: string
+  review_note: string
   created_at: string
 }
 

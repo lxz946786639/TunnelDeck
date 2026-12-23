@@ -24,17 +24,13 @@ export default function Security() {
 
   const canApply = me.source === "registration" && me.accountType === "temp" && !me.verified;
   const [verification, setVerification] = useState<ApiUserVerificationRequest | null>(null);
-  const [verificationChecked, setVerificationChecked] = useState(!canApply);
+  const [verificationChecked, setVerificationChecked] = useState(false);
   const [realName, setRealName] = useState(me.realName || "");
   const [submitting, setSubmitting] = useState(false);
   const [verificationError, setVerificationError] = useState("");
   const [verificationMessage, setVerificationMessage] = useState("");
 
   useEffect(() => {
-    if (!canApply) {
-      setVerificationChecked(true);
-      return;
-    }
     let cancelled = false;
     setVerificationChecked(false);
     setVerificationError("");
@@ -152,6 +148,11 @@ export default function Security() {
                   { label: "账号状态", value: me.status === "active" ? "正常" : "受限" },
                 ]}
               />
+              {me.verified && verification?.state === "approved" && verification.review_note && (
+                <Banner tone="neutral" className="mt-4">
+                  实名认证审批意见：{verification.review_note}
+                </Banner>
+              )}
             </div>
             <Contact />
           </div>
@@ -207,7 +208,12 @@ export default function Security() {
                 <Banner tone="info">认证申请待管理员审批，申请姓名：{verification.real_name}。</Banner>
               )}
               {verification?.state === "rejected" && (
-                <Banner tone="warn">上一次认证申请未通过，可核对真实姓名后重新提交。</Banner>
+                <Banner tone="warn">
+                  <p>上一次认证申请未通过，可核对真实姓名后重新提交。</p>
+                  {verification.review_note && (
+                    <p className="mt-1.5 border-t border-warn-line pt-1.5">审批意见：{verification.review_note}</p>
+                  )}
+                </Banner>
               )}
               {verificationError && <Banner tone="bad">{verificationError}</Banner>}
               {verificationMessage && <Banner tone="ok">{verificationMessage}</Banner>}

@@ -377,12 +377,19 @@ type PolicyRevision struct {
 }
 
 type UserVerificationRequest struct {
-	ID         uuid.UUID  `json:"id"`
-	UserID     uuid.UUID  `json:"user_id"`
-	Username   string     `json:"username"`
-	RealName   string     `json:"real_name"`
-	State      string     `json:"state"`
-	ReviewedBy *uuid.UUID `json:"reviewed_by,omitempty"`
-	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
+	ID           uuid.UUID    `json:"id"`
+	UserID       uuid.UUID    `json:"user_id"`
+	Username     string       `json:"username"`
+	DisplayName  string       `json:"display_name"`
+	Source       string       `json:"source"`
+	Role         Role         `json:"role"`
+	AccountType  string       `json:"account_type"`
+	AccountState AccountState `json:"account_state"`
+	ValidUntil   *time.Time   `json:"valid_until,omitempty"`
+	RealName     string       `json:"real_name"`
+	State        string       `json:"state"`
+	ReviewedBy   *uuid.UUID   `json:"reviewed_by,omitempty"`
+	ReviewedAt   *time.Time   `json:"reviewed_at,omitempty"`
+	ReviewNote   string       `json:"review_note"`
+	CreatedAt    time.Time    `json:"created_at"`
 }

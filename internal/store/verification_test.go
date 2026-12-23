@@ -59,14 +59,17 @@ func TestVerificationLifecycleWithDB(t *testing.T) {
 	if _, err := st.CreateVerificationRequest(ctx, registered.ID, "张三"); !errors.Is(err, ErrVerificationPending) {
 		t.Fatalf("duplicate pending err=%v, want ErrVerificationPending", err)
 	}
-	rejectedUser, err := st.ReviewVerificationRequest(ctx, first.ID, reviewer.ID, false)
+	if _, err := st.ReviewVerificationRequest(ctx, first.ID, reviewer.ID, false, "   "); !errors.Is(err, ErrVerificationReviewNoteRequired) {
+		t.Fatalf("reject without note err=%v, want ErrVerificationReviewNoteRequired", err)
+	}
+	rejectedUser, err := st.ReviewVerificationRequest(ctx, first.ID, reviewer.ID, false, " 身份信息不清晰 ")
 	if err != nil {
 		t.Fatalf("reject application: %v", err)
 	}
 	if rejectedUser.Verified || rejectedUser.AccountType != "temp" || rejectedUser.RealName != "" || rejectedUser.ValidUntil == nil {
 		t.Fatalf("rejected user changed unexpectedly: %+v", rejectedUser)
 	}
-	if _, err := st.ReviewVerificationRequest(ctx, first.ID, reviewer.ID, true); !errors.Is(err, ErrVerificationNotPending) {
+	if _, err := st.ReviewVerificationRequest(ctx, first.ID, reviewer.ID, true, "补充说明"); !errors.Is(err, ErrVerificationNotPending) {
 		t.Fatalf("review processed request err=%v, want ErrVerificationNotPending", err)
 	}
 	second, err := st.CreateVerificationRequest(ctx, registered.ID, "李四")
@@ -77,7 +80,7 @@ func TestVerificationLifecycleWithDB(t *testing.T) {
 	if _, _, err := st.UpsertAlert(ctx, "account.expiring", "warning", fingerprint, "user", &registered.ID, "临时账号即将到期", "测试提醒", map[string]any{"to": "/admin/users?user=" + registered.ID.String()}, map[string]any{"user_id": registered.ID}); err != nil {
 		t.Fatalf("seed account expiry alert: %v", err)
 	}
-	approved, err := st.ReviewVerificationRequest(ctx, second.ID, reviewer.ID, true)
+	approved, err := st.ReviewVerificationRequest(ctx, second.ID, reviewer.ID, true, " 身份信息核对一致 ")
 	if err != nil {
 		t.Fatalf("approve application: %v", err)
 	}
@@ -95,8 +98,12 @@ func TestVerificationLifecycleWithDB(t *testing.T) {
 		t.Fatalf("verified user reapply err=%v, want ErrVerificationNotEligible", err)
 	}
 	latest, err := st.LatestVerificationRequest(ctx, registered.ID)
-	if err != nil || latest == nil || latest.State != "approved" || latest.RealName != "李四" {
+	if err != nil || latest == nil || latest.State != "approved" || latest.RealName != "李四" || latest.ReviewNote != "身份信息核对一致" || latest.DisplayName != registered.DisplayName || latest.Source != "registration" || latest.Role != domain.RoleUser || latest.AccountType != "long" || latest.AccountState != domain.AccountActive || latest.ValidUntil != nil {
 		t.Fatalf("latest request=%+v err=%v", latest, err)
+	}
+	var rejectedNote string
+	if err := st.DB.QueryRowContext(ctx, `SELECT review_note FROM user_verification_requests WHERE id=$1`, first.ID).Scan(&rejectedNote); err != nil || rejectedNote != "身份信息不清晰" {
+		t.Fatalf("rejected review note=%q err=%v", rejectedNote, err)
 	}
 	list, err := st.ListVerificationRequests(ctx, VerificationFilter{State: "approved", Limit: 100})
 	if err != nil {

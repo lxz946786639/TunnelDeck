@@ -148,6 +148,13 @@ Agent、OpenVPN 入口或 Dockerfile 变更必须一并重建对应镜像（`age
 - 用户管理对状态为 `active`/`first_login` 且尚未到期的临时账号显示「续期」按钮，弹窗按天输入并预览新的到期时间。`POST /api/v1/users/{id}/renew` 在数据库行锁内按 `valid_until + days` 累加，默认天数为全局「临时账号默认期限」；到期或停用账号仍走现有恢复流程，不直接续期。
 - 迁移 `migrations/027_account_expiry_warn_days.sql` 为 `system_settings` 增加 `account_expiry_warn_days` 字段，API 启动时自动应用。
 
+## 实名认证审批弹窗与审批意见（迁移 028）
+
+- 「用户管理 → 认证申请」待审批行改为单一「审批」按钮，弹窗展示申请人的当前账号摘要、申请真实姓名和提交时间，管理员明确选择通过或拒绝并填写审批意见；通知深链直接打开同一弹窗。
+- 审批意见去首尾空白后最多 500 字符。拒绝必填，通过可选；列表新增「审批意见」列。`POST /api/v1/user-verifications/{id}/approve|reject` 请求体为 `{"review_note":"..."}`，拒绝空白与超长均在数据库访问前返回明确 400 错误，审批事务同时保存决定、审批人和意见并写审计。
+- 认证申请读取结果补充当前用户的显示姓名、来源、角色、账号类型、状态和有效期；门户最新申请包含审批意见。门户个人安全在拒绝申请弹窗展示拒绝意见，已认证且通过时填写了意见的也在本人资料卡展示。
+- 迁移 `migrations/028_user_verification_review_note.sql` 为 `user_verification_requests` 增加 `review_note TEXT NOT NULL DEFAULT ''`，API 启动时自动应用。
+
 ## 内置客户端安装包
 
 - `client-packages/` 是客户端安装包的单一目录：内置官方安装包（部署人员提供）与用户上传的包（UUID 文件名）共存；容器将该目录读写绑定挂载到 `/var/lib/tunneldeck/client-packages`（取代原命名卷）。

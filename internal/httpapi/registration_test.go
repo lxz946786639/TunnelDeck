@@ -210,13 +210,17 @@ func TestRegistrationLoginAndVerificationLifecycleWithDB(t *testing.T) {
 	if err := json.Unmarshal(filterRec.Body.Bytes(), &filterResp); err != nil || len(filterResp.Items) != 1 || filterResp.Items[0].ID != submitResp.Request.ID {
 		t.Fatalf("filtered verification response=%+v err=%v", filterResp, err)
 	}
+	item := filterResp.Items[0]
+	if item.DisplayName != username || item.Source != "registration" || item.Role != domain.RoleUser || item.AccountType != "temp" || item.AccountState != domain.AccountActive || item.ValidUntil == nil || item.ReviewNote != "" {
+		t.Fatalf("verification list account summary mismatch: %+v", item)
+	}
 	duplicateRec := callHandlerAsUser(t, s, s.myVerification, userID, http.MethodPost, "/api/v1/me/verification", `{"real_name":"张三"}`)
 	if duplicateRec.Code != http.StatusConflict || decodeError(t, duplicateRec).Code != "VERIFICATION_PENDING" {
 		t.Fatalf("duplicate submit status=%d body=%s", duplicateRec.Code, duplicateRec.Body.String())
 	}
 
 	approvePath := "/api/v1/user-verifications/" + submitResp.Request.ID.String() + "/approve"
-	approveRec := callHandlerForUser(s, s.verificationAction, admin, http.MethodPost, approvePath, "")
+	approveRec := callHandlerForUser(s, s.verificationAction, admin, http.MethodPost, approvePath, `{"review_note":" 身份信息核对一致 "}`)
 	if approveRec.Code != http.StatusOK {
 		t.Fatalf("approve status=%d, want 200 (body=%s)", approveRec.Code, approveRec.Body.String())
 	}
@@ -230,7 +234,27 @@ func TestRegistrationLoginAndVerificationLifecycleWithDB(t *testing.T) {
 	if !approveResp.OK || !approveResp.User.Verified || approveResp.User.RealName != "张三" || approveResp.User.AccountType != "long" || approveResp.User.Temporary || approveResp.User.ValidUntil != nil {
 		t.Fatalf("approved user mismatch: %+v", approveResp.User)
 	}
-	replayRec := callHandlerForUser(s, s.verificationAction, admin, http.MethodPost, approvePath, "")
+	var approveNoteResp struct {
+		ReviewNote string `json:"review_note"`
+	}
+	if err := json.Unmarshal(approveRec.Body.Bytes(), &approveNoteResp); err != nil || approveNoteResp.ReviewNote != "身份信息核对一致" {
+		t.Fatalf("approve review note=%q err=%v", approveNoteResp.ReviewNote, err)
+	}
+	var auditNote string
+	if err := st.DB.QueryRowContext(context.Background(), `SELECT diff->>'review_note' FROM audit_events WHERE action='user.verification_approve' AND target_id=$1 ORDER BY created_at DESC LIMIT 1`, submitResp.Request.ID).Scan(&auditNote); err != nil || auditNote != "身份信息核对一致" {
+		t.Fatalf("approve audit note=%q err=%v", auditNote, err)
+	}
+	myRec := callHandlerAsUser(t, s, s.myVerification, userID, http.MethodGet, "/api/v1/me/verification", "")
+	if myRec.Code != http.StatusOK {
+		t.Fatalf("portal verification status=%d body=%s", myRec.Code, myRec.Body.String())
+	}
+	var portalResp struct {
+		Request domain.UserVerificationRequest `json:"request"`
+	}
+	if err := json.Unmarshal(myRec.Body.Bytes(), &portalResp); err != nil || portalResp.Request.State != "approved" || portalResp.Request.ReviewNote != "身份信息核对一致" || portalResp.Request.AccountState != domain.AccountActive || portalResp.Request.Role != domain.RoleUser {
+		t.Fatalf("portal verification response=%+v err=%v", portalResp.Request, err)
+	}
+	replayRec := callHandlerForUser(s, s.verificationAction, admin, http.MethodPost, approvePath, `{"review_note":"身份信息核对一致"}`)
 	if replayRec.Code != http.StatusConflict || decodeError(t, replayRec).Code != "VERIFICATION_NOT_PENDING" {
 		t.Fatalf("replay approve status=%d body=%s", replayRec.Code, replayRec.Body.String())
 	}
