@@ -40,6 +40,7 @@ $SyncPaths = @(
     'cmd'
     'internal'
     'migrations'
+    'client-installers'
     'conf'
     'deploy'
     $ComposeFile

@@ -410,9 +410,8 @@ func (s *Server) previewRoutingPolicy(w http.ResponseWriter, r *http.Request) {
 
 	}
 
-	// Single-certificate policy preview must not surface global drift conflicts:
-	// CheckGlobalPushConflicts flags every split-tunnel certificate unconditionally
-	// (no real comparison) and is meant for global-push alerting only.
+	// Single-certificate policy preview returns the normalized policy only;
+	// global drift checks are not part of this endpoint (no real comparison exists).
 	writeJSON(w, http.StatusOK, map[string]any{"policy": normalized})
 
 }
@@ -2024,7 +2023,7 @@ func (s *Server) clientPackageCreate(w http.ResponseWriter, r *http.Request) {
 		StorageRef:  input.StorageRef,
 		ExternalURL: input.ExternalURL,
 		Description: input.Description,
-		CreatedBy:   session.User.ID,
+		CreatedBy:   &session.User.ID,
 	}
 	if err := s.Store.CreateClientPackage(r.Context(), pkg); err != nil {
 		writeError(w, r, http.StatusInternalServerError, "CLIENT_PACKAGE_CREATE_FAILED", "客户端包创建失败", nil)
@@ -2118,7 +2117,7 @@ func (s *Server) clientPackageUpload(w http.ResponseWriter, r *http.Request, ses
 
 		Description: description,
 
-		CreatedBy: session.User.ID,
+		CreatedBy: &session.User.ID,
 	}
 
 	if err := s.Store.CreateClientPackage(r.Context(), pkg); err != nil {

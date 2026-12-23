@@ -298,7 +298,7 @@ export type ApiClientPackage = {
   sha256: string
   description: string
   state: string
-  created_by: string
+  created_by: string | null
   created_at: string
   published_at?: string
 }
