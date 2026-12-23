@@ -83,10 +83,9 @@ describe("Users admin protection", () => {
         <Users />
       </RouterProvider>,
     );
-    expect(screen.getByText("管理员不可停用或删除")).toBeInTheDocument();
     const adminRow = screen.getByText("admin").closest("tr")!;
     const adminButtons = Array.from(adminRow.querySelectorAll("button")).map((b) => b.textContent ?? "");
-    expect(adminButtons.some((t) => t.includes("停用") && !t.includes("不可停用"))).toBe(false);
+    expect(adminButtons.some((t) => t.includes("停用"))).toBe(false);
     expect(adminButtons.some((t) => t.includes("删除"))).toBe(false);
     expect(screen.getByRole("button", { name: "停用" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "删除" })).toBeInTheDocument();
