@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   disableUser: vi.fn(),
   updateUser: vi.fn(),
   deleteUser: vi.fn(),
+  renewUser: vi.fn(),
 }));
 
 vi.mock("../../api/admin", () => ({
@@ -20,6 +21,7 @@ vi.mock("../../api/admin", () => ({
   deleteUser: mocks.deleteUser,
   disableUser: mocks.disableUser,
   updateUser: mocks.updateUser,
+  renewUser: mocks.renewUser,
   restoreUser: vi.fn(),
   resetUserPassword: vi.fn(),
   getSystemSettings: vi.fn(() => Promise.resolve({ settings: null })),
@@ -85,6 +87,7 @@ beforeEach(() => {
   mocks.setCenterOpen.mockReset();
   mocks.disableUser.mockReset().mockResolvedValue({ ok: true, state: "disabled", operation_id: "op-1" });
   mocks.updateUser.mockReset().mockResolvedValue({ user: {} });
+  mocks.renewUser.mockReset().mockResolvedValue({ ok: true, user: {} });
 });
 
 describe("Users admin protection", () => {
@@ -174,5 +177,37 @@ describe("Users admin protection", () => {
     );
     expect(mocks.openOp).toHaveBeenCalledWith("op-1");
     expect(mocks.setCenterOpen).toHaveBeenCalledWith(true);
+  });
+  it("renews an active temporary account by accumulated days and refreshes inventory", async () => {
+    const temporary = {
+      ...normal,
+      accountType: "temp",
+      status: "active",
+      expiresAt: new Date(Date.now() + 2 * 86400000).toISOString(),
+    };
+    mocks.users = [admin, temporary];
+    render(
+      <RouterProvider>
+        <Users />
+      </RouterProvider>,
+    );
+    const row = screen.getByRole("row", { name: /zhang\.san/ });
+    fireEvent.click(within(row).getByRole("button", { name: "续期" }));
+    const dialog = await screen.findByRole("dialog", { name: "临时账号续期 · zhang.san" });
+    const daysInput = within(dialog).getByDisplayValue("7");
+    fireEvent.change(daysInput, { target: { value: "10" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认续期" }));
+    await waitFor(() => expect(mocks.renewUser).toHaveBeenCalledWith("u-user", 10));
+    await waitFor(() => expect(mocks.refresh).toHaveBeenCalled());
+  });
+
+  it("opens the linked account detail from a user query", async () => {
+    window.location.hash = "#/admin/users?user=u-user";
+    render(
+      <RouterProvider>
+        <Users />
+      </RouterProvider>,
+    );
+    expect(await screen.findByText("账号详情 · zhang.san")).toBeInTheDocument();
   });
 });

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -167,6 +168,27 @@ func TestRegistrationLoginAndVerificationLifecycleWithDB(t *testing.T) {
 		t.Fatalf("login user=%+v err=%v", loginResp.User, err)
 	}
 
+	beforeRenew := registeredResp.User.ValidUntil
+	renewRec := callHandlerForUser(s, s.userAction, admin, http.MethodPost, "/api/v1/users/"+userID.String()+"/renew", `{"days":4}`)
+	if renewRec.Code != http.StatusOK {
+		t.Fatalf("renew status=%d, want 200 (body=%s)", renewRec.Code, renewRec.Body.String())
+	}
+	var renewResp struct {
+		OK   bool        `json:"ok"`
+		User domain.User `json:"user"`
+	}
+	if err := json.Unmarshal(renewRec.Body.Bytes(), &renewResp); err != nil {
+		t.Fatalf("decode renew: %v", err)
+	}
+	if delta := func() time.Duration {
+		if renewResp.User.ValidUntil == nil || beforeRenew == nil {
+			return -1
+		}
+		return renewResp.User.ValidUntil.Sub(*beforeRenew)
+	}(); !renewResp.OK || delta < 4*24*time.Hour-time.Millisecond || delta > 4*24*time.Hour+time.Millisecond {
+		t.Fatalf("renewed valid_until=%v before=%v resp=%+v", renewResp.User.ValidUntil, beforeRenew, renewResp)
+	}
+
 	submitRec := callHandlerAsUser(t, s, s.myVerification, userID, http.MethodPost, "/api/v1/me/verification", `{"real_name":"张三"}`)
 	if submitRec.Code != http.StatusCreated {
 		t.Fatalf("submit verification status=%d, want 201 (body=%s)", submitRec.Code, submitRec.Body.String())
@@ -176,6 +198,17 @@ func TestRegistrationLoginAndVerificationLifecycleWithDB(t *testing.T) {
 	}
 	if err := json.Unmarshal(submitRec.Body.Bytes(), &submitResp); err != nil || submitResp.Request.State != "pending" || submitResp.Request.RealName != "张三" {
 		t.Fatalf("submit request=%+v err=%v", submitResp.Request, err)
+	}
+	filterPath := "/api/v1/user-verifications?state=pending&username=" + url.QueryEscape(strings.ToUpper(username[:6])) + "&real_name=" + url.QueryEscape("张")
+	filterRec := callHandler(t, s, s.verificationList, http.MethodGet, filterPath, "")
+	if filterRec.Code != http.StatusOK {
+		t.Fatalf("filtered verification status=%d body=%s", filterRec.Code, filterRec.Body.String())
+	}
+	var filterResp struct {
+		Items []domain.UserVerificationRequest `json:"items"`
+	}
+	if err := json.Unmarshal(filterRec.Body.Bytes(), &filterResp); err != nil || len(filterResp.Items) != 1 || filterResp.Items[0].ID != submitResp.Request.ID {
+		t.Fatalf("filtered verification response=%+v err=%v", filterResp, err)
 	}
 	duplicateRec := callHandlerAsUser(t, s, s.myVerification, userID, http.MethodPost, "/api/v1/me/verification", `{"real_name":"张三"}`)
 	if duplicateRec.Code != http.StatusConflict || decodeError(t, duplicateRec).Code != "VERIFICATION_PENDING" {

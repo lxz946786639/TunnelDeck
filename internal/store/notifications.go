@@ -10,6 +10,7 @@ import (
 // Notification types surfaced by the admin notification center.
 const (
 	NotificationTypeCertificateRequest = "certificate_request"
+	NotificationTypeUserVerification   = "user_verification"
 	NotificationTypeAlert              = "alert"
 	NotificationTypeOperation          = "operation"
 )
@@ -49,6 +50,16 @@ WITH derived AS (
 	  AND u.deleted_at IS NULL
 	  AND u.deleted_state IS NULL
 	  AND (r.certificate_id IS NULL OR EXISTS (SELECT 1 FROM certificates d WHERE d.id = r.certificate_id AND d.deleted_at IS NULL))
+	UNION ALL
+	SELECT 'user_verification', r.id::text,
+		'实名认证申请 · ' || COALESCE(NULLIF(u.display_name, ''), NULLIF(u.username, ''), '用户'),
+		'申请真实姓名：' || r.real_name || '，等待审批',
+		'brand', r.state, r.id, r.created_at
+	FROM user_verification_requests r
+	JOIN users u ON u.id = r.user_id
+	WHERE r.state = 'pending'
+	  AND u.deleted_at IS NULL
+	  AND u.deleted_state IS NULL
 	UNION ALL
 	SELECT 'alert', a.id::text,
 		CASE

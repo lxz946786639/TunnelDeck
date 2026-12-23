@@ -177,7 +177,7 @@ export type ApiAlert = {
 
 export type ApiNotification = {
   key: string
-  type: "certificate_request" | "alert" | "operation"
+  type: "certificate_request" | "user_verification" | "alert" | "operation"
   title: string
   summary: string
   severity: string

@@ -9,18 +9,19 @@ import (
 
 func validSettings() SystemSettings {
 	return SystemSettings{
-		DefaultAccountType:      "long",
-		TempAccountDefaultDays:  7,
-		CertificateAssetLimitPerUser:      3,
-		PasswordMinLength:       6,
-		CertExpiryWarnDays:      []int{30, 14, 7, 1},
-		SessionIdleMinutes:      30,
-		SessionAbsoluteMinutes:  720,
-		LoginLimit:              5,
-		LoginLockMinutes:        15,
-		AuditRetentionDays:      180,
-		ConnectionRetentionDays: 90,
-		BackupRetentionDays:     30,
+		DefaultAccountType:           "long",
+		TempAccountDefaultDays:       7,
+		CertificateAssetLimitPerUser: 3,
+		PasswordMinLength:            6,
+		CertExpiryWarnDays:           []int{30, 14, 7, 1},
+		AccountExpiryWarnDays:        3,
+		SessionIdleMinutes:           30,
+		SessionAbsoluteMinutes:       720,
+		LoginLimit:                   5,
+		LoginLockMinutes:             15,
+		AuditRetentionDays:           180,
+		ConnectionRetentionDays:      90,
+		BackupRetentionDays:          30,
 	}
 }
 
@@ -32,6 +33,9 @@ func TestDefaultSystemSettingsValid(t *testing.T) {
 	if settings.MaxCertificateWarningDays() != 30 {
 		t.Fatalf("max warning days = %d, want 30", settings.MaxCertificateWarningDays())
 	}
+	if settings.AccountExpiryWarnDays != 3 {
+		t.Fatalf("account warning days = %d, want 3", settings.AccountExpiryWarnDays)
+	}
 }
 
 func TestSystemSettingsValidateRanges(t *testing.T) {
@@ -42,6 +46,8 @@ func TestSystemSettingsValidateRanges(t *testing.T) {
 		{"account type", func(s *SystemSettings) { s.DefaultAccountType = "forever" }},
 		{"temp days low", func(s *SystemSettings) { s.TempAccountDefaultDays = 0 }},
 		{"temp days high", func(s *SystemSettings) { s.TempAccountDefaultDays = 3651 }},
+		{"account warn low", func(s *SystemSettings) { s.AccountExpiryWarnDays = 0 }},
+		{"account warn high", func(s *SystemSettings) { s.AccountExpiryWarnDays = 3651 }},
 		{"certificate limit low", func(s *SystemSettings) { s.CertificateAssetLimitPerUser = 0 }},
 		{"certificate limit high", func(s *SystemSettings) { s.CertificateAssetLimitPerUser = 101 }},
 		{"password low", func(s *SystemSettings) { s.PasswordMinLength = 5 }},

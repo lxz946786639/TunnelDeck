@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ShieldCheck, X } from "lucide-react";
-import { Button, Card, PageHeader } from "../../ds/primitives";
+import { Button, Card, PageHeader, SearchInput } from "../../ds/primitives";
 import { DataTable, FilterBar } from "../../ds/table";
 import { Tag } from "../../ds/status";
 import { Banner, EmptyState } from "../../ds/feedback";
@@ -8,6 +8,8 @@ import { Modal } from "../../ds/overlay";
 import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import { listVerificationRequests, reviewVerificationRequest } from "../../api/admin";
 import type { ApiUserVerificationRequest } from "../../api/types";
+import { useInventory } from "../Inventory";
+import { useRouter } from "../../lib/router";
 
 type StatusFilter = "" | "pending" | "approved" | "rejected";
 type PendingAction = { request: ApiUserVerificationRequest; action: "approve" | "reject" };
@@ -19,20 +21,48 @@ const statusMeta: Record<string, { label: string; tone: "warn" | "ok" | "bad" }>
 };
 
 export default function UserVerifications() {
+  const { path } = useRouter();
+  const { refresh: refreshInventory } = useInventory();
+  const linkedRequest = new URLSearchParams(path.split("?")[1] ?? "").get("request") ?? "";
   const [status, setStatus] = useState<StatusFilter>("pending");
+  const [username, setUsername] = useState("");
+  const [realName, setRealName] = useState("");
+  const [debouncedUsername, setDebouncedUsername] = useState("");
+  const [debouncedRealName, setDebouncedRealName] = useState("");
   const [items, setItems] = useState<ApiUserVerificationRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reload, setReload] = useState(0);
   const [confirm, setConfirm] = useState<PendingAction | null>(null);
   const [busy, setBusy] = useState(false);
+  const handledLinkedRequest = useRef("");
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedUsername(username.trim());
+      setDebouncedRealName(realName.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [username, realName]);
 
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     setError("");
-    listVerificationRequests(status, controller.signal)
-      .then((result) => setItems(result.items))
+    listVerificationRequests(
+      { state: status, username: debouncedUsername, real_name: debouncedRealName },
+      controller.signal,
+    )
+      .then((result) => {
+        setItems(result.items);
+        if (linkedRequest && handledLinkedRequest.current !== linkedRequest) {
+          const match = result.items.find((item) => item.id === linkedRequest && item.state === "pending");
+          if (match) {
+            handledLinkedRequest.current = linkedRequest;
+            setConfirm({ request: match, action: "approve" });
+          }
+        }
+      })
       .catch((cause) => {
         if (!controller.signal.aborted) setError(requestFailureMessage(cause, "认证申请读取失败"));
       })
@@ -40,7 +70,7 @@ export default function UserVerifications() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [status, reload]);
+  }, [status, debouncedUsername, debouncedRealName, linkedRequest, reload]);
 
   const perform = async () => {
     if (!confirm || busy) return;
@@ -48,6 +78,7 @@ export default function UserVerifications() {
     setError("");
     try {
       await reviewVerificationRequest(confirm.request.id, confirm.action);
+      await refreshInventory();
       setConfirm(null);
       setReload((value) => value + 1);
     } catch (cause) {
@@ -65,6 +96,8 @@ export default function UserVerifications() {
         {error && <div className="p-4 pb-0"><Banner tone="bad">{error}</Banner></div>}
         <div className="p-4">
           <FilterBar actions={<Button size="sm" onClick={() => setReload((value) => value + 1)}>刷新</Button>}>
+            <SearchInput className="w-44" placeholder="用户名" value={username} onChange={setUsername} />
+            <SearchInput className="w-44" placeholder="真实姓名" value={realName} onChange={setRealName} />
             <label className="flex items-center gap-2 text-sm text-ink-2">
               申请状态
               <select
@@ -79,6 +112,16 @@ export default function UserVerifications() {
                 <option value="">全部申请</option>
               </select>
             </label>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setStatus("pending");
+                setUsername("");
+                setRealName("");
+              }}
+            >
+              重置
+            </Button>
           </FilterBar>
           <DataTable
             rows={items}

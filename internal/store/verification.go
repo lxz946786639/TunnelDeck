@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -65,15 +66,29 @@ func (s *Store) LatestVerificationRequest(ctx context.Context, userID uuid.UUID)
 	return &req, err
 }
 
-func (s *Store) ListVerificationRequests(ctx context.Context, state string, limit int) ([]domain.UserVerificationRequest, error) {
-	if limit <= 0 || limit > 100 {
-		limit = 50
+type VerificationFilter struct {
+	State    string
+	Username string
+	RealName string
+	Limit    int
+}
+
+func (s *Store) ListVerificationRequests(ctx context.Context, filter VerificationFilter) ([]domain.UserVerificationRequest, error) {
+	if filter.Limit <= 0 || filter.Limit > 100 {
+		filter.Limit = 50
 	}
+	filter.State = strings.TrimSpace(filter.State)
+	filter.Username = strings.TrimSpace(filter.Username)
+	filter.RealName = strings.TrimSpace(filter.RealName)
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT r.id, r.user_id, u.username, r.real_name, r.state, r.reviewed_by, r.reviewed_at, r.created_at
 		FROM user_verification_requests r JOIN users u ON u.id = r.user_id
-		WHERE ($1 = '' OR r.state = $1) AND u.deleted_at IS NULL
-		ORDER BY CASE WHEN r.state = 'pending' THEN 0 ELSE 1 END, r.created_at DESC, r.id DESC LIMIT $2`, state, limit)
+		WHERE ($1 = '' OR r.state = $1)
+		  AND ($2 = '' OR strpos(lower(u.username), lower($2)) > 0)
+		  AND ($3 = '' OR strpos(lower(r.real_name), lower($3)) > 0)
+		  AND u.deleted_at IS NULL
+		ORDER BY CASE WHEN r.state = 'pending' THEN 0 ELSE 1 END, r.created_at DESC, r.id DESC LIMIT $4`,
+		filter.State, filter.Username, filter.RealName, filter.Limit)
 	if err != nil {
 		return nil, err
 	}
@@ -120,6 +135,9 @@ func (s *Store) ReviewVerificationRequest(ctx context.Context, requestID, review
 		}
 		if affected == 0 {
 			return domain.User{}, ErrVerificationNotEligible
+		}
+		if err := resolveAccountExpiryAlertTx(ctx, tx, userID); err != nil {
+			return domain.User{}, err
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE user_verification_requests SET state = $2, reviewed_by = $3, reviewed_at = $4 WHERE id = $1`, requestID, nextState, reviewerID, now); err != nil {

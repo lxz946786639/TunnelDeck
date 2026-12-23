@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { FileUp, UserPlus, KeyRound, Ban, Pencil, RotateCcw, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { FileUp, UserPlus, KeyRound, Ban, Pencil, RotateCcw, Trash2, CalendarPlus } from "lucide-react";
 import {
   Button,
   Card,
@@ -24,11 +24,13 @@ import {
   disableUser,
   resetUserPassword,
   restoreUser,
+  renewUser,
   updateUser,
   type UpdateUserInput,
 } from "../../api/admin";
 import { useSystemSettings } from "../../state/systemSettings";
 import { useOps } from "../../state/ops";
+import { useRouter } from "../../lib/router";
 
 const usernamePattern = /^[A-Za-z][A-Za-z0-9._-]{1,31}$/;
 const future = (days = 7) => new Date(Date.now() + days * 86400000).toISOString();
@@ -40,7 +42,12 @@ export default function Users() {
   const [q, setQ] = useState("");
   const [role, setRole] = useState("");
   const [state, setState] = useState("");
-  const [detail, show] = useState<Account>();
+  const { path } = useRouter();
+  const linkedUser = new URLSearchParams(path.split("?")[1] ?? "").get("user") ?? "";
+  const [detailId, setDetailId] = useState<string>();
+  const detail = users.find((u) => u.id === detailId);
+  const show = (u?: Account) => setDetailId(u?.id);
+  const handledLinkedUser = useRef("");
   const [createOpen, setCreateOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -54,6 +61,8 @@ export default function Users() {
   const [eVerified, setEVerified] = useState(false);
   const [resetTarget, setResetTarget] = useState<Account>();
   const [resetPassword, setResetPassword] = useState("");
+  const [renewTarget, setRenewTarget] = useState<Account>();
+  const [renewDays, setRenewDays] = useState("");
   const [cLogin, setCLogin] = useState("");
   const [cName, setCName] = useState("");
   const [cRole, setCRole] = useState<"admin" | "user">("user");
@@ -71,6 +80,15 @@ export default function Users() {
     setCDays(String(settings.temp_account_default_days));
   }, [defaultsApplied, settings.default_account_type, settings.temp_account_default_days]);
 
+  useEffect(() => {
+    if (!linkedUser || handledLinkedUser.current === linkedUser) return;
+    const target = users.find((u) => u.id === linkedUser);
+    if (target) {
+      handledLinkedUser.current = linkedUser;
+      setDetailId(target.id);
+    }
+  }, [linkedUser, users]);
+
   const rows = users.filter(
     (u) =>
       (!q || (u.login + u.displayName + (u.realName || "") + accountSourceLabel(u.source) + u.note).toLowerCase().includes(q.trim().toLowerCase())) &&
@@ -78,6 +96,18 @@ export default function Users() {
       (!state || u.status === state),
   );
   const certificateCount = (id: string) => certificates.filter((d) => d.userId === id && d.certStatus !== "revoked").length;
+  const canRenew = (u: Account) =>
+    u.accountType === "temp" &&
+    (u.status === "active" || u.status === "first_login") &&
+    !!u.expiresAt &&
+    Date.parse(u.expiresAt) > Date.now() &&
+    !u.deletePending;
+  const renewalDays = /^\d+$/.test(renewDays.trim()) ? Number(renewDays.trim()) : NaN;
+  const renewalValid = Number.isInteger(renewalDays) && renewalDays >= 1 && renewalDays <= 3650 && !!renewTarget;
+  const currentExpiryMs = renewTarget?.expiresAt ? Date.parse(renewTarget.expiresAt) : NaN;
+  const renewalPreview = renewalValid && Number.isFinite(currentExpiryMs)
+    ? new Date(currentExpiryMs + renewalDays * 86400000)
+    : null;
 
   const doCreate = async () => {
     if (busy) return;
@@ -106,6 +136,27 @@ export default function Users() {
       setCLogin(""); setCName(""); setCPassword(""); setCNote(""); setCTemp(false);
     } catch (cause) {
       setError(requestFailureMessage(cause, "用户创建失败"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openRenew = (u: Account) => {
+    setRenewTarget(u);
+    setRenewDays(String(settings.temp_account_default_days));
+    setError("");
+  };
+
+  const doRenew = async () => {
+    if (!renewTarget || !renewalValid || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await renewUser(renewTarget.id, renewalDays);
+      setRenewTarget(undefined);
+      await refresh();
+    } catch (cause) {
+      setError(requestFailureMessage(cause, "账号续期失败"));
     } finally {
       setBusy(false);
     }
@@ -294,6 +345,7 @@ export default function Users() {
               title: "操作",
               render: (u) => (
                 <div className="flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
+                  {canRenew(u) && <Button size="sm" icon={<CalendarPlus size={13} />} onClick={() => openRenew(u)}>续期</Button>}
                   {!u.deletePending && <Button size="sm" icon={<KeyRound size={13} />} onClick={() => setResetTarget(u)}>重置密码</Button>}
                   {u.role === "admin" ? null : (
                     <>
@@ -339,6 +391,7 @@ export default function Users() {
             <Button icon={<Pencil size={14} />} onClick={() => openEdit(detail)}>
               编辑资料
             </Button>
+            {canRenew(detail) && <Button icon={<CalendarPlus size={14} />} onClick={() => openRenew(detail)}>续期</Button>}
             {!detail.deletePending && <Button icon={<KeyRound size={14} />} onClick={() => setResetTarget(detail)}>
               重置密码
             </Button>}
@@ -414,6 +467,41 @@ export default function Users() {
           <Field label="备注">
             <Textarea value={cNote} onChange={(e) => setCNote(e.target.value)} />
           </Field>
+        </div>
+      </Modal>
+      <Modal
+        open={!!renewTarget}
+        title={"临时账号续期 · " + (renewTarget?.login ?? "")}
+        onClose={() => setRenewTarget(undefined)}
+        footer={
+          <>
+            <Button onClick={() => setRenewTarget(undefined)}>取消</Button>
+            <Button variant="primary" loading={busy} disabled={!renewalValid} onClick={() => void doRenew()}>
+              确认续期
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          {error && <Banner tone="bad">{error}</Banner>}
+          <DescList
+            cols={1}
+            items={[
+              { label: "当前到期时间", value: renewTarget?.expiresAt ? fmtDateTime(renewTarget.expiresAt, true) : "—" },
+              { label: "续期后到期时间", value: renewalPreview ? fmtDateTime(renewalPreview.toISOString(), true) : "请输入有效天数" },
+            ]}
+          />
+          <Field label="续期天数" required hint={`1–3650 天；在当前到期时间基础上累加，默认 ${settings.temp_account_default_days} 天`}>
+            <Input
+              inputMode="numeric"
+              value={renewDays}
+              onChange={(e) => {
+                setRenewDays(e.target.value);
+                setError("");
+              }}
+            />
+          </Field>
+          <Banner tone="info">续期只延长临时账号有效期，不修改证书、会话或认证状态；对应到期提醒将自动消除。</Banner>
         </div>
       </Modal>
       <Modal

@@ -43,7 +43,7 @@ OpenVPN fixture 使用 openvpn profile，并保持停用状态，直到阶段 0 
 - 缺失行为：API 启动失败；签发和审批入口在运行时也会拒绝缺少密钥的请求，避免生成证书后再写凭据失败。
 - 管理门户登录密码与证书 VPN 用户名密码是两套独立凭据，不能混用。
 
-`deploy/env.template` 和 `docker-compose.tunneldeck.yml` 已包含该变量。API 启动时自动执行尚未应用的 migration；数据库迁移失败时启动失败。迁移 020/021 将稳定证书记录、签发版本、申请、凭据、策略、IP 与会话关系切换到证书模型，并增加签发创建幂等键；迁移 026 为用户增加来源、认证状态、真实姓名并创建实名认证申请表，现有账号自动视为手动创建且未认证。
+`deploy/env.template` 和 `docker-compose.tunneldeck.yml` 已包含该变量。API 启动时自动执行尚未应用的 migration；数据库迁移失败时启动失败。迁移 020/021 将稳定证书记录、签发版本、申请、凭据、策略、IP 与会话关系切换到证书模型，并增加签发创建幂等键；迁移 026 为用户增加来源、认证状态、真实姓名并创建实名认证申请表，现有账号自动视为手动创建且未认证；迁移 027 增加默认 3 天的账号到期提醒策略字段。
 
 ## API 模式前端
 
@@ -81,7 +81,9 @@ bash scripts/e2e-issue-test.sh
 
 **认证与账号**：图片验证码、用户注册、登录、登出、当前用户、改密、用户列表/创建/编辑/删除/停用/恢复、重置密码、CSV 导入预览/应用、最后管理员保护、登录限速。登录与注册均强制校验一次性图片验证码；注册账号默认普通用户、注册来源、临时账号、未认证，管理员创建和导入账号来源自动记为手动创建。管理员可在用户管理中维护真实姓名和认证状态。用户删除进入后台安全删除流程，成功后可在回收站恢复或永久删除。管理员角色账号不允许停用或删除（服务端 409 `ADMIN_PROTECTED`）。停用普通用户会立即禁用账号、会话、证书与 VPN 凭据，并创建 `user_disable` 任务逐张吊销证书、断开连接、发布 CRL；恢复账号时重置名下证书为需重新签发状态（disabled、config_ready=false、current_cn 清空），用户须重新申请证书。用户本人可通过 `PATCH /api/v1/me/profile` 修改显示姓名（1–64 位，仅显示姓名），备注、角色、真实姓名和认证状态由管理员通过 `PUT /api/v1/users/{id}` 维护。
 
-**实名认证**：`GET /api/v1/auth/captcha`、`POST /api/v1/auth/register`；门户 `GET/POST /api/v1/me/verification` 查询和提交本人真实姓名申请；管理员 `GET /api/v1/user-verifications` 与 `POST /api/v1/user-verifications/{id}/approve|reject` 审批。仅注册来源、临时且未认证账号可申请；同一时间仅允许一个待审批申请。通过后写入真实姓名、设为已认证、转为长期账号并清除有效期；拒绝后保留临时未认证状态，可修改姓名重新提交。
+**实名认证**：`GET /api/v1/auth/captcha`、`POST /api/v1/auth/register`；门户 `GET/POST /api/v1/me/verification` 查询和提交本人真实姓名申请；管理员 `GET /api/v1/user-verifications`（支持 `state`、`username`、`real_name` 组合字面过滤）与 `POST /api/v1/user-verifications/{id}/approve|reject` 审批。仅注册来源、临时且未认证账号可申请；同一时间仅允许一个待审批申请。通过后写入真实姓名、设为已认证、转为长期账号并清除有效期并消除该账号到期提醒；拒绝后保留临时未认证状态，可修改姓名重新提交。
+
+**临时账号到期提醒与续期**：全局策略 `account_expiry_warn_days`（默认 3、范围 1–3650）控制 `ExpiryWorker` 的账号提醒窗口。有效临时账号进入窗口时每账号生成一条 `account.expiring` 告警并派生到系统通知；续期、认证转长期及失去资格后自动解决。`POST /api/v1/users/{id}/renew`（`{"days":<正整数>}`）仅允许未删除且未处于删除流程、临时账号、`active`/`first_login` 且 `valid_until` 晚于当前时间的账号，在行锁内按当前到期时间累加天数并写 `user.renew` 审计。
 
 **回收站**：`GET /api/v1/trash`、`POST /api/v1/trash/{user|certificate}/{id}/restore`、`DELETE /api/v1/trash/{user|certificate}/{id}`。仅管理员可访问；恢复用户连带恢复证书资料但证书保持停用，永久删除清除业务数据并保留匿名化 PKI/审计历史。
 
@@ -112,7 +114,7 @@ bash scripts/e2e-issue-test.sh
 
 **告警与运维**：告警列表/确认/解决、备份记录、日志查询（审计事件源）、诊断检查（agent/db/openvpn/pki/ccd）。
 
-**通知中心**：`GET /api/v1/notifications?limit=50`、`POST /api/v1/notifications/read`。仅管理员可访问；通知从 `certificate_requests`（pending）、`alerts`（open/reopened）、`operations`（failed/partially_failed/manual_recovery_required/rolled_back/rollback_running）实时派生，按用户写入 `notification_reads`。铃铛 badge 为三类未读总数，独立页面支持按类型筛选、单条已读和全部已读；侧栏告警 badge 仍只统计未处理告警。证书管理页挂载即加载申请列表，支持 `?request=<id>` 深链打开审批抽屉。
+**通知中心**：`GET /api/v1/notifications?limit=50`、`POST /api/v1/notifications/read`。仅管理员可访问；通知从 `certificate_requests`（pending）、`user_verification_requests`（pending）、`alerts`（open/reopened）、`operations`（failed/partially_failed/manual_recovery_required/rolled_back/rollback_running）实时派生，按用户写入 `notification_reads`。铃铛 badge 为四类未读总数，独立页面支持按类型筛选、单条已读和全部已读；侧栏告警 badge 仍只统计未处理告警。证书审批支持 `?request=<id>` 深链，用户认证审批支持 `/admin/user-verifications?request=<id>` 深链。
 
 **客户端包**：包列表/创建/发布/撤回、事件记录。
 

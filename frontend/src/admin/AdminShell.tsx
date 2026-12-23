@@ -221,7 +221,7 @@ function NotificationBell() {
             <div className="flex flex-col items-center gap-1.5 px-3 py-8 text-center">
               <Inbox className="size-5 text-ink-3" />
               <p className="text-sm text-ink-2">暂无通知</p>
-              <p className="text-xs text-ink-3">待审批申请、未处理告警与需关注任务会显示在这里</p>
+              <p className="text-xs text-ink-3">待审批申请、认证申请、未处理告警与需关注任务会显示在这里</p>
             </div>
           ) : (
             recent.map((item) => {
@@ -246,7 +246,7 @@ function NotificationBell() {
                         {item.title}
                       </span>
                       <span className="shrink-0 rounded bg-unk-soft px-1 text-[10.5px] leading-4 text-ink-3">
-                        {kind === "certificate_request" ? "申请" : kind === "alert" ? "告警" : "任务"}
+                        {kind === "certificate_request" ? "申请" : kind === "user_verification" ? "认证" : kind === "alert" ? "告警" : "任务"}
                       </span>
                     </span>
                     <span className="mt-0.5 block truncate text-xs text-ink-3">{item.summary}</span>

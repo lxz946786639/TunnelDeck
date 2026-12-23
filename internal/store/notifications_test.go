@@ -40,6 +40,7 @@ func TestNotificationDerivedQueriesWithDB(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(ctx, `DELETE FROM notification_reads WHERE user_id = $1`, userID)
 		_, _ = db.ExecContext(ctx, `DELETE FROM certificate_requests WHERE user_id = $1`, userID)
+		_, _ = db.ExecContext(ctx, `DELETE FROM user_verification_requests WHERE user_id = $1`, userID)
 		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, userID)
 	})
 
@@ -48,6 +49,13 @@ func TestNotificationDerivedQueriesWithDB(t *testing.T) {
 		INSERT INTO certificate_requests(id, user_id, kind, certificate_name, platform, reason, state)
 		VALUES ($1, $2, 'new_certificate', '通知测试设备', 'Windows', 'test', 'pending')`, requestID, userID); err != nil {
 		t.Fatalf("seed request: %v", err)
+	}
+
+	verificationID := uuid.New()
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO user_verification_requests(id, user_id, real_name, state)
+		VALUES ($1, $2, '通知认证', 'pending')`, verificationID, userID); err != nil {
+		t.Fatalf("seed verification request: %v", err)
 	}
 
 	items, unread, err := s.ListNotifications(ctx, userID, 50)
@@ -71,6 +79,18 @@ func TestNotificationDerivedQueriesWithDB(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("seeded certificate_request notification not found in %d items", len(items))
+	}
+	var verificationFound bool
+	for _, item := range items {
+		if item.Key == NotificationTypeUserVerification+":"+verificationID.String() {
+			verificationFound = true
+			if item.Type != NotificationTypeUserVerification || item.Title == "" || item.Summary == "" {
+				t.Fatalf("unexpected verification notification: %+v", item)
+			}
+		}
+	}
+	if !verificationFound {
+		t.Fatalf("seeded user_verification notification not found in %d items", len(items))
 	}
 
 	// Mark it read; unread count must drop by one.
