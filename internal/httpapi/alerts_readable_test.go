@@ -20,7 +20,7 @@ import (
 
 // TestAlertsEndpointReadableFieldsWithDB verifies that GET /api/v1/alerts
 // returns human-readable title/summary and a business action entry for the
-// alert types the alerter generates (pool_low, global_push_conflict) as well
+// alert types the alerter generates (pool_low) as well
 // as for the certificate expiry alert written by the ExpiryWorker. It runs
 // against a live database and skips when none is available.
 func TestAlertsEndpointReadableFieldsWithDB(t *testing.T) {
@@ -108,7 +108,7 @@ func TestAlertsEndpointReadableFieldsWithDB(t *testing.T) {
 		_ = st.Close()
 	})
 
-	// Generate the three alert families the alerter owns.
+	// Generate the two alert families the alerter owns.
 	worker := &operations.ExpiryWorker{Store: st}
 	if err := worker.RunOnce(ctx); err != nil {
 		t.Fatalf("expiry worker: %v", err)
@@ -120,20 +120,13 @@ func TestAlertsEndpointReadableFieldsWithDB(t *testing.T) {
 	); err != nil {
 		t.Fatalf("upsert pool alert: %v", err)
 	}
-	if _, _, err := st.UpsertAlert(ctx, "global_push_conflict", "info", "global-push", "system", nil,
-		"分流策略与全局默认可能不一致", "检测到 1 张证书使用分流（split tunnel），全局默认路由变更后可能产生偏差，请核对。",
-		map[string]any{"label": "前往证书管理", "to": "/admin/certificates"},
-		map[string]any{"count": 1},
-	); err != nil {
-		t.Fatalf("upsert conflict alert: %v", err)
-	}
 
 	// Admin login so the protected endpoint can be called.
 	cfg := config.Config{
-		CookieName:      "tunneldeck_session",
-		CSRFHeader:      "X-CSRF-Token",
-		CookieSecure:    false,
-		CSRFSecret:      "test-alerts-secret",
+		CookieName:   "tunneldeck_session",
+		CSRFHeader:   "X-CSRF-Token",
+		CookieSecure: false,
+		CSRFSecret:   "test-alerts-secret",
 	}
 	s := NewServer(cfg, st, agentclient.Client{})
 	handler := s.Handler()
@@ -162,7 +155,6 @@ func TestAlertsEndpointReadableFieldsWithDB(t *testing.T) {
 	cookie := sessionCookieFromRecorder(t, loginRec, cfg.CookieName)
 
 	// Query each alert family separately by its unique fingerprint so the
-	// assertions are independent of other alerts (global-push is a shared
 	// fingerprint that other tests may resolve concurrently).
 	type alertItem struct {
 		Code        string `json:"code"`
@@ -176,7 +168,7 @@ func TestAlertsEndpointReadableFieldsWithDB(t *testing.T) {
 		} `json:"action"`
 	}
 	byFP := make(map[string]alertItem, 3)
-	for _, fp := range []string{"pool:" + poolID.String(), "global-push", "cert-expiring:" + certCN} {
+	for _, fp := range []string{"pool:" + poolID.String(), "cert-expiring:" + certCN} {
 		listReq := httptest.NewRequest(http.MethodGet, "/api/v1/alerts?state=open&limit=200", nil)
 		listReq.AddCookie(cookie)
 		listRec := httptest.NewRecorder()
@@ -203,8 +195,7 @@ func TestAlertsEndpointReadableFieldsWithDB(t *testing.T) {
 		wantTo    string
 	}{
 		{"pool:" + poolID.String(), "地址池可用 IP 不足", "前往网络管理", "/admin/network"},
-		{"global-push", "分流策略与全局默认可能不一致", "前往证书管理", "/admin/certificates"},
-		{"cert-expiring:" + certCN, "证书即将到期", "前往证书管理", "/admin/certificates?cert=1"},
+		{"cert-expiring:" + certCN, "证书即将到期", "前往设备与证书", "/admin/certificates?cert=1"},
 	}
 	for _, tc := range cases {
 		got, ok := byFP[tc.fp]

@@ -1,13 +1,13 @@
 package store
 
 import (
-	"strings"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -183,50 +183,6 @@ func (s *Store) LatestNATStatus(ctx context.Context) (NATStatus, bool, error) {
 func mustJSON(v any) []byte {
 	body, _ := json.Marshal(v)
 	return body
-}
-
-// GlobalPushConflict checks whether a certificate policy conflicts with the global
-// defaults or other certificates on the same server.
-type GlobalPushConflict struct {
-	CertificateID   uuid.UUID `json:"certificate_id"`
-	CertificateName string    `json:"certificate_name"`
-	Conflict   string    `json:"conflict"`
-	Detail     string    `json:"detail"`
-}
-
-// CheckGlobalPushConflicts returns certificates whose active policy conflicts with
-// the global defaults. It is used before a global push to warn about drift.
-func (s *Store) CheckGlobalPushConflicts(ctx context.Context) ([]GlobalPushConflict, error) {
-	rows, err := s.DB.QueryContext(ctx, `
-		SELECT d.id, d.name, r.mode, r.route_cidrs, r.dns_servers
-		FROM certificates d
-		JOIN routing_policy_revisions r ON r.id = d.active_routing_policy_revision_id
-		WHERE d.deleted_at IS NULL AND d.state <> 'deleted'
-		ORDER BY d.name`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	conflicts := make([]GlobalPushConflict, 0)
-	for rows.Next() {
-		var certificateID uuid.UUID
-		var name, mode string
-		var routes, dns []byte
-		if err := rows.Scan(&certificateID, &name, &mode, &routes, &dns); err != nil {
-			return nil, err
-		}
-		// A split-tunnel certificate that relies on the global default full tunnel
-		// is a conflict when the global default changes.
-		if mode == "split_tunnel" {
-			conflicts = append(conflicts, GlobalPushConflict{
-				CertificateID:   certificateID,
-				CertificateName: name,
-				Conflict:   "split_tunnel_drift",
-				Detail:     "certificate uses split tunnel while global default may have changed",
-			})
-		}
-	}
-	return conflicts, rows.Err()
 }
 
 // ServerRoute 是服务端默认推送路由的一行（server_routes 表）。
