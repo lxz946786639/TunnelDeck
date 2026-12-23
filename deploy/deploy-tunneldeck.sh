@@ -102,7 +102,13 @@ sync_files() {
       cp -f "$repo_root/deploy/conf/server.conf" "$DEPLOY_DIR/conf/server.conf"
     fi
     [ -d "$repo_root/migrations" ] && cp -rf "$repo_root/migrations/." "$DEPLOY_DIR/migrations/"
-    [ -d "$repo_root/client-installers" ] && cp -rf "$repo_root/client-installers/." "$DEPLOY_DIR/client-installers/"
+    # 安装包二进制不入库：仅同步 seed.json/README.md 等元数据，二进制由部署人员另行提供
+    if [ -d "$repo_root/client-installers" ]; then
+      mkdir -p "$DEPLOY_DIR/client-installers"
+      for ci in seed.json README.md; do
+        [ -f "$repo_root/client-installers/$ci" ] && cp -f "$repo_root/client-installers/$ci" "$DEPLOY_DIR/client-installers/$ci"
+      done
+    fi
     for d in cmd internal; do
       [ -d "$repo_root/$d" ] && cp -rf "$repo_root/$d/." "$DEPLOY_DIR/$d/"
     done
