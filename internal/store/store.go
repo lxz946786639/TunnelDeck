@@ -98,10 +98,10 @@ func (s *Store) Migrate(ctx context.Context, dir string) error {
 }
 
 func (s *Store) FindUserByUsername(ctx context.Context, username string) (domain.User, string, error) {
-	row := s.DB.QueryRowContext(ctx, "SELECT id, username, display_name, role, account_type, state, valid_from, valid_until, temporary, note, password_hash, must_change_password, created_at, updated_at FROM users WHERE username = $1 AND deleted_at IS NULL", username)
+	row := s.DB.QueryRowContext(ctx, "SELECT id, username, display_name, source, verified, real_name, role, account_type, state, valid_from, valid_until, temporary, note, password_hash, must_change_password, created_at, updated_at FROM users WHERE username = $1 AND deleted_at IS NULL", username)
 	var u domain.User
 	var passwordHash, role, state string
-	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &role, &u.AccountType, &state, &u.ValidFrom, &u.ValidUntil, &u.Temporary, &u.Note, &passwordHash, &u.MustChangePassword, &u.CreatedAt, &u.UpdatedAt); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Source, &u.Verified, &u.RealName, &role, &u.AccountType, &state, &u.ValidFrom, &u.ValidUntil, &u.Temporary, &u.Note, &passwordHash, &u.MustChangePassword, &u.CreatedAt, &u.UpdatedAt); err != nil {
 		return domain.User{}, "", err
 	}
 	u.Role, u.State = domain.Role(role), domain.AccountState(state)
@@ -109,10 +109,10 @@ func (s *Store) FindUserByUsername(ctx context.Context, username string) (domain
 }
 
 func (s *Store) FindUser(ctx context.Context, id uuid.UUID) (domain.User, error) {
-	row := s.DB.QueryRowContext(ctx, "SELECT id, username, display_name, role, account_type, state, valid_from, valid_until, temporary, note, must_change_password, created_at, updated_at, deleted_state IS NOT NULL FROM users WHERE id = $1 AND deleted_at IS NULL", id)
+	row := s.DB.QueryRowContext(ctx, "SELECT id, username, display_name, source, verified, real_name, role, account_type, state, valid_from, valid_until, temporary, note, must_change_password, created_at, updated_at, deleted_state IS NOT NULL FROM users WHERE id = $1 AND deleted_at IS NULL", id)
 	var u domain.User
 	var role, state string
-	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &role, &u.AccountType, &state, &u.ValidFrom, &u.ValidUntil, &u.Temporary, &u.Note, &u.MustChangePassword, &u.CreatedAt, &u.UpdatedAt, &u.DeletePending); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Source, &u.Verified, &u.RealName, &role, &u.AccountType, &state, &u.ValidFrom, &u.ValidUntil, &u.Temporary, &u.Note, &u.MustChangePassword, &u.CreatedAt, &u.UpdatedAt, &u.DeletePending); err != nil {
 		return domain.User{}, err
 	}
 	u.Role, u.State = domain.Role(role), domain.AccountState(state)
@@ -123,7 +123,7 @@ func (s *Store) ListUsers(ctx context.Context, limit int) ([]domain.User, error)
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	rows, err := s.DB.QueryContext(ctx, "SELECT id, username, display_name, role, account_type, state, valid_from, valid_until, temporary, note, must_change_password, created_at, updated_at, deleted_state IS NOT NULL FROM users WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT $1", limit)
+	rows, err := s.DB.QueryContext(ctx, "SELECT id, username, display_name, source, verified, real_name, role, account_type, state, valid_from, valid_until, temporary, note, must_change_password, created_at, updated_at, deleted_state IS NOT NULL FROM users WHERE deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT $1", limit)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func (s *Store) ListUsers(ctx context.Context, limit int) ([]domain.User, error)
 	for rows.Next() {
 		var u domain.User
 		var role, state string
-		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &role, &u.AccountType, &state, &u.ValidFrom, &u.ValidUntil, &u.Temporary, &u.Note, &u.MustChangePassword, &u.CreatedAt, &u.UpdatedAt, &u.DeletePending); err != nil {
+		if err := rows.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Source, &u.Verified, &u.RealName, &role, &u.AccountType, &state, &u.ValidFrom, &u.ValidUntil, &u.Temporary, &u.Note, &u.MustChangePassword, &u.CreatedAt, &u.UpdatedAt, &u.DeletePending); err != nil {
 			return nil, err
 		}
 		u.Role, u.State = domain.Role(role), domain.AccountState(state)
@@ -142,7 +142,10 @@ func (s *Store) ListUsers(ctx context.Context, limit int) ([]domain.User, error)
 }
 
 func (s *Store) CreateUser(ctx context.Context, u domain.User, passwordHash string) error {
-	_, err := s.DB.ExecContext(ctx, "INSERT INTO users(id, username, display_name, role, account_type, state, valid_from, valid_until, temporary, note, password_hash, must_change_password) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)", u.ID, u.Username, u.DisplayName, u.Role, u.AccountType, u.State, u.ValidFrom, u.ValidUntil, u.Temporary, u.Note, passwordHash, u.MustChangePassword)
+	if u.Source == "" {
+		u.Source = "manual"
+	}
+	_, err := s.DB.ExecContext(ctx, "INSERT INTO users(id, username, display_name, source, verified, real_name, role, account_type, state, valid_from, valid_until, temporary, note, password_hash, must_change_password) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)", u.ID, u.Username, u.DisplayName, u.Source, u.Verified, u.RealName, u.Role, u.AccountType, u.State, u.ValidFrom, u.ValidUntil, u.Temporary, u.Note, passwordHash, u.MustChangePassword)
 	return err
 }
 
@@ -169,8 +172,8 @@ func (s *Store) MarkAccountExpirePending(ctx context.Context, id uuid.UUID) (boo
 
 // UpdateUserAccount changes editable account attributes. It never touches the
 // password hash; password rotation goes through SetPassword.
-func (s *Store) UpdateUserAccount(ctx context.Context, id uuid.UUID, displayName string, role domain.Role, validUntil *time.Time, note string) error {
-	_, err := s.DB.ExecContext(ctx, "UPDATE users SET display_name = $2, role = $3, valid_until = $4, note = $5, updated_at = now() WHERE id = $1", id, displayName, role, validUntil, note)
+func (s *Store) UpdateUserAccount(ctx context.Context, id uuid.UUID, displayName string, role domain.Role, validUntil *time.Time, note, realName string, verified bool) error {
+	_, err := s.DB.ExecContext(ctx, "UPDATE users SET display_name = $2, role = $3, valid_until = $4, note = $5, real_name = $6, verified = $7, updated_at = now() WHERE id = $1", id, displayName, role, validUntil, note, realName, verified)
 	return err
 }
 

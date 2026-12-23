@@ -177,6 +177,9 @@ func (p RoutingPolicy) Normalize(allowedRoutes, allowedDNS []netip.Prefix, vpn n
 type User struct {
 	ID                 uuid.UUID    `json:"id"`
 	Username           string       `json:"username"`
+	Source             string       `json:"source"`
+	Verified           bool         `json:"verified"`
+	RealName           string       `json:"real_name"`
 	DisplayName        string       `json:"display_name"`
 	Role               Role         `json:"role"`
 	AccountType        string       `json:"account_type"`
@@ -371,4 +374,15 @@ type PolicyRevision struct {
 	CreatedAt       time.Time    `json:"created_at"`
 	AppliedAt       *time.Time   `json:"applied_at,omitempty"`
 	Result          string       `json:"result"`
+}
+
+type UserVerificationRequest struct {
+	ID         uuid.UUID  `json:"id"`
+	UserID     uuid.UUID  `json:"user_id"`
+	Username   string     `json:"username"`
+	RealName   string     `json:"real_name"`
+	State      string     `json:"state"`
+	ReviewedBy *uuid.UUID `json:"reviewed_by,omitempty"`
+	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
 }

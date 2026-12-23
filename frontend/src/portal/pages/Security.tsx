@@ -1,11 +1,12 @@
-import { useState } from "react";
-import { KeyRound, LogOut, Save } from "lucide-react";
+import { useEffect, useState } from "react";
+import { BadgeCheck, KeyRound, LogOut, Save, Send } from "lucide-react";
 import { Button, Card, CardHeader, PageHeader, DescList, Field, Input } from "../../ds/primitives";
 import { Banner } from "../../ds/feedback";
 import { useSession } from "../../state/session";
-import { requestFailureMessage } from "../../lib/format";
+import { requestFailureMessage, fmtDateTime } from "../../lib/format";
 import { myProfile } from "../portalApi";
-import { fmtDateTime } from "../../lib/format";
+import { myVerificationRequest, submitVerification } from "../../api/portal";
+import type { ApiUserVerificationRequest } from "../../api/types";
 import ChangePasswordModal from "../../shared/ChangePasswordModal";
 import Contact from "../Contact";
 
@@ -17,6 +18,39 @@ export default function Security() {
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
+
+  const canApply = me.source === "registration" && me.accountType === "temp" && !me.verified;
+  const [verification, setVerification] = useState<ApiUserVerificationRequest | null>(null);
+  const [verificationChecked, setVerificationChecked] = useState(!canApply);
+  const [realName, setRealName] = useState(me.realName || "");
+  const [submitting, setSubmitting] = useState(false);
+  const [verificationError, setVerificationError] = useState("");
+  const [verificationMessage, setVerificationMessage] = useState("");
+
+  useEffect(() => {
+    if (!canApply) {
+      setVerificationChecked(true);
+      return;
+    }
+    let cancelled = false;
+    setVerificationChecked(false);
+    setVerificationError("");
+    myVerificationRequest()
+      .then((result) => {
+        if (cancelled) return;
+        setVerification(result.request);
+        if (result.request?.real_name) setRealName(result.request.real_name);
+      })
+      .catch((cause) => {
+        if (!cancelled) setVerificationError(requestFailureMessage(cause, "认证申请状态读取失败"));
+      })
+      .finally(() => {
+        if (!cancelled) setVerificationChecked(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canApply, session?.userId]);
 
   const dirty = name.trim() !== me.displayName;
 
@@ -35,9 +69,38 @@ export default function Security() {
     }
   };
 
+  const applyVerification = async () => {
+    if (submitting) return;
+    const value = realName.trim();
+    if (Array.from(value).length < 1 || Array.from(value).length > 64) {
+      setVerificationError("真实姓名长度必须为 1–64 位");
+      return;
+    }
+    setSubmitting(true);
+    setVerificationError("");
+    setVerificationMessage("");
+    try {
+      const result = await submitVerification(value);
+      setVerification(result.request);
+      setVerificationMessage("认证申请已提交，请等待管理员审批。");
+    } catch (cause) {
+      setVerificationError(requestFailureMessage(cause, "认证申请提交失败"));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const verificationLabel = me.verified
+    ? "已认证"
+    : verification?.state === "pending"
+      ? "待审批"
+      : verification?.state === "rejected"
+        ? "未通过，可重新申请"
+        : "未认证";
+
   return (
     <>
-      <PageHeader title="个人安全" desc="姓名可自行修改，其余资料由管理员维护。修改登录密码不会影响证书。" />
+      <PageHeader title="个人安全" desc="显示姓名可自行修改；真实姓名和认证状态由认证审批维护。" />
       <div className="grid gap-4 md:grid-cols-2">
         <Card>
           <CardHeader title="本人资料" />
@@ -45,7 +108,7 @@ export default function Security() {
             <div className="space-y-4">
               {error && <Banner tone="bad">{error}</Banner>}
               {saved && <Banner tone="ok">姓名已更新，页面顶部与菜单会同步显示新姓名。</Banner>}
-              <Field label="姓名" required hint="1–64 位">
+              <Field label="显示姓名" required hint="1–64 位">
                 <Input
                   value={name}
                   maxLength={64}
@@ -67,6 +130,7 @@ export default function Security() {
                 items={[
                   { label: "登录名", value: me.login },
                   { label: "角色", value: "普通用户" },
+                  { label: "账号来源", value: me.source === "registration" ? "用户注册" : "管理员创建" },
                   { label: "账号类型", value: me.accountType === "temp" ? "临时账号" : "长期账号" },
                   { label: "有效期", value: me.expiresAt ? fmtDateTime(me.expiresAt) : "长期" },
                   { label: "账号状态", value: me.status === "active" ? "正常" : "受限" },
@@ -94,6 +158,55 @@ export default function Security() {
             </Button>
           </div>
         </Card>
+        <div className="md:col-span-2">
+          <Card>
+            <CardHeader title="实名认证" />
+            <div className="space-y-4 p-5">
+              <DescList
+                cols={1}
+                items={[
+                  { label: "认证状态", value: verificationLabel },
+                  { label: "真实姓名", value: me.realName || "未填写" },
+                  { label: "申请说明", value: "仅注册的未认证临时用户可发起认证，管理员审批通过后转为已认证的长期用户。" },
+                ]}
+              />
+              {verification?.state === "pending" && (
+                <Banner tone="info">认证申请待管理员审批，申请姓名：{verification.real_name}。</Banner>
+              )}
+              {verification?.state === "rejected" && (
+                <Banner tone="warn">上一次认证申请未通过，可核对真实姓名后重新提交。</Banner>
+              )}
+              {verificationError && <Banner tone="bad">{verificationError}</Banner>}
+              {verificationMessage && <Banner tone="ok">{verificationMessage}</Banner>}
+              {canApply && verificationChecked && verification?.state !== "pending" && (
+                <div className="max-w-md space-y-4 border-t border-line pt-4">
+                  <Field label="真实姓名" required hint="1–64 位，提交后由管理员审批">
+                    <Input
+                      value={realName}
+                      maxLength={64}
+                      placeholder="请输入真实姓名"
+                      disabled={submitting}
+                      onChange={(e) => {
+                        setRealName(e.target.value);
+                        setVerificationMessage("");
+                        setVerificationError("");
+                      }}
+                    />
+                  </Field>
+                  <Button variant="primary" icon={<Send size={15} />} loading={submitting} onClick={() => void applyVerification()}>
+                    提交认证申请
+                  </Button>
+                </div>
+              )}
+              {me.verified && (
+                <div className="flex items-center gap-2 text-sm text-ok">
+                  <BadgeCheck size={17} />
+                  已完成实名认证，账号长期有效。
+                </div>
+              )}
+            </div>
+          </Card>
+        </div>
       </div>
       <ChangePasswordModal open={open} onClose={() => set(false)} />
     </>

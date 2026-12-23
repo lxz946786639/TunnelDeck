@@ -25,10 +25,10 @@ type TrashItem struct {
 }
 
 func (s *Store) FindUserAny(ctx context.Context, id uuid.UUID) (domain.User, error) {
-	row := s.DB.QueryRowContext(ctx, "SELECT id, username, display_name, role, account_type, state, valid_from, valid_until, temporary, note, must_change_password, created_at, updated_at, deleted_state IS NOT NULL FROM users WHERE id = $1", id)
+	row := s.DB.QueryRowContext(ctx, "SELECT id, username, display_name, source, verified, real_name, role, account_type, state, valid_from, valid_until, temporary, note, must_change_password, created_at, updated_at, deleted_state IS NOT NULL FROM users WHERE id = $1", id)
 	var u domain.User
 	var role, state string
-	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &role, &u.AccountType, &state, &u.ValidFrom, &u.ValidUntil, &u.Temporary, &u.Note, &u.MustChangePassword, &u.CreatedAt, &u.UpdatedAt, &u.DeletePending); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Source, &u.Verified, &u.RealName, &role, &u.AccountType, &state, &u.ValidFrom, &u.ValidUntil, &u.Temporary, &u.Note, &u.MustChangePassword, &u.CreatedAt, &u.UpdatedAt, &u.DeletePending); err != nil {
 		return u, err
 	}
 	u.Role = domain.Role(role)
@@ -193,7 +193,7 @@ func (s *Store) PurgeTrash(ctx context.Context, typ string, id uuid.UUID) error 
 	}
 	defer tx.Rollback()
 	if typ == "user" {
-		res, e := tx.ExecContext(ctx, "UPDATE users SET username='deleted-'||id::text, display_name='', note='', password_hash='', must_change_password=true, failed_login_count=0, locked_until=NULL, last_login_at=NULL, password_changed_at=NULL, valid_from=NULL, valid_until=NULL, deleted_state=NULL, state='disabled', role='user', account_type='long', temporary=false, purged_at=now(), deleted_at=COALESCE(deleted_at,now()) WHERE id=$1 AND deleted_at IS NOT NULL AND purged_at IS NULL", id)
+		res, e := tx.ExecContext(ctx, "UPDATE users SET username='deleted-'||id::text, display_name='', real_name='', source='manual', verified=false, note='', password_hash='', must_change_password=true, failed_login_count=0, locked_until=NULL, last_login_at=NULL, password_changed_at=NULL, valid_from=NULL, valid_until=NULL, deleted_state=NULL, state='disabled', role='user', account_type='long', temporary=false, purged_at=now(), deleted_at=COALESCE(deleted_at,now()) WHERE id=$1 AND deleted_at IS NOT NULL AND purged_at IS NULL", id)
 		if e != nil {
 			return e
 		}
@@ -202,6 +202,9 @@ func (s *Store) PurgeTrash(ctx context.Context, typ string, id uuid.UUID) error 
 			return sql.ErrNoRows
 		}
 		if _, err = tx.ExecContext(ctx, "DELETE FROM certificate_requests WHERE user_id=$1", id); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "DELETE FROM user_verification_requests WHERE user_id=$1", id); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, "DELETE FROM client_package_events WHERE user_id=$1", id); err != nil {
@@ -216,6 +219,7 @@ func (s *Store) PurgeTrash(ctx context.Context, typ string, id uuid.UUID) error 
 			"UPDATE alerts SET acknowledged_by=NULL WHERE acknowledged_by=$1",
 			"UPDATE alerts SET resolved_by=NULL WHERE resolved_by=$1",
 			"UPDATE certificate_requests SET reviewed_by=NULL WHERE reviewed_by=$1",
+			"UPDATE user_verification_requests SET reviewed_by=NULL WHERE reviewed_by=$1",
 			"UPDATE routing_policy_revisions SET created_by=NULL WHERE created_by=$1",
 			"UPDATE server_config_revisions SET created_by=NULL WHERE created_by=$1",
 			"UPDATE network_config_revisions SET created_by=NULL WHERE created_by=$1",

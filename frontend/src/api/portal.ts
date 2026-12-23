@@ -10,6 +10,7 @@ import type {
   ApiAuditEvent,
   ApiOperation,
   ApiCertificateTimeline,
+  ApiUserVerificationRequest,
 } from "./types";
 
 export const myCertificateAssets = (signal?: AbortSignal) =>
@@ -22,6 +23,15 @@ export const updateMyProfile = (input: { display_name: string }) =>
     method: "PATCH",
     body: JSON.stringify(input),
   });
+export const myVerificationRequest = (signal?: AbortSignal) =>
+  apiFetch<{ request: ApiUserVerificationRequest | null }>("/me/verification", { signal });
+
+export const submitVerification = (realName: string) =>
+  apiFetch<{ request: ApiUserVerificationRequest }>("/me/verification", {
+    method: "POST",
+    body: JSON.stringify({ real_name: realName }),
+  });
+
 export const myTraffic = (window = "day", signal?: AbortSignal) =>
   apiFetch<{ summary: ApiTrafficSummary }>("/me/traffic?window=" + window, { signal });
 export const myCertificateRequests = (signal?: AbortSignal) =>

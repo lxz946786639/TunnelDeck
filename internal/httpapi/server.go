@@ -24,11 +24,17 @@ import (
 	"ovpn-admin/internal/store"
 )
 
+type captchaService interface {
+	Create(time.Time) (auth.Captcha, error)
+	Verify(id, answer string, now time.Time) bool
+}
+
 type Server struct {
-	Config config.Config
-	Store  *store.Store
-	Auth   *auth.Service
-	Agent  agentclient.Client
+	Config  config.Config
+	Store   *store.Store
+	Auth    *auth.Service
+	Captcha captchaService
+	Agent   agentclient.Client
 	// HostProbe orchestrates the one-shot netprobe collector; nil falls back
 	// to a collector built from Config.DockerSocket.
 	HostProbe hostprobe.Collector
@@ -39,13 +45,15 @@ type Server struct {
 }
 
 func NewServer(cfg config.Config, db *store.Store, agent agentclient.Client) *Server {
-	return &Server{Config: cfg, Store: db, Auth: &auth.Service{Store: db, Config: cfg}, Agent: agent}
+	return &Server{Config: cfg, Store: db, Auth: &auth.Service{Store: db, Config: cfg}, Captcha: auth.NewCaptchaStore(), Agent: agent}
 }
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health/live", s.live)
 	mux.HandleFunc("GET /health/ready", s.ready)
+	mux.Handle("GET /api/v1/auth/captcha", http.HandlerFunc(s.captcha))
+	mux.Handle("/api/v1/auth/register", http.HandlerFunc(s.register))
 	mux.Handle("/api/v1/auth/login", http.HandlerFunc(s.login))
 	// Restricted internal endpoint used by the OpenVPN auth-user-pass-verify script.
 	mux.Handle("POST /api/v1/openvpn/auth", http.HandlerFunc(s.openvpnAuth))
@@ -55,12 +63,15 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("GET /api/v1/me", s.me)
 	protected.HandleFunc("POST /api/v1/me/password", s.changePassword)
 	protected.HandleFunc("PATCH /api/v1/me/profile", s.updateMyProfile)
+	protected.Handle("/api/v1/me/verification", http.HandlerFunc(s.myVerification))
 	protected.HandleFunc("GET /api/v1/me/certificates", s.myCertificateAssets)
 	protected.Handle("GET /api/v1/audit-events", requireRole(domain.RoleAdmin, http.HandlerFunc(s.auditEvents)))
 	protected.Handle("GET /api/v1/operations", requireRole(domain.RoleAdmin, http.HandlerFunc(s.operationList)))
 	protected.HandleFunc("GET /api/v1/operations/", s.getOperation)
 	protected.Handle("POST /api/v1/operations", requireRole(domain.RoleAdmin, http.HandlerFunc(s.createOperation)))
 	protected.Handle("/api/v1/users", requireRole(domain.RoleAdmin, http.HandlerFunc(s.users)))
+	protected.Handle("/api/v1/user-verifications", requireRole(domain.RoleAdmin, http.HandlerFunc(s.verificationList)))
+	protected.Handle("/api/v1/user-verifications/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.verificationAction)))
 	protected.Handle("/api/v1/users/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.userAction)))
 	protected.Handle("/api/v1/certificates", requireRole(domain.RoleAdmin, http.HandlerFunc(s.certificates)))
 	protected.Handle("/api/v1/certificates/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.certificateAssetAction)))
@@ -218,8 +229,10 @@ func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
 }
 
 type loginRequest struct {
-	Username string `json:"username"`
-	Password string `json:"password"`
+	Username    string `json:"username"`
+	Password    string `json:"password"`
+	CaptchaID   string `json:"captcha_id"`
+	CaptchaText string `json:"captcha_text"`
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -229,6 +242,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	var input loginRequest
 	if !decodeJSON(w, r, &input) {
+		return
+	}
+	if !s.Captcha.Verify(input.CaptchaID, input.CaptchaText, time.Now().UTC()) {
+		writeError(w, r, http.StatusBadRequest, "CAPTCHA_INVALID", "验证码错误或已过期，请刷新后重试", nil)
 		return
 	}
 	session, err := s.Auth.Login(r.Context(), input.Username, input.Password, auth.SourceIP(r.RemoteAddr), r.UserAgent())
@@ -405,7 +422,7 @@ func (s *Server) users(w http.ResponseWriter, r *http.Request) {
 	if input.Temporary {
 		state = domain.AccountFirstLogin
 	}
-	u := domain.User{ID: uuid.New(), Username: input.Username, DisplayName: input.DisplayName, Role: input.Role, AccountType: "long", State: state, ValidUntil: input.ValidUntil, Temporary: input.Temporary, Note: input.Note, MustChangePassword: true, CreatedAt: now, UpdatedAt: now}
+	u := domain.User{ID: uuid.New(), Username: input.Username, DisplayName: input.DisplayName, Source: "manual", Verified: false, RealName: "", Role: input.Role, AccountType: "long", State: state, ValidUntil: input.ValidUntil, Temporary: input.Temporary, Note: input.Note, MustChangePassword: true, CreatedAt: now, UpdatedAt: now}
 	if input.Temporary {
 		u.AccountType = "temp"
 	}
@@ -559,6 +576,8 @@ func (s *Server) userAction(w http.ResponseWriter, r *http.Request) {
 			Role        domain.Role `json:"role"`
 			ValidUntil  *time.Time  `json:"valid_until"`
 			Note        string      `json:"note"`
+			RealName    *string     `json:"real_name"`
+			Verified    *bool       `json:"verified"`
 		}
 		if !decodeJSON(w, r, &input) {
 			return
@@ -582,7 +601,18 @@ func (s *Server) userAction(w http.ResponseWriter, r *http.Request) {
 		if note == "" {
 			note = target.Note
 		}
-		if err := s.Store.UpdateUserAccount(r.Context(), id, displayName, role, input.ValidUntil, note); err != nil {
+		realName, verified := target.RealName, target.Verified
+		if input.RealName != nil {
+			realName = strings.TrimSpace(*input.RealName)
+		}
+		if input.Verified != nil {
+			verified = *input.Verified
+		}
+		if len([]rune(realName)) > 64 {
+			writeError(w, r, http.StatusBadRequest, "USER_INVALID", "真实姓名不能超过 64 位", nil)
+			return
+		}
+		if err := s.Store.UpdateUserAccount(r.Context(), id, displayName, role, input.ValidUntil, note, realName, verified); err != nil {
 			writeError(w, r, 500, "USER_UPDATE_FAILED", "账号更新失败", nil)
 			return
 		}
@@ -1081,7 +1111,7 @@ func (s *Server) networkDefaults(w http.ResponseWriter, r *http.Request) {
 		Mode           string   `json:"mode"`
 		DNSServers     []string `json:"dns_servers"`
 		AllowedRoutes  []string `json:"allowed_routes"`
-		DefaultRoutes   []string `json:"default_routes"`
+		DefaultRoutes  []string `json:"default_routes"`
 		AllowedDNS     []string `json:"allowed_dns"`
 		NATEnabled     bool     `json:"nat_enabled"`
 		NATChain       string   `json:"nat_chain"`

@@ -31,6 +31,9 @@ export type Account = {
   displayName: string;
   role: "admin" | "user";
   accountType: "long" | "temp";
+  source: "registration" | "manual";
+  verified: boolean;
+  realName: string;
   expiresAt?: string;
   status: AccountStatus;
   createdAt: string;
@@ -98,6 +101,9 @@ function mapUser(user: ApiUser): Account {
     displayName: user.display_name,
     role: user.role,
     accountType: user.account_type,
+    source: user.source || "manual",
+    verified: !!user.verified,
+    realName: user.real_name || "",
     expiresAt: user.valid_until || undefined,
     status: user.state as AccountStatus,
     createdAt: user.created_at,

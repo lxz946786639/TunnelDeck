@@ -2,6 +2,9 @@ export type ApiUser = {
   id: string
   username: string
   display_name: string
+  source: "registration" | "manual"
+  verified: boolean
+  real_name: string
   role: "admin" | "user"
   account_type: "long" | "temp"
   state: string
@@ -13,6 +16,19 @@ export type ApiUser = {
   created_at: string
   updated_at: string
   delete_pending?: boolean
+}
+
+export type ApiCaptcha = { captcha_id: string; image: string }
+
+export type ApiUserVerificationRequest = {
+  id: string
+  user_id: string
+  username: string
+  real_name: string
+  state: "pending" | "approved" | "rejected"
+  reviewed_by?: string
+  reviewed_at?: string
+  created_at: string
 }
 
 export type ApiTrashItem = {

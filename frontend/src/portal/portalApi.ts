@@ -15,6 +15,9 @@ export function myProfile(session: Session) {
     login: session.login,
     displayName: session.displayName,
     accountType: session.accountType,
+    source: session.source,
+    verified: session.verified,
+    realName: session.realName,
     expiresAt: session.validUntil,
     status: session.mustChangePassword ? ("first_login" as const) : ("active" as const),
   };
