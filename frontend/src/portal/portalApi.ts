@@ -31,8 +31,8 @@ export function unavailable(
     notAfter?: string;
   },
 ) {
-  if (certificate.certStatus === "revoked") return "证书已停用，证书已吊销，请联系管理员处理";
-  if (certificate.certStatus === "disabled") return "证书已停用，如需恢复请联系管理员";
+  if (certificate.certStatus === "revoked") return "证书已吊销，请重新申请";
+  if (certificate.certStatus === "disabled") return "证书已停用，请重新申请";
   if (certificate.certStatus === "rejected") return "证书申请已被拒绝，该证书不可使用";
   if (certificate.failed) return "证书状态异常，配置不可用，请联系管理员";
   if (certificate.certStatus === "issuing" || certificate.issuing) return "证书签发中，请稍后刷新查看";

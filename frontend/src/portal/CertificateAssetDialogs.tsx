@@ -545,7 +545,7 @@ export function ReissueDialog({ certificate, onClose }: { certificate: PortalCer
       {certificate && (
         <div className="space-y-4">
           {err && <Banner tone="warn">{err}</Banner>}
-          <Banner tone="neutral">证书“{certificate.name}”当前证书状态：{certificate.certStatus === "expired" ? "已过期" : certificate.certStatus === "revoked" ? "已吊销，不可重签" : "即将到期或不安全"}。重签将生成新证书，旧证书会被吊销。</Banner>
+          <Banner tone="neutral">证书“{certificate.name}”当前证书状态：{certificate.certStatus === "expired" ? "已过期" : certificate.certStatus === "revoked" ? "已吊销，可申请重签" : certificate.certStatus === "disabled" ? "已停用，可申请重签" : "即将到期或不安全"}。重签将生成新证书，旧证书会被吊销。</Banner>
           <Field label="申请理由（可选）"><Textarea value={reason} maxLength={200} rows={2} onChange={(e) => setReason(e.target.value)} /></Field>
           <RequestConfigFields config={config} setConfig={setConfig} allowedRoutes={[]} passwordMinLength={settings.password_min_length} />
         </div>

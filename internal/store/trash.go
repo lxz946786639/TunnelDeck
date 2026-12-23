@@ -13,15 +13,15 @@ import (
 )
 
 type TrashItem struct {
-	Type             string    `json:"type"`
-	ID               uuid.UUID `json:"id"`
-	Name             string    `json:"name"`
-	Username         string    `json:"username,omitempty"`
-	Owner            string    `json:"owner,omitempty"`
-	DeletedAt        time.Time `json:"deleted_at"`
-	State            string    `json:"state"`
-	CertificateState string    `json:"certificate_state,omitempty"`
-	CertificateAssetCount      int       `json:"certificate_count,omitempty"`
+	Type                  string    `json:"type"`
+	ID                    uuid.UUID `json:"id"`
+	Name                  string    `json:"name"`
+	Username              string    `json:"username,omitempty"`
+	Owner                 string    `json:"owner,omitempty"`
+	DeletedAt             time.Time `json:"deleted_at"`
+	State                 string    `json:"state"`
+	CertificateState      string    `json:"certificate_state,omitempty"`
+	CertificateAssetCount int       `json:"certificate_count,omitempty"`
 }
 
 func (s *Store) FindUserAny(ctx context.Context, id uuid.UUID) (domain.User, error) {
@@ -75,6 +75,42 @@ func (s *Store) HasActiveUserDelete(ctx context.Context, id uuid.UUID) (bool, er
 	var active bool
 	err := s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM operations WHERE type='user_delete' AND target_id=$1 AND NOT (state=ANY($2::text[])))", id, domain.OperationTerminalStates).Scan(&active)
 	return active, err
+}
+
+// HasActiveUserDisable reports whether a user_disable cleanup task is still
+// running for the account. Restore refuses while it runs so the task cannot
+// revoke certificates of an account that was just re-enabled.
+func (s *Store) HasActiveUserDisable(ctx context.Context, id uuid.UUID) (bool, error) {
+	var active bool
+	err := s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM operations WHERE type='user_disable' AND target_id=$1 AND NOT (state=ANY($2::text[])))", id, domain.OperationTerminalStates).Scan(&active)
+	return active, err
+}
+
+// ResetUserCertificatesForReissue marks every non-deleted certificate of a user
+// as disabled and clears its current CN and readiness, so the portal shows the
+// certificate as unusable and the user must request a reissue after the account
+// is restored. VPN credentials are disabled in the same step.
+func (s *Store) ResetUserCertificatesForReissue(ctx context.Context, id uuid.UUID) (int, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, "UPDATE certificates SET state='disabled', disabled_at=COALESCE(disabled_at,now()), config_ready=false, current_cn=NULL WHERE user_id=$1 AND deleted_at IS NULL", id)
+	if err != nil {
+		return 0, err
+	}
+	count, err := res.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE certificate_vpn_credentials SET enabled=false, updated_at=now() WHERE certificate_id IN (SELECT id FROM certificates WHERE user_id=$1 AND deleted_at IS NULL)", id); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return int(count), nil
 }
 
 func (s *Store) ListTrash(ctx context.Context, limit int) ([]TrashItem, error) {

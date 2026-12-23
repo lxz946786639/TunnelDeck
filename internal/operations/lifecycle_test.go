@@ -77,6 +77,14 @@ func TestLifecycleDeleteUserRequiresUserID(t *testing.T) {
 	}
 }
 
+func TestLifecycleDisableUserRequiresUserID(t *testing.T) {
+	e := &LifecycleExecutor{}
+	_, err := e.Execute(context.Background(), domain.Operation{ID: uuid.New(), Type: "user_disable"}, json.RawMessage("{}"))
+	if err == nil || !strings.Contains(err.Error(), "user_id is required") {
+		t.Fatalf("expected user_id validation error, got %v", err)
+	}
+}
+
 func TestVerifyCCDContentChecksNetworkDirectives(t *testing.T) {
 	routes := []string{"172.16.30.0/24"}
 	dns := []string{"172.16.30.1"}

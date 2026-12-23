@@ -35,8 +35,8 @@ export function CertTag({ d }: { d: PortalCertificateAsset }) {
 }
 
 export function expiryText(d: PortalCertificateAsset) {
-  if (d.certStatus === "revoked") return "已吊销，不可使用";
-  if (d.certStatus === "disabled") return "证书已停用";
+  if (d.certStatus === "revoked") return "已吊销 · 请重新申请";
+  if (d.certStatus === "disabled") return "已停用 · 请重新申请";
   if (d.certStatus === "pending") return "待审批";
   if (d.certStatus === "issuing") return "签发中";
   if (d.certStatus === "unissued") return "尚未签发";
@@ -53,9 +53,11 @@ export function certificateUnavailable(d: PortalCertificateAsset) {
   return ["revoked", "disabled", "failed", "rejected"].includes(d.certStatus);
 }
 
-/** True when the certificate may request a reissue (expired, expiring, or usable). */
+/** True when the certificate may request a reissue. A revoked or disabled
+ * certificate (for example after an account restore) must be able to request
+ * a fresh certificate as well. */
 export function certificateReissuable(d: PortalCertificateAsset) {
-  return ["valid", "expiring", "expired"].includes(d.certStatus);
+  return ["valid", "expiring", "expired", "revoked", "disabled"].includes(d.certStatus);
 }
 
 export function credentialStatusText(credential: ApiVpnCredential | null) {
@@ -214,7 +216,7 @@ export default function CertificateAssets({ id }: { id: string }) {
                 <Button
                   size="sm"
                   icon={<Pencil size={14} />}
-                  disabled={credential.locked || credential.password_status === "uninitialized"}
+                  disabled={certificateUnavailable(d) || credential.locked || credential.password_status === "uninitialized"}
                   onClick={() => setPasswordCertificateAsset(d)}
                 >
                   修改 VPN 密码
@@ -242,7 +244,7 @@ export default function CertificateAssets({ id }: { id: string }) {
                 >
                   下载配置
                 </Button>
-                <Button className="min-h-11 flex-auto" icon={<Pencil size={16} />} onClick={() => setRename(d)}>
+                <Button className="min-h-11 flex-auto" icon={<Pencil size={16} />} disabled={certificateUnavailable(d)} onClick={() => setRename(d)}>
                   改名
                 </Button>
                 {requests.some((r) => r.certificateId === d.id && (r.status === "pending" || r.displayState === "issuing")) ? (
@@ -414,7 +416,7 @@ export default function CertificateAssets({ id }: { id: string }) {
                             <Button size="sm" variant="primary" icon={<Download className="size-3.5" />} disabled={!!reason || certificateUnavailable(d)} className="min-h-11 flex-auto" onClick={() => setDownload(d)}>
                               下载配置
                             </Button>
-                            <Button size="sm" className="min-h-11 flex-auto" icon={<Pencil className="size-3.5" />} onClick={() => setRename(d)}>
+                            <Button size="sm" className="min-h-11 flex-auto" icon={<Pencil className="size-3.5" />} disabled={certificateUnavailable(d)} onClick={() => setRename(d)}>
                               改名
                             </Button>
                             <Button

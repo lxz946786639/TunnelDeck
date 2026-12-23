@@ -1,0 +1,135 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import Users from "./Users";
+import { RouterProvider } from "../../lib/router";
+
+const mocks = vi.hoisted(() => ({
+  users: [] as Array<Record<string, unknown>>,
+  certificates: [] as Array<Record<string, unknown>>,
+  refresh: vi.fn(),
+  openOp: vi.fn(),
+  upsertOperation: vi.fn(),
+  setCenterOpen: vi.fn(),
+  disableUser: vi.fn(),
+  updateUser: vi.fn(),
+  deleteUser: vi.fn(),
+}));
+
+vi.mock("../../api/admin", () => ({
+  createUser: vi.fn(),
+  deleteUser: mocks.deleteUser,
+  disableUser: mocks.disableUser,
+  updateUser: mocks.updateUser,
+  restoreUser: vi.fn(),
+  resetUserPassword: vi.fn(),
+  getSystemSettings: vi.fn(() => Promise.resolve({ settings: null })),
+  listUsers: vi.fn(),
+  listCertificateAssets: vi.fn(),
+}));
+
+vi.mock("../Inventory", () => ({
+  useInventory: () => ({ users: mocks.users, certificates: mocks.certificates, refresh: mocks.refresh }),
+  Filter: () => null,
+  Status: () => null,
+}));
+
+vi.mock("../../state/ops", () => ({
+  useOps: () => ({
+    openOp: mocks.openOp,
+    upsertOperation: mocks.upsertOperation,
+    setCenterOpen: mocks.setCenterOpen,
+  }),
+}));
+
+const admin = {
+  id: "u-admin",
+  login: "admin",
+  displayName: "管理员",
+  role: "admin",
+  accountType: "long",
+  status: "active",
+  createdAt: "2026-01-01T00:00:00Z",
+  note: "",
+  deletePending: false,
+};
+const normal = {
+  id: "u-user",
+  login: "zhang.san",
+  displayName: "张三",
+  role: "user",
+  accountType: "long",
+  status: "active",
+  createdAt: "2026-01-01T00:00:00Z",
+  note: "备注甲",
+  deletePending: false,
+};
+
+beforeEach(() => {
+  window.history.replaceState(null, "", window.location.pathname);
+  mocks.users = [admin, normal];
+  mocks.certificates = [];
+  mocks.refresh.mockReset().mockResolvedValue(undefined);
+  mocks.openOp.mockReset();
+  mocks.upsertOperation.mockReset();
+  mocks.setCenterOpen.mockReset();
+  mocks.disableUser.mockReset().mockResolvedValue({ ok: true, state: "disabled", operation_id: "op-1" });
+  mocks.updateUser.mockReset().mockResolvedValue({ user: {} });
+});
+
+describe("Users admin protection", () => {
+  it("hides disable and delete actions for admin accounts", () => {
+    render(
+      <RouterProvider>
+        <Users />
+      </RouterProvider>,
+    );
+    expect(screen.getByText("管理员不可停用或删除")).toBeInTheDocument();
+    const adminRow = screen.getByText("admin").closest("tr")!;
+    const adminButtons = Array.from(adminRow.querySelectorAll("button")).map((b) => b.textContent ?? "");
+    expect(adminButtons.some((t) => t.includes("停用") && !t.includes("不可停用"))).toBe(false);
+    expect(adminButtons.some((t) => t.includes("删除"))).toBe(false);
+    expect(screen.getByRole("button", { name: "停用" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "删除" })).toBeInTheDocument();
+  });
+
+  it("saves edited profile via updateUser with only name and note", async () => {
+    render(
+      <RouterProvider>
+        <Users />
+      </RouterProvider>,
+    );
+    fireEvent.click(screen.getByRole("row", { name: /zhang\.san/ }));
+    await screen.findByText("账号详情 · zhang.san");
+    fireEvent.click(screen.getByRole("button", { name: "编辑资料" }));
+    const nameInput = await screen.findByDisplayValue("张三");
+    fireEvent.change(nameInput, { target: { value: "李四" } });
+    const noteInput = screen.getByDisplayValue("备注甲");
+    fireEvent.change(noteInput, { target: { value: "备注乙" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(mocks.updateUser).toHaveBeenCalledWith("u-user", { display_name: "李四", note: "备注乙" }),
+    );
+  });
+
+  it("opens the task center with the disable operation after disabling", async () => {
+    render(
+      <RouterProvider>
+        <Users />
+      </RouterProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "停用" }));
+    const dialog = await screen.findByRole("dialog");
+    const ack = dialog.querySelector('input[type="checkbox"]');
+    expect(ack).not.toBeNull();
+    fireEvent.click(ack!);
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认停用" }));
+    await waitFor(() => expect(mocks.disableUser).toHaveBeenCalledWith("u-user"));
+    await waitFor(() =>
+      expect(mocks.upsertOperation).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "op-1", title: "停用账号", category: "账号" }),
+      ),
+    );
+    expect(mocks.openOp).toHaveBeenCalledWith("op-1");
+    expect(mocks.setCenterOpen).toHaveBeenCalledWith(true);
+  });
+});
