@@ -812,7 +812,7 @@ export default function ServiceConfig() {
                 </div>
               </div>
               <div className="text-xs text-ink-2">
-                导入后新签发证书将默认推送这些网段；默认 DNS 与批准范围请到"网络管理"页填入并保存。
+                导入后新签发证书将默认推送这些网段；默认 DNS 可在"网络管理"页一键获取填入。
               </div>
             </>
           )}

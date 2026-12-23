@@ -26,10 +26,9 @@ import {
   probeHostNat,
   applyHostNat,
   applyNetworkDefaults,
-  discoverNetwork,
   runNetworkDiscover,
 } from "../../api/admin";
-import type { ApiNetworkDefaults, ApiPoolUsage, ApiHostProbeResult } from "../../api/types";
+import type { ApiNetworkDefaults, ApiPoolUsage, ApiServerRoute } from "../../api/types";
 import type { ApiNatStatus } from "../../api/admin";
 
 const blankDefaults = (): ApiNetworkDefaults => ({
@@ -70,9 +69,33 @@ function cidrList(value: string): string[] {
     .filter(Boolean);
 }
 
+// bitsOfMask converts a dotted-decimal mask to its prefix length for display;
+// unknown masks fall back to 32 so the CIDR label never renders garbage.
+function bitsOfMask(mask: string): number {
+  const parts = mask.split(".").map((part) => Number(part));
+  if (parts.length !== 4 || parts.some((part) => Number.isNaN(part) || part < 0 || part > 255)) {
+    return 32;
+  }
+  let bits = 0;
+  for (const part of parts) {
+    let value = part;
+    while (value > 0) {
+      bits += value & 1;
+      value >>= 1;
+    }
+  }
+  return bits;
+}
+
+function routeCidr(route: ApiServerRoute): string {
+  const bits = route.mask === "255.255.255.255" ? 32 : bitsOfMask(route.mask);
+  return route.network + "/" + bits;
+}
+
 export default function Network() {
   const { refresh } = useOps();
-  const { refreshDefaults, defaultsError } = useConfig();
+  const { refreshDefaults, defaultsError, serverRoutes, serverRoutesLoading, serverRoutesError, refreshServerRoutes } =
+    useConfig();
   const toast = useToast();
   const [defaults, setDefaults] = useState<ApiNetworkDefaults>(blankDefaults());
   const [savedDefaults, setSavedDefaults] = useState<ApiNetworkDefaults>(blankDefaults());
@@ -82,9 +105,8 @@ export default function Network() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [applyOpen, setApplyOpen] = useState(false);
-  const [probe, setProbe] = useState<ApiHostProbeResult | null>(null);
-  const [probeBusy, setProbeBusy] = useState(false);
-  const [probeError, setProbeError] = useState("");
+  const [dnsBusy, setDnsBusy] = useState(false);
+  const [dnsError, setDnsError] = useState("");
   const [natBusy, setNatBusy] = useState(false);
   const [natError, setNatError] = useState("");
   const [natApplyOpen, setNatApplyOpen] = useState(false);
@@ -118,7 +140,6 @@ export default function Network() {
   useRefreshOnOpsComplete(() => load());
   useEffect(() => {
     void load();
-    void loadProbe();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -126,7 +147,14 @@ export default function Network() {
     setBusy(true);
     setError("");
     try {
-      await saveNetworkDefaults(defaults);
+      // 批准范围只保留路由表中仍存在的网段，避免残留已删除的手填旧值。
+      const payload: ApiNetworkDefaults = {
+        ...defaults,
+        allowed_routes: defaults.allowed_routes.filter((cidr) =>
+          serverRoutes.some((route) => routeCidr(route) === cidr),
+        ),
+      };
+      await saveNetworkDefaults(payload);
       await refreshDefaults();
       toast({
         tone: "ok",
@@ -192,35 +220,31 @@ export default function Network() {
     }
   };
 
-  const loadProbe = async () => {
-    try {
-      const result = await discoverNetwork();
-      setProbe(result?.probe ?? null);
-    } catch (cause) {
-      setProbe(null);
-      setProbeError(requestFailureMessage(cause, "历史网络探测结果读取失败"));
-    }
-  };
-
-  const runProbe = async () => {
-    setProbeBusy(true);
-    setProbeError("");
+  const fillDnsFromProbe = async () => {
+    setDnsBusy(true);
+    setDnsError("");
     try {
       const result = await runNetworkDiscover();
-      setProbe(result?.probe ?? null);
+      const dns = result?.probe?.dns ?? [];
+      if (!dns.length) {
+        setDnsError("未采集到 DNS，请检查宿主网络后重试。");
+        return;
+      }
+      const merged = [...defaults.dns_servers];
+      for (const item of dns) {
+        if (item && !merged.includes(item)) merged.push(item);
+      }
+      setDefaults({ ...defaults, dns_servers: merged });
+      toast({
+        tone: "ok",
+        title: "DNS 已获取",
+        desc: "已把采集到的 DNS 填入默认 DNS，保存默认值后生效。",
+      });
     } catch (cause) {
-      setProbeError(requestFailureMessage(cause, "宿主网络探测执行失败"));
+      setDnsError(requestFailureMessage(cause, "宿主网络探测执行失败"));
     } finally {
-      setProbeBusy(false);
+      setDnsBusy(false);
     }
-  };
-
-  const mergeUnique = (current: string[], incoming: string[]): string[] => {
-    const merged = [...current];
-    for (const item of incoming) {
-      if (item && !merged.includes(item)) merged.push(item);
-    }
-    return merged;
   };
 
   return (
@@ -231,8 +255,8 @@ export default function Network() {
       />
       {error && <Banner tone="bad">{error}</Banner>}
       {!error && defaultsError && <Banner tone="bad">{defaultsError}</Banner>}
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
+      <div>
+        <Card>
           <CardHeader
             title="默认路由与 DNS"
             desc="签发时“继承服务端默认”的来源；修改默认值不会回写已签发证书。"
@@ -254,20 +278,63 @@ export default function Network() {
             </Field>
             <Field label="默认 DNS（每行一个）">
               <textarea
+                aria-label="默认 DNS（每行一个）"
                 className="min-h-16 w-full rounded-md border border-line-strong bg-surface px-2.5 py-2 font-mono text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
                 value={defaults.dns_servers.join("\n")}
                 onChange={(e) => setDefaults({ ...defaults, dns_servers: cidrList(e.target.value) })}
               />
+              <div className="mt-1">
+                <Button
+                  size="sm"
+                  icon={<Radar size={14} />}
+                  loading={dnsBusy}
+                  onClick={() => void fillDnsFromProbe()}
+                >
+                  自动获取并填入DNS
+                </Button>
+                {dnsError && <p className="mt-1 text-xs text-bad">{dnsError}</p>}
+              </div>
             </Field>
             <Field
-              label="批准路由范围（每行一个）"
-              hint="留空表示不限制；配置后证书级策略只允许选择此范围内的网段"
+              label="批准路由范围"
+              hint="批准范围来自“服务配置 → 路由信息”；勾选的网段将作为批准范围保存，配置后证书级策略只允许选择此范围内的网段"
             >
-              <textarea
-                className="min-h-24 w-full rounded-md border border-line-strong bg-surface px-2.5 py-2 font-mono text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
-                value={defaults.allowed_routes.join("\n")}
-                onChange={(e) => setDefaults({ ...defaults, allowed_routes: cidrList(e.target.value) })}
-              />
+              <div className="max-h-48 space-y-1 overflow-auto rounded-md border border-line-strong bg-surface px-2.5 py-2">
+                {serverRoutesLoading ? (
+                  <div className="text-sm text-ink-2">路由信息读取中…</div>
+                ) : serverRoutesError ? (
+                  <div className="flex flex-wrap items-center gap-2 text-sm text-bad">
+                    <span>{serverRoutesError}</span>
+                    <Button size="sm" variant="ghost" onClick={() => void refreshServerRoutes()}>
+                      重试
+                    </Button>
+                  </div>
+                ) : serverRoutes.length === 0 ? (
+                  <div className="text-sm text-ink-2">
+                    路由表为空，请先到“服务配置”页的路由信息中添加或导入路由。
+                  </div>
+                ) : (
+                  serverRoutes.map((route) => {
+                    const cidr = routeCidr(route);
+                    const checked = defaults.allowed_routes.includes(cidr);
+                    return (
+                      <Checkbox
+                        key={route.id}
+                        checked={checked}
+                        onChange={(v) =>
+                          setDefaults({
+                            ...defaults,
+                            allowed_routes: checked
+                              ? defaults.allowed_routes.filter((item) => item !== cidr)
+                              : [...defaults.allowed_routes, cidr],
+                          })
+                        }
+                        label={<span className="font-mono text-sm">{cidr}</span>}
+                      />
+                    );
+                  })
+                )}
+              </div>
             </Field>
             <Field label="批准 DNS 范围（每行一个）" hint="留空表示不限制；配置后严格校验 DNS 是否在此范围内">
               <textarea
@@ -278,61 +345,7 @@ export default function Network() {
             </Field>
           </div>
         </Card>
-        <Card className="self-start lg:col-span-1">
-          <CardHeader
-            title="发现 DNS / 批准范围"
-            desc="读取服务配置页的一次性采集结果缓存；发现运行入口已迁移到服务配置页。"
-            extra={
-              <Button
-                size="sm"
-                icon={<Radar size={14} />}
-                loading={probeBusy}
-                onClick={() => void runProbe()}
-              >
-                刷新采集结果
-              </Button>
-            }
-          />
-          <div className="space-y-3 px-4 py-4">
-            {probeError && <Banner tone="bad">{probeError}</Banner>}
-            {!probeError && !probe && (
-              <div className="text-sm text-ink-2">
-                尚无采集缓存。请先到“服务配置”页运行自动发现，再回到本页填入默认 DNS 或批准路由范围。
-              </div>
-            )}
-            {probe && probe.exists && (
-              <>
-                <div className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
-                  <Tag tone={probe.fresh ? "ok" : "warn"}>
-                    {probe.fresh ? "采集结果新鲜" : "采集结果较旧"}
-                  </Tag>
-                  {probe.collected_at && <span>采集时间：{fmtDateTime(probe.collected_at)}</span>}
-                  <span>路由 {probe.routes.length} 条 · DNS {probe.dns.length} 个</span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    disabled={!probe.dns.length}
-                    onClick={() => setDefaults({ ...defaults, dns_servers: mergeUnique(defaults.dns_servers, probe.dns) })}
-                  >
-                    填入默认 DNS
-                  </Button>
-                  <Button
-                    size="sm"
-                    disabled={!probe.routes.length}
-                    onClick={() => setDefaults({ ...defaults, allowed_routes: mergeUnique(defaults.allowed_routes, probe.routes) })}
-                  >
-                    填入批准路由范围
-                  </Button>
-                </div>
-                <div className="text-xs text-ink-2">填入仅更新左侧表单，不会自动保存或下发。</div>
-              </>
-            )}
-            {probe && !probe.exists && (
-              <div className="text-sm text-ink-2">暂无采集缓存，请到“服务配置”页运行自动发现。</div>
-            )}
-          </div>
-        </Card>      </div>
+      </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
           <CardHeader

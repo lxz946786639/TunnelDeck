@@ -11,10 +11,14 @@ const mocks = vi.hoisted(() => ({
   probeHostNat: vi.fn(),
   applyHostNat: vi.fn(),
   applyNetworkDefaults: vi.fn(),
-  discoverNetwork: vi.fn(),
   runNetworkDiscover: vi.fn(),
   refreshDefaults: vi.fn(),
   refresh: vi.fn(),
+  configState: {
+    serverRoutes: [] as { id: string; network: string; mask: string }[],
+    serverRoutesLoading: false,
+    serverRoutesError: "",
+  },
 }));
 
 vi.mock("../../api/admin", () => ({
@@ -25,7 +29,6 @@ vi.mock("../../api/admin", () => ({
   probeHostNat: mocks.probeHostNat,
   applyHostNat: mocks.applyHostNat,
   applyNetworkDefaults: mocks.applyNetworkDefaults,
-  discoverNetwork: mocks.discoverNetwork,
   runNetworkDiscover: mocks.runNetworkDiscover,
 }));
 
@@ -41,14 +44,20 @@ vi.mock("../ConfigStore", () => ({
     defaults: null,
     defaultsError: "",
     refreshDefaults: mocks.refreshDefaults,
-    serverRoutes: [],
-    serverRoutesLoading: false,
-    serverRoutesError: "",
+    serverRoutes: mocks.configState.serverRoutes,
+    serverRoutesLoading: mocks.configState.serverRoutesLoading,
+    serverRoutesError: mocks.configState.serverRoutesError,
     refreshServerRoutes: vi.fn(),
   }),
 }));
 
-function setup(probe: unknown) {
+const routeA = { id: "route-a", network: "172.16.20.0", mask: "255.255.255.0" };
+const routeB = { id: "route-b", network: "192.168.122.0", mask: "255.255.255.0" };
+
+function setup(overrides: { probe?: unknown; routes?: typeof mocks.configState.serverRoutes } = {}) {
+  mocks.configState.serverRoutes = overrides.routes ?? [];
+  mocks.configState.serverRoutesLoading = false;
+  mocks.configState.serverRoutesError = "";
   mocks.getNetworkDefaults.mockResolvedValue({
     defaults: {
       mode: "split_tunnel",
@@ -77,8 +86,7 @@ function setup(probe: unknown) {
       actual: { exists: false, stale: true, forward_enabled: false, chain: "", probed_at: "" },
     },
   });
-  mocks.discoverNetwork.mockResolvedValue({ probe });
-  mocks.runNetworkDiscover.mockResolvedValue({ probe });
+  mocks.runNetworkDiscover.mockResolvedValue({ probe: overrides.probe });
   mocks.saveNetworkDefaults.mockResolvedValue({ ok: true });
   render(
     <ToastProvider>
@@ -92,43 +100,78 @@ describe("Network page", () => {
     vi.clearAllMocks();
   });
 
-  it("retires the default push route field", async () => {
-    setup(null);
+  it("shows the approved route scope as a checklist of server routes", async () => {
+    setup({
+      routes: [routeA, routeB],
+    });
     expect(await screen.findByText("默认路由与 DNS")).toBeInTheDocument();
+    expect(screen.getByText("批准路由范围")).toBeInTheDocument();
+    expect(screen.getByText("172.16.20.0/24")).toBeInTheDocument();
+    expect(screen.getByText("192.168.122.0/24")).toBeInTheDocument();
+    // 默认推送路由字段已退役；发现 DNS / 批准范围卡片已移除
     expect(screen.queryByText("默认推送路由（IPv4 CIDR，每行一个）")).not.toBeInTheDocument();
     expect(screen.queryByText("填入默认推送路由")).not.toBeInTheDocument();
-    expect(screen.getByText("默认 DNS（每行一个）")).toBeInTheDocument();
-    expect(screen.getByText("批准路由范围（每行一个）")).toBeInTheDocument();
+    expect(screen.queryByText("发现 DNS / 批准范围")).not.toBeInTheDocument();
+    expect(screen.queryByText("填入批准路由范围")).not.toBeInTheDocument();
   });
 
-  it("shows the compact discovery card and fills defaults from a cached probe", async () => {
+  it("saves only the checked server routes as the approved route scope", async () => {
     setup({
-      exists: true,
-      routes: ["172.16.20.0/24"],
-      dns: ["114.114.114.114"],
-      collected_at: "2026-12-15T14:59:34Z",
-      fresh: true,
+      routes: [routeA, routeB],
     });
-    expect(await screen.findByText("发现 DNS / 批准范围")).toBeInTheDocument();
-    expect(screen.getByText("填入默认 DNS")).toBeInTheDocument();
-    expect(screen.getByText("填入批准路由范围")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "填入默认 DNS" }));
-    fireEvent.click(screen.getByRole("button", { name: "填入批准路由范围" }));
+    expect(await screen.findByText("默认路由与 DNS")).toBeInTheDocument();
+    const checkboxes = await screen.findAllByRole("checkbox");
+    fireEvent.click(checkboxes[0]);
+    fireEvent.click(screen.getByRole("button", { name: "保存默认值" }));
+    await waitFor(() => expect(mocks.saveNetworkDefaults).toHaveBeenCalled());
+    const saved = mocks.saveNetworkDefaults.mock.calls[0][0] as {
+      allowed_routes: string[];
+    };
+    expect(saved.allowed_routes).toEqual(["172.16.20.0/24"]);
+  });
+
+  it("fills the default DNS from a live host probe", async () => {
+    setup({
+      probe: {
+        exists: true,
+        routes: [],
+        dns: ["223.5.5.5", "114.114.114.114"],
+        collected_at: "2026-12-23T00:00:00Z",
+        fresh: true,
+      },
+    });
+    expect(await screen.findByText("默认路由与 DNS")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "自动获取并填入DNS" }));
+    await waitFor(() => expect(mocks.runNetworkDiscover).toHaveBeenCalled());
+    const textarea = (await screen.findByLabelText("默认 DNS（每行一个）")) as HTMLTextAreaElement;
+    await waitFor(() => expect(textarea.value).toContain("223.5.5.5"));
+    await waitFor(() => expect(textarea.value).toContain("114.114.114.114"));
     fireEvent.click(screen.getByRole("button", { name: "保存默认值" }));
     await waitFor(() => expect(mocks.saveNetworkDefaults).toHaveBeenCalled());
     const saved = mocks.saveNetworkDefaults.mock.calls[0][0] as {
       dns_servers: string[];
-      allowed_routes: string[];
     };
+    expect(saved.dns_servers).toContain("223.5.5.5");
     expect(saved.dns_servers).toContain("114.114.114.114");
-    expect(saved.allowed_routes).toContain("172.16.20.0/24");
   });
 
-  it("guides to the service configuration page when no cache exists", async () => {
-    setup({ exists: false, routes: [], dns: [], fresh: false });
-    expect(await screen.findByText("发现 DNS / 批准范围")).toBeInTheDocument();
-    expect(
-      screen.getByText(/暂无采集缓存，请到“服务配置”页运行自动发现/),
-    ).toBeInTheDocument();
+  it("warns when the probe returns no DNS", async () => {
+    setup({
+      probe: {
+        exists: true,
+        routes: [],
+        dns: [],
+        collected_at: "2026-12-23T00:00:00Z",
+        fresh: true,
+      },
+    });
+    expect(await screen.findByText("默认路由与 DNS")).toBeInTheDocument();
+    const textarea = screen.getByLabelText("默认 DNS（每行一个）") as HTMLTextAreaElement;
+    fireEvent.click(screen.getByRole("button", { name: "自动获取并填入DNS" }));
+    await waitFor(() => expect(mocks.runNetworkDiscover).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.getByText("未采集到 DNS，请检查宿主网络后重试。")).toBeInTheDocument(),
+    );
+    expect(textarea.value).toBe("114.114.114.114");
   });
 });
