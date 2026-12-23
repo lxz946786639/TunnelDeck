@@ -10,6 +10,10 @@ export type Draft = {
   reason: string;
 };
 
+export function accountTypeLabel(accountType: Session["accountType"]) {
+  return accountType === "temp" ? "临时账号" : "长期账号";
+}
+
 export function myProfile(session: Session) {
   return {
     login: session.login,
