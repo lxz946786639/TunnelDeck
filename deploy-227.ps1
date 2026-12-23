@@ -224,7 +224,7 @@ set -euo pipefail
 cd $RemoteDir
 export TUNNELDECK_DOCKER_GID=`$(stat -c '%g' /var/run/docker.sock)
 export DOCKER_BUILDKIT=1
-docker compose -f $ComposeFile build $ApiService tunneldeck-agent
+docker compose -f $ComposeFile build $ApiService tunneldeck-agent tunneldeck-openvpn
 "@
 $buildScriptPath = Join-Path $repoRoot ".build\remote-build-$stamp.sh"
 Write-LfScript $buildScript $buildScriptPath
@@ -323,7 +323,7 @@ while ((Get-Date) -lt $restartDeadline) {
     }
     if ($restartStatus -match "__RESTART_FAILED__") {
         Invoke-Remote 'rm -f /tmp/remote-restart.sh /tmp/remote-restart.log /tmp/remote-restart.done /tmp/remote-restart.pid' | Out-Null
-        throw "remote service restart failed: $(restartStatus -join [Environment]::NewLine)"
+        throw "remote service restart failed: $($restartStatus -join [Environment]::NewLine)"
     }
 }
 if (-not $restartOutput) { throw "remote service restart timed out; inspect /tmp/remote-restart.log on 227" }
