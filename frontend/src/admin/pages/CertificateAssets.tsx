@@ -14,6 +14,7 @@ import {
   SearchInput,
   Select,
   Tabs,
+  Textarea,
   Tooltip,
 } from "../../ds/primitives";
 import { Banner, EmptyState } from "../../ds/feedback";
@@ -43,6 +44,8 @@ import {
   unlockCertificateVpnCredential,
 } from "../../api/admin";
 import type { ApiCertificateRequest, ApiPolicyRevision, ApiVpnCredential } from "../../api/types";
+import { CertificateTimelineCard } from "../../components/CertificateTimeline";
+import { getCertificateAssetTimeline } from "../../api/admin";
 import { useConfig } from "../ConfigStore";
 import { useSystemSettings } from "../../state/systemSettings";
 import { PolicyEditor, PolicyFacts, Prechecks } from "../PolicyForm";
@@ -158,6 +161,7 @@ export default function CertificateAssets() {
     fixed_ip: string;
     draft: PolicyDraft;
     coverageExceptionNote: string;
+    reviewNote: string;
   }>();
   const [error, setError] = useState("");
   const [confirmRevoke, setConfirmRevoke] = useState<Asset>();
@@ -507,10 +511,6 @@ export default function CertificateAssets() {
     (reviewCoverage.status === "invalid" ||
       ((reviewCoverage.status === "partial" || reviewCoverage.status === "uncovered") && !reviewConfig.coverageExceptionNote.trim()));
   const openReview = async (r: ApiCertificateRequest, action: "approve" | "reject") => {
-    if (action === "reject") {
-      void doReview(r, "reject");
-      return;
-    }
     const rawPolicy = (r.policy ?? {}) as Record<string, unknown>;
     const resolvedForDraft: Resolved | null =
       rawPolicy.mode === "full_tunnel" || rawPolicy.mode === "split_tunnel"
@@ -541,6 +541,7 @@ export default function CertificateAssets() {
       fixed_ip: r.fixed_ip || "",
       draft,
       coverageExceptionNote: r.coverage_exception_note || "",
+      reviewNote: "",
     });
     setReviewTarget({ request: r, action });
     setReviewActiveRevision(null);
@@ -558,22 +559,30 @@ export default function CertificateAssets() {
   };
 
   const submitReview = () => {
-    if (!reviewTarget || !reviewConfig || !reviewResolved) return;
-    const policy = {
-      mode: reviewResolved.mode,
-      route_cidrs: reviewResolved.mode === "full_tunnel" ? [] : normalizeRoutes(reviewResolved.routes),
-      dns_servers: normalizeRoutes(reviewResolved.dns),
-      bypass_dhcp: reviewResolved.dhcp,
-      inherited: reviewResolved.inherited,
-    };
+    if (!reviewTarget || !reviewConfig) return;
+    if (reviewTarget.action === "approve" && !reviewResolved) return;
+    const policy = reviewTarget.action === "approve" && reviewResolved
+      ? {
+          mode: reviewResolved.mode,
+          route_cidrs: reviewResolved.mode === "full_tunnel" ? [] : normalizeRoutes(reviewResolved.routes),
+          dns_servers: normalizeRoutes(reviewResolved.dns),
+          bypass_dhcp: reviewResolved.dhcp,
+          inherited: reviewResolved.inherited,
+        }
+      : undefined;
     void doReview(reviewTarget.request, reviewTarget.action, {
-      certificate_name: reviewConfig.certificate_name,
-      platform: reviewConfig.platform,
-      reason: reviewConfig.reason,
-      validity_days: reviewConfig.validity_days,
-      fixed_ip: reviewConfig.fixed_ip,
-      policy,
-      coverage_exception_note: reviewConfig.coverageExceptionNote,
+      review_note: reviewConfig.reviewNote,
+      ...(policy
+        ? {
+            certificate_name: reviewConfig.certificate_name,
+            platform: reviewConfig.platform,
+            reason: reviewConfig.reason,
+            validity_days: reviewConfig.validity_days,
+            fixed_ip: reviewConfig.fixed_ip,
+            policy,
+            coverage_exception_note: reviewConfig.coverageExceptionNote,
+          }
+        : {}),
     });
   };
 
@@ -588,6 +597,8 @@ export default function CertificateAssets() {
         } else if (result.issue_error) {
           setError("申请已通过，但自动签发任务创建失败：" + result.issue_error + "。可在证书列表手动签发。");
         }
+      } else {
+        setNotice("申请已拒绝，审批信息已记录在证书时间线中。");
       }
       setReviewTarget(undefined);
       await loadRequests();
@@ -608,12 +619,18 @@ export default function CertificateAssets() {
   const pendingRequests = requests.filter((r) => r.state === "pending");
   const reviewStates = useMemo(() => {
     const map = new Map<string, "pending" | "rejected">();
+    const assetById = new Map(certificates.map((d) => [d.id, d]));
     for (const r of requests) {
       if (!r.certificate_id || (r.state !== "pending" && r.state !== "rejected")) continue;
-      map.set(r.certificate_id, r.state as "pending" | "rejected");
+      // 证书当前已有可用版本（重签/签发成功后恢复 active）时，历史申请状态不再反映证书现状：
+      // 不显示「已拒绝签发」标签，也不显示重新签发按钮。
+      const asset = assetById.get(r.certificate_id);
+      if (asset && asset.certStatus !== "rejected" && asset.certStatus !== "unissued" && asset.certStatus !== "disabled") continue;
+      // rejected 优先：同一证书先有 rejected 申请时，pending 不覆盖（与 reviewStateOf 行为一致）。
+      if (map.get(r.certificate_id) !== "rejected") map.set(r.certificate_id, r.state as "pending" | "rejected");
     }
     return map;
-  }, [requests]);
+  }, [requests, certificates]);
   const reviewStateOf = (d: Asset) => reviewStates.get(d.id);
 
   return (
@@ -733,10 +750,18 @@ export default function CertificateAssets() {
                 title: "操作",
                 render: (d) => (
                   <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                    {reviewStateOf(d) ? (
-                      <Button size="sm" variant="danger-outline" icon={<Trash2 size={13} />} disabled={busy || !canDelete(d)} onClick={() => setConfirmDelete(d)}>
-                        删除
+                    {/* 已拒绝签发：管理端主动重新签发，不依赖关联申请状态（历史申请残留时按钮不消失） */}
+                    {reviewStateOf(d) === "rejected" && (
+                      <Button size="sm" variant="primary" icon={<Plus size={13} />} onClick={() => setIssue({ kind: "existing", certificateId: d.id })}>
+                        重新签发
                       </Button>
+                    )}
+                    {reviewStateOf(d) ? (
+                      <>
+                        <Button size="sm" variant="danger-outline" icon={<Trash2 size={13} />} disabled={busy || !canDelete(d)} onClick={() => setConfirmDelete(d)}>
+                          删除
+                        </Button>
+                      </>
                     ) : (
                       <>
                     {/* 已吊销证书只保留重新签发与删除；配置下载与策略调整对死证书无意义。 */}
@@ -822,6 +847,18 @@ export default function CertificateAssets() {
                 },
               },
               { key: "at", title: "提交时间", sortValue: (r) => r.created_at, render: (r) => fmtDateTime(r.created_at) },
+              {
+                key: "review_note",
+                title: "审批信息",
+                render: (r) =>
+                  r.review_note ? (
+                    <Tooltip content={r.review_note}>
+                      <span className="block max-w-48 truncate">{r.review_note}</span>
+                    </Tooltip>
+                  ) : (
+                    "—"
+                  ),
+              },
               {
                 key: "actions",
                 title: "操作",
@@ -950,10 +987,18 @@ export default function CertificateAssets() {
             )}
           </div>
           <div className="mt-6 flex flex-wrap gap-2 border-t border-line pt-4">
-            {reviewStateOf(detail) ? (
-              <Button variant="danger-outline" icon={<Trash2 size={14} />} disabled={busy || !canDelete(detail)} onClick={() => setConfirmDelete(detail)}>
-                删除证书
+            <CertificateTimelineCard load={(signal) => getCertificateAssetTimeline(detail.id, signal)} label="生命周期时间线" />
+            {reviewStateOf(detail) === "rejected" && (
+              <Button variant="primary" icon={<Plus size={14} />} onClick={() => setIssue({ kind: "existing", certificateId: detail.id })}>
+                重新签发
               </Button>
+            )}
+            {reviewStateOf(detail) ? (
+              <>
+                <Button variant="danger-outline" icon={<Trash2 size={14} />} disabled={busy || !canDelete(detail)} onClick={() => setConfirmDelete(detail)}>
+                  删除证书
+                </Button>
+              </>
             ) : (
               <>
                 {detail.certStatus !== "revoked" && (
@@ -1055,88 +1100,136 @@ export default function CertificateAssets() {
       )}
       <Modal
         open={!!reviewTarget}
-        title={reviewTarget?.action === "approve" ? "审批证书申请 · " + reviewTarget.request.certificate_name : "拒绝证书申请"}
+        title={reviewTarget?.action === "approve" ? "审批证书申请 · " + reviewTarget.request.certificate_name : "拒绝证书申请 · " + (reviewTarget?.request.certificate_name ?? "")}
         width={680}
         onClose={() => setReviewTarget(undefined)}
         footer={
           <>
             <Button onClick={() => setReviewTarget(undefined)}>取消</Button>
             <Button
-              variant="primary"
+              variant={reviewTarget?.action === "reject" ? "danger" : "primary"}
               loading={busy}
-              disabled={!reviewConfig || reviewConfig.certificate_name.trim().length < 2 || !Number.isInteger(reviewConfig.validity_days) || reviewConfig.validity_days < 1 || reviewConfig.validity_days > 3650 || reviewPolicyBlocked || reviewCoverageBlocked}
+              disabled={
+                !reviewConfig ||
+                reviewConfig.reviewNote.trim().length === 0 ||
+                (reviewTarget?.action === "approve" &&
+                  (reviewConfig.certificate_name.trim().length < 2 ||
+                    !Number.isInteger(reviewConfig.validity_days) ||
+                    reviewConfig.validity_days < 1 ||
+                    reviewConfig.validity_days > 3650 ||
+                    reviewPolicyBlocked ||
+                    reviewCoverageBlocked))
+              }
               onClick={submitReview}
             >
-              确认审批
+              {reviewTarget?.action === "reject" ? "确认拒绝" : "确认审批"}
             </Button>
           </>
         }
       >
         {reviewTarget && reviewConfig && (
           <div className="space-y-4">
-            <Banner tone="neutral">审批可修改以下全部配置项；密码配置在申请提交时冻结，管理员无法查看或修改密码内容。</Banner>
-            <div className="rounded-md border border-line bg-subtle px-3 py-2 text-sm">
-              <p className="font-medium">密码配置（只读）</p>
-              <p>方式：{reviewTarget.request.vpn_credential_mode === "manual" ? "用户手动设置" : "系统自动生成"}</p>
-              <p className="mt-1 text-xs text-ink-3">密码内容不可修改；自动密码在签发成功后由用户门户一次性展示。</p>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="证书名称" required>
-                <Input value={reviewConfig.certificate_name} onChange={(e) => setReviewConfig({ ...reviewConfig, certificate_name: e.target.value })} />
-              </Field>
-              <Field label="平台">
-                <Select value={reviewConfig.platform} onChange={(e) => setReviewConfig({ ...reviewConfig, platform: e.target.value })}>
-                  {platforms.map((p) => <option key={p} value={p}>{p}</option>)}
-                </Select>
-              </Field>
-              <Field label="有效期（天）" required hint="1–3650 天">
-                <Input type="number" min={1} max={3650} value={reviewConfig.validity_days} onChange={(e) => setReviewConfig({ ...reviewConfig, validity_days: Number(e.target.value) })} />
-              </Field>
-              <Field label="固定 VPN IP（可选）">
-                <Input value={reviewConfig.fixed_ip} onChange={(e) => setReviewConfig({ ...reviewConfig, fixed_ip: e.target.value })} placeholder="留空为动态分配" />
-              </Field>
-            </div>
-            <Field label="申请理由">
-              <Input value={reviewConfig.reason} onChange={(e) => setReviewConfig({ ...reviewConfig, reason: e.target.value })} />
-            </Field>
-            <div className="space-y-3 rounded-md border border-line bg-subtle px-3 py-3">
-              <p className="text-sm font-medium">申请要求核对</p>
-              <div className="grid gap-2 text-xs text-ink-2 sm:grid-cols-2">
-                <p>原始固定 VPN IP：{reviewTarget.request.requested_fixed_ip || "动态分配"}</p>
-                <p>审批固定 VPN IP：{reviewConfig.fixed_ip || "动态分配"}</p>
-                <p className="sm:col-span-2">原始访问网段：{(reviewTarget.request.requested_route_cidrs ?? []).join("、") || "未填写"}</p>
-              </div>
-              <p className="text-xs text-ink-3">固定 VPN IP 是隧道地址，不参与访问网段覆盖判断；原始要求始终保留，审批修改不会覆盖它。</p>
-              {reviewCoverage && reviewCoverage.items.length > 0 && (
-                <div className="space-y-1">
-                  {(reviewCoverage.status === "covered"
-                      ? ["当前审批策略已覆盖申请网段，无需重复添加"]
-                      : [reviewCoverage.status === "invalid" ? "申请访问网段存在格式或范围错误，请修正申请或填写例外说明" : "当前审批策略未完全覆盖申请网段，请调整路由策略或填写例外说明"]).map((message, index) => (
-                    <p key={index} className={reviewCoverage.status === "covered" ? "text-xs text-ok" : "text-xs text-warn"}>{message}</p>
-                  ))}
+            {reviewTarget.action === "approve" ? (
+              <>
+                <Banner tone="neutral">审批可修改以下全部配置项；密码配置在申请提交时冻结，管理员无法查看或修改密码内容。</Banner>
+                <div className="rounded-md border border-line bg-subtle px-3 py-2 text-sm">
+                  <p className="font-medium">密码配置（只读）</p>
+                  <p>方式：{reviewTarget.request.vpn_credential_mode === "manual" ? "用户手动设置" : "系统自动生成"}</p>
+                  <p className="mt-1 text-xs text-ink-3">密码内容不可修改；自动密码在签发成功后由用户门户一次性展示。</p>
                 </div>
-              )}
-              <Field label="未覆盖例外说明" hint="未覆盖申请网段时必须填写，审批将写入审计">
-                <Input value={reviewConfig.coverageExceptionNote} onChange={(e) => setReviewConfig({ ...reviewConfig, coverageExceptionNote: e.target.value })} placeholder="说明为何不覆盖申请的访问网段" />
-              </Field>
-              {reviewCoverageBlocked && <Banner tone="warn">请调整路由策略覆盖申请网段，或填写例外说明。</Banner>}
-            </div>
-            <div className="space-y-3 rounded-md border border-line px-3 py-3">
-              <p className="text-sm font-medium">路由策略</p>
-              {reviewActiveRevision ? (
-                <>
-                  <Banner tone="neutral">当前证书已有策略版本 v{reviewActiveRevision.version}，本次签发将复用该版本；如需调整，请先通过路由策略抽屉创建新版本。</Banner>
-                  <PolicyFacts resolved={reviewResolved} />
-                </>
-              ) : (
-                <>
-                  <p className="text-xs text-ink-3">当前证书尚无策略版本；审批通过后本次配置将冻结为首个版本。</p>
-                  <PolicyEditor draft={reviewConfig.draft} onChange={(draft) => setReviewConfig({ ...reviewConfig, draft })} defaults={def} />
-                  <PolicyFacts resolved={reviewResolved} />
-                  <Prechecks checks={reviewChecks} />
-                </>
-              )}
-            </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="证书名称" required>
+                    <Input value={reviewConfig.certificate_name} onChange={(e) => setReviewConfig({ ...reviewConfig, certificate_name: e.target.value })} />
+                  </Field>
+                  <Field label="平台">
+                    <Select value={reviewConfig.platform} onChange={(e) => setReviewConfig({ ...reviewConfig, platform: e.target.value })}>
+                      {platforms.map((p) => <option key={p} value={p}>{p}</option>)}
+                    </Select>
+                  </Field>
+                  <Field label="有效期（天）" required hint="1–3650 天">
+                    <Input type="number" min={1} max={3650} value={reviewConfig.validity_days} onChange={(e) => setReviewConfig({ ...reviewConfig, validity_days: Number(e.target.value) })} />
+                  </Field>
+                  <Field label="固定 VPN IP（可选）">
+                    <Input value={reviewConfig.fixed_ip} onChange={(e) => setReviewConfig({ ...reviewConfig, fixed_ip: e.target.value })} placeholder="留空为动态分配" />
+                  </Field>
+                </div>
+                <Field label="申请理由">
+                  <Input value={reviewConfig.reason} onChange={(e) => setReviewConfig({ ...reviewConfig, reason: e.target.value })} />
+                </Field>
+                <div className="space-y-3 rounded-md border border-line bg-subtle px-3 py-3">
+                  <p className="text-sm font-medium">申请要求核对</p>
+                  <div className="grid gap-2 text-xs text-ink-2 sm:grid-cols-2">
+                    <p>原始固定 VPN IP：{reviewTarget.request.requested_fixed_ip || "动态分配"}</p>
+                    <p>审批固定 VPN IP：{reviewConfig.fixed_ip || "动态分配"}</p>
+                    <p className="sm:col-span-2">原始访问网段：{(reviewTarget.request.requested_route_cidrs ?? []).join("、") || "未填写"}</p>
+                  </div>
+                  <p className="text-xs text-ink-3">固定 VPN IP 是隧道地址，不参与访问网段覆盖判断；原始要求始终保留，审批修改不会覆盖它。</p>
+                  {reviewCoverage && reviewCoverage.items.length > 0 && (
+                    <div className="space-y-1">
+                      {(reviewCoverage.status === "covered"
+                          ? ["当前审批策略已覆盖申请网段，无需重复添加"]
+                          : [reviewCoverage.status === "invalid" ? "申请访问网段存在格式或范围错误，请修正申请或填写例外说明" : "当前审批策略未完全覆盖申请网段，请调整路由策略或填写例外说明"]).map((message, index) => (
+                        <p key={index} className={reviewCoverage.status === "covered" ? "text-xs text-ok" : "text-xs text-warn"}>{message}</p>
+                      ))}
+                    </div>
+                  )}
+                  <Field label="未覆盖例外说明" hint="未覆盖申请网段时必须填写，审批将写入审计">
+                    <Input value={reviewConfig.coverageExceptionNote} onChange={(e) => setReviewConfig({ ...reviewConfig, coverageExceptionNote: e.target.value })} placeholder="说明为何不覆盖申请的访问网段" />
+                  </Field>
+                  {reviewCoverageBlocked && <Banner tone="warn">请调整路由策略覆盖申请网段，或填写例外说明。</Banner>}
+                </div>
+                <div className="space-y-3 rounded-md border border-line px-3 py-3">
+                  <p className="text-sm font-medium">路由策略</p>
+                  {reviewActiveRevision ? (
+                    <>
+                      <Banner tone="neutral">当前证书已有策略版本 v{reviewActiveRevision.version}，本次签发将复用该版本；如需调整，请先通过路由策略抽屉创建新版本。</Banner>
+                      <PolicyFacts resolved={reviewResolved} />
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-xs text-ink-3">当前证书尚无策略版本；审批通过后本次配置将冻结为首个版本。</p>
+                      <PolicyEditor draft={reviewConfig.draft} onChange={(draft) => setReviewConfig({ ...reviewConfig, draft })} defaults={def} />
+                      <PolicyFacts resolved={reviewResolved} />
+                      <Prechecks checks={reviewChecks} />
+                    </>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <Banner tone="warn">拒绝后证书将标记为「已拒绝签发」且不可使用；管理员可在证书列表对该证书重新签发。拒绝必须填写审批信息。</Banner>
+                <div className="space-y-3 rounded-md border border-line bg-subtle px-3 py-3">
+                  <p className="text-sm font-medium">申请信息</p>
+                  <DescList
+                    items={[
+                      { label: "类型", value: reviewTarget.request.kind === "reissue" ? "证书重签" : "新增证书" },
+                      { label: "证书名称", value: reviewTarget.request.certificate_name },
+                      { label: "平台", value: reviewTarget.request.platform || "—" },
+                      { label: "申请人", value: reviewTarget.request.user_id },
+                      { label: "申请理由", value: reviewTarget.request.reason || "—" },
+                      { label: "有效期", value: reviewTarget.request.validity_days ? reviewTarget.request.validity_days + " 天" : "—" },
+                      { label: "固定 VPN IP", value: reviewTarget.request.requested_fixed_ip || "动态分配" },
+                      { label: "申请网段", value: (reviewTarget.request.requested_route_cidrs ?? []).join("、") || "未填写" },
+                      { label: "密码方式", value: reviewTarget.request.vpn_credential_mode === "manual" ? "用户手动设置" : "系统自动生成" },
+                      { label: "提交时间", value: fmtDateTime(reviewTarget.request.created_at) },
+                    ]}
+                  />
+                </div>
+              </>
+            )}
+            <Field
+              label="审批信息"
+              required={reviewTarget.action === "reject"}
+              hint={reviewTarget.action === "reject" ? "拒绝必须填写，将记录在证书时间线中" : "可选，将记录在证书时间线中"}
+              error={reviewTarget.action === "reject" && reviewConfig.reviewNote.trim() === "" ? "拒绝申请时必须填写审批信息" : null}
+            >
+              <Textarea
+                value={reviewConfig.reviewNote}
+                onChange={(e) => setReviewConfig({ ...reviewConfig, reviewNote: e.target.value })}
+                placeholder={reviewTarget.action === "reject" ? "请说明拒绝原因，例如：申请信息不完整、设备用途与策略不符等" : "可填写审批备注，例如：同意签发，请按申请配置执行"}
+                rows={3}
+              />
+            </Field>
           </div>
         )}
       </Modal>

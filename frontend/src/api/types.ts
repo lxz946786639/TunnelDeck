@@ -281,6 +281,8 @@ export type ApiCertificateRequest = {
   created_at: string
   vpn_username?: string
   password_revealed_at?: string
+  /** 管理员审批时填写的审批信息；拒绝必填，通过可选。 */
+  review_note?: string
 }
 
 // 一次性凭据：仅在申请界面揭示一次，之后服务端即清空明文。
@@ -369,4 +371,29 @@ export type ApiCertificateAssetCertificate = {
   issued_at?: string
   revoked_at?: string
   config_ready: boolean
+}
+
+/** 证书生命周期时间线：证书、申请与审批、签发版本、审计与任务。 */
+export type ApiCertificateTimeline = {
+  certificate: {
+    id: string
+    name: string
+    platform: string
+    state: string
+    created_at: string
+  }
+  requests: ApiCertificateRequest[]
+  audits: ApiAuditEvent[]
+  operations: ApiOperation[]
+  versions: Array<{
+    id: string
+    common_name?: string
+    serial: string
+    state: string
+    not_before?: string
+    not_after?: string
+    issued_at?: string
+    revoked_at?: string
+    purpose?: string
+  }>
 }

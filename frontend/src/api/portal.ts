@@ -9,6 +9,7 @@ import type {
   ApiOneTimeCredential,
   ApiAuditEvent,
   ApiOperation,
+  ApiCertificateTimeline,
 } from "./types";
 
 export const myCertificateAssets = (signal?: AbortSignal) =>
@@ -82,6 +83,8 @@ export const deleteMyCertificateAsset = (certificateId: string) =>
 
 export const myCertificateVpnCredential = (certificateId: string) =>
   apiFetch<{ credential: ApiVpnCredential }>(`/me/certificates/${certificateId}/vpn-credential`);
+export const myCertificateAssetTimeline = (certificateId: string, signal?: AbortSignal) =>
+  apiFetch<ApiCertificateTimeline>(`/me/certificates/${certificateId}/timeline`, { signal });
 
 export const revealRequestPassword = (requestId: string) =>
   apiFetch<ApiOneTimeCredential>(`/me/certificate-requests/${requestId}/reveal-password`, {

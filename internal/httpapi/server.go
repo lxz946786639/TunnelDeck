@@ -644,6 +644,23 @@ func (s *Server) certificateAssetAction(w http.ResponseWriter, r *http.Request) 
 		case "renew", "rotate", "revoke":
 			s.certificateAction(w, r)
 			return
+		case "timeline":
+			if r.Method != http.MethodGet {
+				writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+				return
+			}
+			id, err := uuid.Parse(parts[0])
+			if err != nil {
+				writeError(w, r, http.StatusBadRequest, "INVALID_ID", "证书标识无效", nil)
+				return
+			}
+			certificate, err := s.Store.FindCertificateAsset(r.Context(), id)
+			if err != nil {
+				writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
+				return
+			}
+			s.writeCertificateTimeline(w, r, certificate)
+			return
 		}
 	}
 	id, err := uuid.Parse(parts[0])
