@@ -1,34 +1,48 @@
-import { useState, type FormEvent } from "react"
-import { CircleHelp, LockKeyhole, UserRound } from "lucide-react"
-import { Button, Field, Input, PasswordInput } from "../ds/primitives"
-import { Banner } from "../ds/feedback"
-import { useSession } from "../state/session"
-import AuthFrame from "./AuthFrame"
+import { useState, type FormEvent } from "react";
+import { CircleHelp, LockKeyhole, UserRound } from "lucide-react";
+import { Button, Field, Input, PasswordInput } from "../ds/primitives";
+import { Banner } from "../ds/feedback";
+import { Link } from "../lib/router";
+import { useSession } from "../state/session";
+import AuthFrame from "./AuthFrame";
+import { CaptchaField, useCaptcha } from "./CaptchaField";
 
 export default function LoginPage() {
-  const { login } = useSession()
-  const [name, setName] = useState("")
-  const [pwd, setPwd] = useState("")
-  const [errors, setErrors] = useState<{ name?: string; pwd?: string; form?: string }>({})
-  const [busy, setBusy] = useState(false)
+  const { login } = useSession();
+  const [name, setName] = useState("");
+  const [pwd, setPwd] = useState("");
+  const [captchaText, setCaptchaText] = useState("");
+  const [errors, setErrors] = useState<{ name?: string; pwd?: string; captcha?: string; form?: string }>({});
+  const [busy, setBusy] = useState(false);
+  const captchaState = useCaptcha();
+
+  const refreshCaptcha = () => {
+    setCaptchaText("");
+    void captchaState.refresh();
+  };
 
   const submit = async (event: FormEvent) => {
-    event.preventDefault()
-    if (busy) return
-    if (!name.trim() || !pwd.trim()) {
-      setErrors({
-        name: name.trim() ? undefined : "请输入用户名",
-        pwd: pwd.trim() ? undefined : "请输入密码",
-      })
-      return
+    event.preventDefault();
+    if (busy) return;
+    const next: typeof errors = {};
+    if (!name.trim()) next.name = "请输入用户名";
+    if (!pwd.trim()) next.pwd = "请输入密码";
+    if (!captchaText.trim()) next.captcha = "请输入验证码";
+    if (!captchaState.captcha) next.captcha = captchaState.error || "验证码尚未加载";
+    if (Object.keys(next).length) {
+      setErrors(next);
+      return;
     }
-    setBusy(true)
-    setErrors({})
-    const result = await login(name, pwd)
-    setBusy(false)
-    setPwd("")
-    if (!result.ok) setErrors({ form: result.error })
-  }
+    setBusy(true);
+    setErrors({});
+    const result = await login(name, pwd, captchaState.captcha!.captcha_id, captchaText.trim());
+    setBusy(false);
+    setPwd("");
+    if (!result.ok) {
+      setErrors({ form: result.error });
+      refreshCaptcha();
+    }
+  };
 
   return (
     <AuthFrame tools={<span />} title="账号登录" description="使用 TunnelDeck 本地账号登录">
@@ -45,8 +59,8 @@ export default function LoginPage() {
               disabled={busy}
               invalid={!!errors.name}
               onChange={(event) => {
-                setName(event.target.value)
-                setErrors({})
+                setName(event.target.value);
+                setErrors({});
               }}
             />
           </div>
@@ -57,28 +71,46 @@ export default function LoginPage() {
               <PasswordInput
                 id="pwd"
                 className="!pl-10"
-                autoComplete="off"
+                autoComplete="current-password"
                 placeholder="请输入密码"
                 disabled={busy}
                 value={pwd}
                 invalid={!!errors.pwd}
                 onChange={(event) => {
-                  setPwd(event.target.value)
-                  setErrors({})
+                  setPwd(event.target.value);
+                  setErrors({});
                 }}
               />
               <LockKeyhole className="pointer-events-none absolute top-3.5 left-3.5 text-slate-400" size={18} />
             </div>
           </Field>
         </div>
+        <div className="mt-5">
+          <CaptchaField
+            id="login-captcha"
+            captcha={captchaState.captcha}
+            loading={captchaState.loading}
+            error={errors.captcha || captchaState.error}
+            text={captchaText}
+            onTextChange={(value) => {
+              setCaptchaText(value);
+              setErrors({});
+            }}
+            onRefresh={refreshCaptcha}
+            disabled={busy}
+          />
+        </div>
         <Button type="submit" variant="primary" className="mt-7 w-full shadow-sm" loading={busy}>
           {busy ? "登录中…" : "登录"}
         </Button>
       </form>
-      <p className="mt-6 flex items-center justify-center gap-1.5 border-t border-line pt-5 text-sm text-slate-500">
-        <CircleHelp size={15} />
-        无法登录？请联系系统管理员
-      </p>
+      <div className="mt-6 flex items-center justify-between border-t border-line pt-5 text-sm">
+        <span className="flex items-center gap-1.5 text-slate-500">
+          <CircleHelp size={15} />
+          无法登录？请联系管理员
+        </span>
+        <Link to="/register" className="font-medium text-brand hover:underline">注册账号</Link>
+      </div>
     </AuthFrame>
-  )
+  );
 }

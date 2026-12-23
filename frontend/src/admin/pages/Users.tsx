@@ -24,6 +24,7 @@ import {
   resetUserPassword,
   restoreUser,
   updateUser,
+  type UpdateUserInput,
 } from "../../api/admin";
 import { useSystemSettings } from "../../state/systemSettings";
 import { useOps } from "../../state/ops";
@@ -48,6 +49,8 @@ export default function Users() {
   const [editTarget, setEditTarget] = useState<Account>();
   const [eName, setEName] = useState("");
   const [eNote, setENote] = useState("");
+  const [eRealName, setERealName] = useState("");
+  const [eVerified, setEVerified] = useState(false);
   const [resetTarget, setResetTarget] = useState<Account>();
   const [resetPassword, setResetPassword] = useState("");
   const [cLogin, setCLogin] = useState("");
@@ -69,7 +72,7 @@ export default function Users() {
 
   const rows = users.filter(
     (u) =>
-      (!q || (u.login + u.displayName + u.note).toLowerCase().includes(q.trim().toLowerCase())) &&
+      (!q || (u.login + u.displayName + (u.realName || "") + u.note).toLowerCase().includes(q.trim().toLowerCase())) &&
       (!role || u.role === role) &&
       (!state || u.status === state),
   );
@@ -111,6 +114,8 @@ export default function Users() {
     setEditTarget(u);
     setEName(u.displayName);
     setENote(u.note);
+    setERealName(u.realName || "");
+    setEVerified(!!u.verified);
     setError("");
   };
 
@@ -121,10 +126,17 @@ export default function Users() {
       setError("姓名长度必须为 1–64 位");
       return;
     }
+    if (Array.from(eRealName.trim()).length > 64) {
+      setError("真实姓名不能超过 64 位");
+      return;
+    }
+    const input: UpdateUserInput = { display_name: name, note: eNote };
+    if (eRealName.trim() !== (editTarget.realName || "")) input.real_name = eRealName.trim();
+    if (eVerified !== !!editTarget.verified) input.verified = eVerified;
     setBusy(true);
     setError("");
     try {
-      await updateUser(editTarget.id, { display_name: name, note: eNote });
+      await updateUser(editTarget.id, input);
       setEditTarget(undefined);
       show(undefined);
       await refresh();
@@ -252,6 +264,11 @@ export default function Users() {
                 {u.role === "admin" ? "管理员" : "普通用户"}
               </Tag>
             ) },
+            { key: "verified", title: "认证", render: (u) => (
+              <Tag tone={u.verified ? "ok" : "neutral"} noIcon>
+                {u.verified ? "已认证" : "未认证"}
+              </Tag>
+            ) },
             { key: "type", title: "账号类型", render: (u) => (
               <span>
                 {u.accountType === "temp" ? "临时" : "长期"}
@@ -303,7 +320,10 @@ export default function Users() {
           <DescList
             items={[
               { label: "用户名", value: detail.login },
-              { label: "姓名", value: detail.displayName },
+              { label: "显示姓名", value: detail.displayName },
+              { label: "真实姓名", value: detail.realName || "—" },
+              { label: "认证状态", value: detail.verified ? "已认证" : "未认证" },
+              { label: "账号来源", value: detail.source === "registration" ? "用户注册" : "管理员创建" },
               { label: "角色", value: detail.role === "admin" ? "管理员" : "普通用户" },
               { label: "账号类型", value: detail.accountType === "temp" ? "临时账号" : "长期账号" },
               { label: "状态", value: <Status user={detail} /> },
@@ -430,8 +450,21 @@ export default function Users() {
         }
       >
         <div className="space-y-4">
-          <Field label="姓名" required hint="1–64 位">
+          <Field label="显示姓名" required hint="1–64 位">
             <Input value={eName} maxLength={64} onChange={(e) => setEName(e.target.value)} />
+          </Field>
+          <Field label="真实姓名" hint="最多 64 位；可由管理员直接维护">
+            <Input value={eRealName} maxLength={64} onChange={(e) => setERealName(e.target.value)} />
+          </Field>
+          <Field label="认证状态" hint="认证状态仅由管理员维护，门户不可直接修改">
+            <select
+              className="h-8 w-full rounded-md border border-line-strong bg-surface px-2.5 text-sm outline-none focus:border-brand"
+              value={eVerified ? "verified" : "unverified"}
+              onChange={(e) => setEVerified(e.target.value === "verified")}
+            >
+              <option value="unverified">未认证</option>
+              <option value="verified">已认证</option>
+            </select>
           </Field>
           <Field label="备注" hint="留空时保留原备注">
             <Textarea value={eNote} onChange={(e) => setENote(e.target.value)} />

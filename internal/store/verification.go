@@ -1,0 +1,132 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"github.com/google/uuid"
+	"ovpn-admin/internal/domain"
+)
+
+var (
+	ErrVerificationNotEligible = errors.New("account is not eligible for verification")
+	ErrVerificationPending     = errors.New("verification request is already pending")
+	ErrVerificationNotPending  = errors.New("verification request is not pending")
+)
+
+// CreateVerificationRequest submits a real-name review request. Only accounts
+// created through self-registration that are still temporary and unverified
+// may apply.
+func (s *Store) CreateVerificationRequest(ctx context.Context, userID uuid.UUID, realName string) (domain.UserVerificationRequest, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.UserVerificationRequest{}, err
+	}
+	defer tx.Rollback()
+	var source, accountType string
+	var verified, active bool
+	if err := tx.QueryRowContext(ctx, `
+		SELECT source, account_type, verified, deleted_at IS NULL
+		FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&source, &accountType, &verified, &active); err != nil {
+		return domain.UserVerificationRequest{}, err
+	}
+	if !active || source != "registration" || accountType != "temp" || verified {
+		return domain.UserVerificationRequest{}, ErrVerificationNotEligible
+	}
+	var pending bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM user_verification_requests WHERE user_id = $1 AND state = 'pending')`, userID).Scan(&pending); err != nil {
+		return domain.UserVerificationRequest{}, err
+	}
+	if pending {
+		return domain.UserVerificationRequest{}, ErrVerificationPending
+	}
+	req := domain.UserVerificationRequest{ID: uuid.New(), UserID: userID, RealName: realName, State: "pending", CreatedAt: time.Now().UTC()}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO user_verification_requests(id, user_id, real_name, state, created_at) VALUES ($1,$2,$3,$4,$5)`, req.ID, req.UserID, req.RealName, req.State, req.CreatedAt); err != nil {
+		return domain.UserVerificationRequest{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.UserVerificationRequest{}, err
+	}
+	return req, nil
+}
+
+func (s *Store) LatestVerificationRequest(ctx context.Context, userID uuid.UUID) (*domain.UserVerificationRequest, error) {
+	var req domain.UserVerificationRequest
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT r.id, r.user_id, u.username, r.real_name, r.state, r.reviewed_by, r.reviewed_at, r.created_at
+		FROM user_verification_requests r JOIN users u ON u.id = r.user_id
+		WHERE r.user_id = $1 ORDER BY r.created_at DESC, r.id DESC LIMIT 1`, userID).Scan(
+		&req.ID, &req.UserID, &req.Username, &req.RealName, &req.State, &req.ReviewedBy, &req.ReviewedAt, &req.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return &req, err
+}
+
+func (s *Store) ListVerificationRequests(ctx context.Context, state string, limit int) ([]domain.UserVerificationRequest, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 50
+	}
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT r.id, r.user_id, u.username, r.real_name, r.state, r.reviewed_by, r.reviewed_at, r.created_at
+		FROM user_verification_requests r JOIN users u ON u.id = r.user_id
+		WHERE ($1 = '' OR r.state = $1) AND u.deleted_at IS NULL
+		ORDER BY CASE WHEN r.state = 'pending' THEN 0 ELSE 1 END, r.created_at DESC, r.id DESC LIMIT $2`, state, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.UserVerificationRequest, 0)
+	for rows.Next() {
+		var req domain.UserVerificationRequest
+		if err := rows.Scan(&req.ID, &req.UserID, &req.Username, &req.RealName, &req.State, &req.ReviewedBy, &req.ReviewedAt, &req.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, req)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) ReviewVerificationRequest(ctx context.Context, requestID, reviewerID uuid.UUID, approve bool) (domain.User, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.User{}, err
+	}
+	defer tx.Rollback()
+	var userID uuid.UUID
+	var realName, state string
+	if err := tx.QueryRowContext(ctx, `SELECT user_id, real_name, state FROM user_verification_requests WHERE id = $1 FOR UPDATE`, requestID).Scan(&userID, &realName, &state); err != nil {
+		return domain.User{}, err
+	}
+	if state != "pending" {
+		return domain.User{}, ErrVerificationNotPending
+	}
+	now := time.Now().UTC()
+	nextState := "rejected"
+	if approve {
+		nextState = "approved"
+		result, err := tx.ExecContext(ctx, `
+			UPDATE users SET verified = true, real_name = $2, account_type = 'long', temporary = false,
+				valid_until = NULL, updated_at = $3
+			WHERE id = $1 AND source = 'registration' AND deleted_at IS NULL`, userID, realName, now)
+		if err != nil {
+			return domain.User{}, err
+		}
+		affected, err := result.RowsAffected()
+		if err != nil {
+			return domain.User{}, err
+		}
+		if affected == 0 {
+			return domain.User{}, ErrVerificationNotEligible
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE user_verification_requests SET state = $2, reviewed_by = $3, reviewed_at = $4 WHERE id = $1`, requestID, nextState, reviewerID, now); err != nil {
+		return domain.User{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.User{}, err
+	}
+	return s.FindUser(ctx, userID)
+}

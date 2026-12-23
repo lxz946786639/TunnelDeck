@@ -5,6 +5,7 @@ import { ToastProvider } from "./ds/overlay";
 import { LogoMark, PRODUCT_TITLE } from "./ds/brand";
 import { ErrorState, Skeleton } from "./ds/feedback";
 import LoginPage from "./auth/LoginPage";
+import RegisterPage from "./auth/RegisterPage";
 import ChangePasswordPage from "./auth/ChangePasswordPage";
 import AdminApp from "./admin/AdminApp";
 import PortalApp from "./portal/PortalApp";
@@ -16,7 +17,7 @@ function Routes() {
 
   let want: string | null = null;
   if (!session) {
-    if (path !== "/login") want = "/login";
+    if (path !== "/login" && path !== "/register") want = "/login";
   } else if (session.mustChangePassword) {
     if (path !== "/change-password") want = "/change-password";
   } else if (session.role === "admin") {
@@ -38,7 +39,7 @@ function Routes() {
     document.documentElement.lang = "zh-CN";
   }, []);
 
-  if (!session) return <LoginPage />;
+  if (!session) return path === "/register" ? <RegisterPage /> : <LoginPage />;
   if (session.mustChangePassword) return <ChangePasswordPage />;
   if (want) return null;
   if (session.role === "admin") return <AdminApp path={path} />;

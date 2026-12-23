@@ -3,14 +3,23 @@ import type { ApiUser } from "./types";
 
 export type AuthResponse = { user: ApiUser; csrf_token?: string };
 
-export async function login(username: string, password: string) {
+export async function login(username: string, password: string, captchaId: string, captchaText: string) {
   const result = await apiFetch<AuthResponse>("/auth/login", {
     method: "POST",
-    body: JSON.stringify({ username, password }),
+    body: JSON.stringify({ username, password, captcha_id: captchaId, captcha_text: captchaText }),
   });
   setCsrfToken(result.csrf_token || "");
   return result;
 }
+
+export const fetchCaptcha = (signal?: AbortSignal) =>
+  apiFetch<import("./types").ApiCaptcha>("/auth/captcha", { signal }, { suppressUnauthorizedEvent: true });
+
+export const register = (username: string, password: string, captchaId: string, captchaText: string) =>
+  apiFetch<{ user: import("./types").ApiUser }>("/auth/register", {
+    method: "POST",
+    body: JSON.stringify({ username, password, captcha_id: captchaId, captcha_text: captchaText }),
+  });
 
 export async function currentUser(signal?: AbortSignal) {
   const result = await apiFetch<{ user: ApiUser; csrf_token?: string }>(

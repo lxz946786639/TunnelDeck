@@ -24,6 +24,9 @@ export type Session = {
   displayName: string;
   role: ApiUser["role"];
   accountType: ApiUser["account_type"];
+  source: ApiUser["source"];
+  verified: boolean;
+  realName: string;
   validUntil?: string;
   mustChangePassword: boolean;
   startedAt: string;
@@ -37,7 +40,7 @@ type Ctx = {
   status: SessionStatus;
   bootstrapError: string;
   retrySession: () => void;
-  login: (loginName: string, password: string) => Promise<LoginResult>;
+  login: (loginName: string, password: string, captchaId: string, captchaText: string) => Promise<LoginResult>;
   completePasswordChange: (currentPassword?: string, newPassword?: string) => Promise<void>;
   updateDisplayName: (displayName: string) => Promise<void>;
   logout: () => void;
@@ -52,6 +55,9 @@ function fromApiUser(user: ApiUser): Session {
     displayName: user.display_name,
     role: user.role,
     accountType: user.account_type,
+    source: user.source,
+    verified: !!user.verified,
+    realName: user.real_name || "",
     validUntil: user.valid_until || undefined,
     mustChangePassword: user.must_change_password || user.state === "first_login",
     startedAt: new Date().toISOString(),
@@ -144,9 +150,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, [checkSession, status]);
 
-  const login = async (loginName: string, password: string): Promise<LoginResult> => {
+  const login = async (loginName: string, password: string, captchaId: string, captchaText: string): Promise<LoginResult> => {
     try {
-      const result = await loginApi(loginName, password);
+      const result = await loginApi(loginName, password, captchaId, captchaText);
       const next = fromApiUser(result.user);
       requestVersion.current++;
       setBootstrapError("");

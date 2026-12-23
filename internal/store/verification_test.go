@@ -1,0 +1,102 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"ovpn-admin/internal/domain"
+)
+
+// Requires TUNNELDECK_TEST_DATABASE_URL pointing to the shared test database.
+func TestVerificationLifecycleWithDB(t *testing.T) {
+	dsn := os.Getenv("TUNNELDECK_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TUNNELDECK_TEST_DATABASE_URL not set; skipping DB-backed verification test")
+	}
+	ctx := context.Background()
+	st, err := Open(ctx, dsn)
+	if err != nil {
+		t.Skipf("database unavailable: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	migrationsDir := os.Getenv("TUNNELDECK_TEST_MIGRATIONS_DIR")
+	if migrationsDir == "" {
+		migrationsDir = "../../migrations"
+	}
+	if err := st.Migrate(ctx, migrationsDir); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+
+	now := time.Now().UTC()
+	reviewer := domain.User{ID: uuid.New(), Username: "vr-admin-" + uuid.NewString()[:8], DisplayName: "审批管理员", Role: domain.RoleAdmin, AccountType: "long", State: domain.AccountActive, CreatedAt: now, UpdatedAt: now}
+	registered := domain.User{ID: uuid.New(), Username: "vr-reg-" + uuid.NewString()[:8], DisplayName: "注册用户", Source: "registration", Verified: false, Role: domain.RoleUser, AccountType: "temp", State: domain.AccountActive, Temporary: true, ValidUntil: func() *time.Time { v := now.Add(48 * time.Hour); return &v }(), CreatedAt: now, UpdatedAt: now}
+	manual := domain.User{ID: uuid.New(), Username: "vr-man-" + uuid.NewString()[:8], DisplayName: "手建用户", Source: "manual", Verified: false, Role: domain.RoleUser, AccountType: "temp", State: domain.AccountActive, Temporary: true, CreatedAt: now, UpdatedAt: now}
+	ids := []uuid.UUID{reviewer.ID, registered.ID, manual.ID}
+	for _, u := range []domain.User{reviewer, registered, manual} {
+		if err := st.CreateUser(ctx, u, "x"); err != nil {
+			t.Fatalf("seed user %s: %v", u.Username, err)
+		}
+	}
+	t.Cleanup(func() {
+		_, _ = st.DB.ExecContext(context.Background(), "DELETE FROM user_verification_requests WHERE user_id = ANY($1)", ids)
+		_, _ = st.DB.ExecContext(context.Background(), "DELETE FROM users WHERE id = ANY($1)", ids)
+	})
+
+	if _, err := st.CreateVerificationRequest(ctx, manual.ID, "手动用户"); !errors.Is(err, ErrVerificationNotEligible) {
+		t.Fatalf("manual user apply err=%v, want ErrVerificationNotEligible", err)
+	}
+	first, err := st.CreateVerificationRequest(ctx, registered.ID, "张三")
+	if err != nil {
+		t.Fatalf("create first application: %v", err)
+	}
+	if _, err := st.CreateVerificationRequest(ctx, registered.ID, "张三"); !errors.Is(err, ErrVerificationPending) {
+		t.Fatalf("duplicate pending err=%v, want ErrVerificationPending", err)
+	}
+	rejectedUser, err := st.ReviewVerificationRequest(ctx, first.ID, reviewer.ID, false)
+	if err != nil {
+		t.Fatalf("reject application: %v", err)
+	}
+	if rejectedUser.Verified || rejectedUser.AccountType != "temp" || rejectedUser.RealName != "" || rejectedUser.ValidUntil == nil {
+		t.Fatalf("rejected user changed unexpectedly: %+v", rejectedUser)
+	}
+	if _, err := st.ReviewVerificationRequest(ctx, first.ID, reviewer.ID, true); !errors.Is(err, ErrVerificationNotPending) {
+		t.Fatalf("review processed request err=%v, want ErrVerificationNotPending", err)
+	}
+	second, err := st.CreateVerificationRequest(ctx, registered.ID, "李四")
+	if err != nil {
+		t.Fatalf("reapply after rejection: %v", err)
+	}
+	approved, err := st.ReviewVerificationRequest(ctx, second.ID, reviewer.ID, true)
+	if err != nil {
+		t.Fatalf("approve application: %v", err)
+	}
+	if !approved.Verified || approved.AccountType != "long" || approved.Temporary || approved.ValidUntil != nil || approved.RealName != "李四" {
+		t.Fatalf("approved user mismatch: %+v", approved)
+	}
+	if _, err := st.CreateVerificationRequest(ctx, registered.ID, "王五"); !errors.Is(err, ErrVerificationNotEligible) {
+		t.Fatalf("verified user reapply err=%v, want ErrVerificationNotEligible", err)
+	}
+	latest, err := st.LatestVerificationRequest(ctx, registered.ID)
+	if err != nil || latest == nil || latest.State != "approved" || latest.RealName != "李四" {
+		t.Fatalf("latest request=%+v err=%v", latest, err)
+	}
+	list, err := st.ListVerificationRequests(ctx, "approved", 100)
+	if err != nil {
+		t.Fatalf("list approved: %v", err)
+	}
+	found := false
+	for _, item := range list {
+		if item.ID == second.ID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("approved request missing from list")
+	}
+}

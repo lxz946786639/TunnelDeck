@@ -50,7 +50,20 @@ export type UpdateUserInput = {
   role?: "admin" | "user";
   valid_until?: string | null;
   note?: string;
+  real_name?: string;
+  verified?: boolean;
 };
+
+export const listVerificationRequests = (state = "", signal?: AbortSignal) =>
+  apiFetch<{ items: import("./types").ApiUserVerificationRequest[]; next_cursor?: string }>(
+    "/user-verifications" + (state ? "?state=" + encodeURIComponent(state) : ""),
+    { signal },
+  );
+export const reviewVerificationRequest = (id: string, action: "approve" | "reject") =>
+  apiFetch<{ ok: boolean; user: ApiUser; state: "approved" | "rejected" }>(
+    `/user-verifications/${id}/${action}`,
+    { method: "POST" },
+  );
 
 export const createUser = (input: CreateUserInput) =>
   apiFetch<{ user: ApiUser }>("/users", { method: "POST", body: JSON.stringify(input) });
