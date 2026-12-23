@@ -304,7 +304,7 @@ docker compose -f $ComposeFile up -d --force-recreate $ApiService tunneldeck-age
 # 绑定挂载的 client-packages 需容器用户可写（上传安装包）；best-effort，失败不阻断重启
 api_uid=`$(docker exec $ApiService id -u 2>/dev/null || echo 999)
 api_gid=`$(docker exec $ApiService id -g 2>/dev/null || echo 999)
-chown -R "$api_uid:$api_gid" $RemoteDir/client-packages 2>/dev/null || true
+chown -R "${api_uid}:${api_gid}" $RemoteDir/client-packages 2>/dev/null || true
 touch /tmp/remote-restart.done
 "@
 $restartScriptPath = Join-Path $repoRoot ".build\remote-restart-$stamp.sh"
