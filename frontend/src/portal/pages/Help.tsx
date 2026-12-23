@@ -2,12 +2,11 @@ import { useEffect, useState } from "react";
 import { ChevronDown, Download, ExternalLink, Package } from "lucide-react";
 import { Button, Card, CardHeader, PageHeader, Tabs } from "../../ds/primitives";
 import { EmptyState } from "../../ds/feedback";
-import { useToast } from "../../ds/overlay";
 import { Link } from "../../lib/router";
 import { fmtDate, requestFailureMessage } from "../../lib/format";
 import Contact from "../Contact";
 import { useSystemSettings } from "../../state/systemSettings";
-import { clientDownloads, downloadClientPackage } from "../portalApi";
+import { clientDownloads, clientPackageDownloadUrl } from "../portalApi";
 import type { ApiClientPackage } from "../../api/types";
 
 type P = "win" | "mac" | "mobile";
@@ -60,7 +59,6 @@ export default function Help() {
   const [tab, setTab] = useState<P>("win");
   const [clients, setClients] = useState<ApiClientPackage[] | null>(null);
   const [error, setError] = useState("");
-  const toast = useToast();
   const faqs = [
     ...faqsBase,
     {
@@ -83,20 +81,13 @@ export default function Help() {
     };
   }, []);
 
-  const downloadPackage = async (pkg: ApiClientPackage) => {
-    try {
-      const blob = await downloadClientPackage(pkg.id)
-      const href = URL.createObjectURL(blob)
-      const anchor = document.createElement("a")
-      anchor.href = href
-      anchor.download = `${pkg.name}-${pkg.version}`.replace(/[^A-Za-z0-9._-]+/g, "_")
-      document.body.appendChild(anchor)
-      anchor.click()
-      anchor.remove()
-      URL.revokeObjectURL(href)
-    } catch (cause) {
-      toast({ tone: "bad", title: "客户端下载失败", desc: requestFailureMessage(cause) })
-    }
+  // Installers are large (100+ MB). Buffering the whole response into a Blob
+  // before triggering the click makes the browser silently cancel or stall the
+  // download, so navigate directly and let the browser download manager stream
+  // it to disk. The endpoint is a protected GET, so the session cookie carries
+  // authentication and no CSRF header is needed.
+  const downloadPackage = (pkg: ApiClientPackage) => {
+    window.location.href = clientPackageDownloadUrl(pkg.id)
   }
 
   return (

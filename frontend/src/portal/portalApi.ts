@@ -1,4 +1,4 @@
-import { apiBlob, apiFetch } from "../api/client";
+import { API_BASE, apiBlob, apiFetch } from "../api/client";
 import type { Session } from "../state/session";
 import type { ApiClientPackage } from "../api/types";
 
@@ -55,4 +55,15 @@ export async function clientDownloads(): Promise<ApiClientPackage[]> {
   return result.items;
 }
 
+/**
+ * Direct download URL for a client package. Large installers (100+ MB) must
+ * not be buffered into a Blob first: the browser silently cancels or stalls
+ * such downloads. Navigating to this URL lets the browser download manager
+ * stream the file to disk; the protected endpoint authenticates via the
+ * session cookie, so no CSRF header is required for GET.
+ */
+export const clientPackageDownloadUrl = (packageId: string) =>
+  `${API_BASE}/client-packages/${packageId}/download`;
+
+/** Blob-based download, kept for small payloads. Prefer clientPackageDownloadUrl for installers. */
 export const downloadClientPackage = (packageId: string) => apiBlob(`/client-packages/${packageId}/download`);

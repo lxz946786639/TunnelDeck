@@ -1,6 +1,6 @@
 import type { ApiError } from "./types";
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "/api/v1").replace(/\/$/, "");
+export const API_BASE = (import.meta.env.VITE_API_BASE_URL || "/api/v1").replace(/\/$/, "");
 let csrfToken = "";
 let unauthorizedHandler: (() => void) | null = null;
 
