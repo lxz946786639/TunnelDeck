@@ -50,6 +50,9 @@ func (s *Server) certificateVpnCredentialAction(w http.ResponseWriter, r *http.R
 	case "password":
 		s.adminSetVpnPassword(w, r, certificate, session.User.ID)
 	case "unlock":
+		if !s.writeRevokedCertificateConflict(w, r, id) {
+			return
+		}
 		if err := s.Store.UnlockVpnCredential(r.Context(), id); err != nil {
 			writeError(w, r, http.StatusNotFound, "VPN_CREDENTIAL_NOT_FOUND", "凭据不存在", nil)
 			return
@@ -99,11 +102,31 @@ func (s *Server) myCertificateVpnCredential(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, map[string]any{"credential": state})
 }
 
+// writeRevokedCertificateConflict rejects credential operations on a revoked
+// certificate. Revoked certificates keep their credential row disabled; the
+// only way to obtain fresh credentials is a reissue (portal request or admin
+// re-issue), which replaces the certificate and installs a new credential.
+func (s *Server) writeRevokedCertificateConflict(w http.ResponseWriter, r *http.Request, certificateID uuid.UUID) bool {
+	revoked, err := s.latestCertificateRevoked(r.Context(), certificateID)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_STATE_CHECK_FAILED", "证书状态读取失败", nil)
+		return false
+	}
+	if !revoked {
+		return true
+	}
+	writeError(w, r, http.StatusConflict, "CERTIFICATE_REVOKED", "证书已吊销，凭据操作不可用，请通过重签获取新凭据", nil)
+	return false
+}
+
 // vpnCredentialRevealInitial returns the encrypted initial password only while
 // it is still in its initial state. Each reveal is audited without the secret.
 func (s *Server) vpnCredentialRevealInitial(w http.ResponseWriter, r *http.Request, certificateID uuid.UUID) {
 	if _, err := s.Store.FindCertificateAsset(r.Context(), certificateID); err != nil {
 		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
+		return
+	}
+	if !s.writeRevokedCertificateConflict(w, r, certificateID) {
 		return
 	}
 	session, ok := sessionFromContext(r.Context())
@@ -138,6 +161,9 @@ func (s *Server) vpnCredentialRevealInitial(w http.ResponseWriter, r *http.Reque
 // adminSetVpnPassword stores a manual or generated replacement password and
 // marks the credential as changed. Generated passwords are returned once.
 func (s *Server) adminSetVpnPassword(w http.ResponseWriter, r *http.Request, certificate domain.CertificateAsset, actorID uuid.UUID) {
+	if !s.writeRevokedCertificateConflict(w, r, certificate.ID) {
+		return
+	}
 	var input struct {
 		Mode     string `json:"mode"`
 		Password string `json:"password"`
@@ -189,6 +215,9 @@ func (s *Server) adminSetVpnPassword(w http.ResponseWriter, r *http.Request, cer
 // userChangeVpnPassword verifies the current password before installing a new
 // one. Any password change discards the original initial password.
 func (s *Server) userChangeVpnPassword(w http.ResponseWriter, r *http.Request, certificate domain.CertificateAsset, actorID uuid.UUID) {
+	if !s.writeRevokedCertificateConflict(w, r, certificate.ID) {
+		return
+	}
 	var input struct {
 		CurrentPassword string `json:"current_password"`
 		NewPassword     string `json:"new_password"`

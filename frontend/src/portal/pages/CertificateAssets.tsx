@@ -53,6 +53,13 @@ export function certificateUnavailable(d: PortalCertificateAsset) {
   return ["revoked", "disabled", "failed", "rejected"].includes(d.certStatus);
 }
 
+/** True when the certificate was revoked by an administrator. A revoked
+ * certificate keeps only two paths: delete it or request a reissue. Credential
+ * reads, rename and password changes are closed; they return with the reissue. */
+export function certificateRevoked(d: PortalCertificateAsset) {
+  return d.certStatus === "revoked";
+}
+
 /** True when the certificate may request a reissue. A revoked or disabled
  * certificate (for example after an account restore) must be able to request
  * a fresh certificate as well. */
@@ -103,7 +110,7 @@ export default function CertificateAssets({ id }: { id: string }) {
   // request separately would double-count that certificate against the quota.
   const active = certificates.filter((d) => !certificateUnavailable(d));
   const full = active.length >= settings.certificate_limit_per_user;
-  const certificateDeletable = (d: PortalCertificateAsset) => ["pending", "rejected"].includes(d.certStatus);
+  const certificateDeletable = (d: PortalCertificateAsset) => ["pending", "rejected", "revoked"].includes(d.certStatus);
   const doDelete = async (certificate: PortalCertificateAsset) => {
     if (deleting) return;
     setDeleting(true);
@@ -150,13 +157,20 @@ export default function CertificateAssets({ id }: { id: string }) {
       );
     }
     const reason = session ? unavailable(session, d) : "";
-    const detailSessionCredential = oneTimeCredentials.find((cr) => {
-      const request = requests.find((r) => r.id === cr.requestId);
-      return request?.certificateId === d.id;
-    });
-    const detailInitialCredential = requests.find(
-      (r) => r.certificateId === d.id && r.status === "approved" && r.credentialDeliveryReady && !r.passwordRevealedAt,
-    );
+    const revoked = certificateRevoked(d);
+    // A revoked certificate's credential is dead: hide every credential entry
+    // (banner, info block, password change). The reissue flow installs fresh ones.
+    const detailSessionCredential = !revoked
+      ? oneTimeCredentials.find((cr) => {
+          const request = requests.find((r) => r.id === cr.requestId);
+          return request?.certificateId === d.id;
+        })
+      : undefined;
+    const detailInitialCredential = !revoked
+      ? requests.find(
+          (r) => r.certificateId === d.id && r.status === "approved" && r.credentialDeliveryReady && !r.passwordRevealedAt,
+        )
+      : undefined;
     return (
       <>
         <Link className="inline-block py-3 text-sm text-brand" to="/portal/certificates">
@@ -196,7 +210,7 @@ export default function CertificateAssets({ id }: { id: string }) {
               { label: "上行合计", value: <Bytes value={history.reduce((n, c) => n + c.bytesOut, 0)} /> },
             ]}
           />
-          {credential?.exists && certificateReissuable(d) && (
+          {credential?.exists && certificateReissuable(d) && !revoked && (
             <div className="mt-4 rounded-md border border-line bg-subtle px-3 py-2.5">
               <div className="flex items-center justify-between">
                 <p className="text-sm font-medium">VPN 认证（用户名密码）</p>
@@ -235,18 +249,22 @@ export default function CertificateAssets({ id }: { id: string }) {
           <div className="mt-4 flex flex-wrap gap-2">
             {certificateReissuable(d) && (
               <>
-                <Button
-                  className="min-h-11 flex-auto"
-                  variant="primary"
-                  disabled={!!reason || certificateUnavailable(d)}
-                  onClick={() => setDownload(d)}
-                  icon={<Download size={16} />}
-                >
-                  下载配置
-                </Button>
-                <Button className="min-h-11 flex-auto" icon={<Pencil size={16} />} disabled={certificateUnavailable(d)} onClick={() => setRename(d)}>
-                  改名
-                </Button>
+                {!revoked && (
+                  <Button
+                    className="min-h-11 flex-auto"
+                    variant="primary"
+                    disabled={!!reason || certificateUnavailable(d)}
+                    onClick={() => setDownload(d)}
+                    icon={<Download size={16} />}
+                  >
+                    下载配置
+                  </Button>
+                )}
+                {!revoked && (
+                  <Button className="min-h-11 flex-auto" icon={<Pencil size={16} />} disabled={certificateUnavailable(d)} onClick={() => setRename(d)}>
+                    改名
+                  </Button>
+                )}
                 {requests.some((r) => r.certificateId === d.id && (r.status === "pending" || r.displayState === "issuing")) ? (
                   <Button className="min-h-11 flex-auto" onClick={() => navigate("/portal/requests")}>
                     查看重签进度
@@ -301,7 +319,7 @@ export default function CertificateAssets({ id }: { id: string }) {
             title: "删除证书",
             target: deleteTarget?.name ?? "",
             impact: [
-              "仅待审批或已拒绝的证书可删除。",
+              "待审批、已拒绝或已吊销的证书可删除。已吊销证书的凭据已禁用，删除后记录从列表隐藏。",
               "证书记录将从列表隐藏，相关待审批申请会解除证书关联。",
               "审计与历史任务仍会保留，便于管理员追溯。",
             ],
@@ -337,7 +355,7 @@ export default function CertificateAssets({ id }: { id: string }) {
         if (!pending) return null;
         const request = requests.find((r) => r.id === pending.requestId);
         const certificate = certificates.find((d) => d.id === request?.certificateId);
-        if (!certificate) return null;
+        if (!certificate || certificateRevoked(certificate)) return null;
         return <OneTimeCredentialBanner certificate={certificate} onOpen={setRevealRequest} />;
       })()}
       {error && !stale ? (
@@ -413,12 +431,16 @@ export default function CertificateAssets({ id }: { id: string }) {
                       <div className="flex flex-wrap gap-2 border-t border-line px-4 py-3">
                         {certificateReissuable(d) && (
                           <>
-                            <Button size="sm" variant="primary" icon={<Download className="size-3.5" />} disabled={!!reason || certificateUnavailable(d)} className="min-h-11 flex-auto" onClick={() => setDownload(d)}>
-                              下载配置
-                            </Button>
-                            <Button size="sm" className="min-h-11 flex-auto" icon={<Pencil className="size-3.5" />} disabled={certificateUnavailable(d)} onClick={() => setRename(d)}>
-                              改名
-                            </Button>
+                            {!certificateRevoked(d) && (
+                              <Button size="sm" variant="primary" icon={<Download className="size-3.5" />} disabled={!!reason || certificateUnavailable(d)} className="min-h-11 flex-auto" onClick={() => setDownload(d)}>
+                                下载配置
+                              </Button>
+                            )}
+                            {!certificateRevoked(d) && (
+                              <Button size="sm" className="min-h-11 flex-auto" icon={<Pencil className="size-3.5" />} disabled={certificateUnavailable(d)} onClick={() => setRename(d)}>
+                                改名
+                              </Button>
+                            )}
                             <Button
                               size="sm"
                               className="min-h-11 flex-auto"
@@ -429,7 +451,7 @@ export default function CertificateAssets({ id }: { id: string }) {
                             </Button>
                           </>
                         )}
-                        {(sessionCredential || initialCredentialRequest) && (
+                        {!certificateRevoked(d) && (sessionCredential || initialCredentialRequest) && (
                           <Button
                             size="sm"
                             className="min-h-11 flex-auto"

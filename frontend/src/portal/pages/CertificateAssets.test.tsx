@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import CertificateAssets, { certificateReissuable, expiryText } from "./CertificateAssets";
+import CertificateAssets, { certificateReissuable, certificateRevoked, expiryText } from "./CertificateAssets";
 import { RouterProvider } from "../../lib/router";
 
 const mocks = vi.hoisted(() => ({
@@ -70,18 +70,66 @@ describe("certificate reissuable predicate", () => {
     expect(expiryText({ ...base, certStatus: "revoked" } as never)).toContain("请重新申请");
     expect(expiryText({ ...base, certStatus: "disabled" } as never)).toContain("请重新申请");
   });
+
+  it("identifies revoked certificates for the credential-close gate", () => {
+    expect(certificateRevoked({ ...base, certStatus: "revoked" } as never)).toBe(true);
+    expect(certificateRevoked({ ...base, certStatus: "disabled" } as never)).toBe(false);
+    expect(certificateRevoked({ ...base, certStatus: "valid" } as never)).toBe(false);
+  });
 });
 
 describe("CertificateAssets page", () => {
-  it("shows a reissue entry for revoked certificates", () => {
+  it("keeps only reissue and delete for revoked certificates", () => {
     mocks.certificates = [{ ...base, certStatus: "revoked", current_cn: "td-dev-1" }];
+    mocks.requests = [
+      {
+        id: "r-1",
+        certificateId: "c-1",
+        kind: "reissue",
+        status: "approved",
+        credentialDeliveryReady: true,
+        passwordRevealedAt: null,
+      },
+    ];
+    mocks.oneTimeCredentials = [{ requestId: "r-1", saved: true }];
     render(
       <RouterProvider>
         <CertificateAssets id="" />
       </RouterProvider>,
     );
     expect(screen.getByRole("button", { name: "申请重签" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "删除证书" })).toBeInTheDocument();
     expect(screen.getByText("已吊销 · 请重新申请")).toBeInTheDocument();
+    // Credential reads, download and rename are closed for revoked certificates:
+    // they only return through the reissue flow.
+    expect(screen.queryByRole("button", { name: "下载配置" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "改名" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "查看初始凭据" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "查看一次性凭据" })).not.toBeInTheDocument();
+  });
+
+  it("keeps download, rename and credential entries for valid certificates", () => {
+    mocks.certificates = [{ ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" }];
+    mocks.requests = [
+      {
+        id: "r-2",
+        certificateId: "c-1",
+        kind: "reissue",
+        status: "approved",
+        credentialDeliveryReady: true,
+        passwordRevealedAt: null,
+      },
+    ];
+    render(
+      <RouterProvider>
+        <CertificateAssets id="" />
+      </RouterProvider>,
+    );
+    expect(screen.getByRole("button", { name: "下载配置" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "改名" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "申请重签" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "查看初始凭据" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "删除证书" })).not.toBeInTheDocument();
   });
 
   it("shows a reissue entry for disabled certificates", () => {
