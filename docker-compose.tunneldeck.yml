@@ -1,4 +1,4 @@
-# TunnelDeck 生产部署 Compose（227）
+# TunnelDeck 完整部署 Compose（当前 227 部署为测试环境）
 # 与旧 ovp 栈完全隔离：API 18084、OpenVPN 11194、management 8990
 # 部署目录 /opt/docker-data/TunnelDeck，PKI/CCD 均为独立目录
 
@@ -35,12 +35,21 @@ services:
       TUNNELDECK_OPENVPN_MANAGEMENT: tunneldeck-openvpn:8990
       TUNNELDECK_HOOK_SPOOL_DIR: /run/tunneldeck/hooks
       TUNNELDECK_BACKUP_PATH: /var/lib/tunneldeck/backups
+      TUNNELDECK_SERVER_CONF_PATH: /etc/openvpn/server.conf
+      TUNNELDECK_VPN_TOPOLOGY: ${TUNNELDECK_VPN_TOPOLOGY:-subnet}
+      TUNNELDECK_VPN_NETMASK: ${TUNNELDECK_VPN_NETMASK:-255.255.255.0}
     volumes:
       - tunneldeck-socket:/run/tunneldeck
+      - ./conf/server.conf:/etc/openvpn/server.conf:ro
       - tunneldeck-pki:/var/lib/tunneldeck/pki
       - tunneldeck-ccd:/var/lib/tunneldeck/ccd
       - tunneldeck-backups:/var/lib/tunneldeck/backups
       - tunneldeck-openvpn-log:/var/log/openvpn:ro
+    healthcheck:
+      test: ["CMD", "test", "-S", "/run/tunneldeck/agent.sock"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   # Privileged host guard (root, host network, CAP_NET_ADMIN): repairs the
   # host route for the OpenVPN subnet when the openvpn container is recreated
@@ -87,7 +96,8 @@ services:
       TUNNELDECK_CLIENT_PROFILE_PROTOCOL: tcp
       TUNNELDECK_CLIENT_PROFILE_CIPHER: AES-256-GCM
       TUNNELDECK_CLIENT_PROFILE_TOPOLOGY: subnet
-      TUNNELDECK_SERVER_CONF_PATH: /etc/openvpn/server.conf
+      TUNNELDECK_SERVER_CONF_PATH: /run/tunneldeck/server.conf.active
+      TUNNELDECK_SERVER_CONF_DEFAULTS_PATH: /etc/openvpn/server.conf
       TUNNELDECK_DOCKER_SOCKET: /var/run/docker.sock
       TUNNELDECK_VPN_AUTH_SHARED_SECRET: ${TUNNELDECK_VPN_AUTH_SHARED_SECRET:?set TUNNELDECK_VPN_AUTH_SHARED_SECRET in .env}
       TUNNELDECK_VPN_CREDENTIAL_SECRET: ${TUNNELDECK_VPN_CREDENTIAL_SECRET:?set TUNNELDECK_VPN_CREDENTIAL_SECRET in .env}
@@ -110,7 +120,9 @@ services:
       tunneldeck-postgres:
         condition: service_healthy
       tunneldeck-agent:
-        condition: service_started
+        condition: service_healthy
+      tunneldeck-openvpn:
+        condition: service_healthy
 
   tunneldeck-openvpn:
     build:
@@ -144,6 +156,7 @@ services:
       - /dev/net/tun:/dev/net/tun
     ports:
       - "11194:1194/tcp"
+      - "11194:1194/udp"
     volumes:
       - ./conf/server.conf:/etc/openvpn/server.conf:ro
       - tunneldeck-pki:/etc/openvpn/pki
@@ -152,7 +165,12 @@ services:
       - tunneldeck-socket:/run/tunneldeck
     depends_on:
       tunneldeck-agent:
-        condition: service_started
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /etc/openvpn/pki/tls-crypt.key && pidof openvpn >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   # One-shot host network probe collector. Never started by `docker compose
   # up` (profile-gated); the API creates/deletes this image's container on

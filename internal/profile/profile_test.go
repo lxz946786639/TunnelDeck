@@ -7,15 +7,15 @@ import (
 
 func TestBuild(t *testing.T) {
 	opts := Options{
-		CertificateName:       "dev-1",
+		CertificateName:  "dev-1",
 		CommonName:       "dev-1",
 		RemoteHost:       "vpn.example.com",
 		RemotePort:       11194,
 		Protocol:         "tcp",
-		CASuffix:         "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----",
-		TLSCryptSuffix:   "-----BEGIN OpenVPN Static key V1-----\nxyz\n-----END OpenVPN Static key V1-----",
-		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nccc\n-----END CERTIFICATE-----",
-		ClientKeySuffix:  "-----BEGIN PRIVATE KEY-----\nk\n-----END PRIVATE KEY-----",
+		CASuffix:         "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----",
+		TLSCryptSuffix:   "-----BEGIN OpenVPN Static key V1-----\nYQ==\n-----END OpenVPN Static key V1-----",
+		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----",
+		ClientKeySuffix:  "-----BEGIN PRIVATE KEY-----\nYQ==\n-----END PRIVATE KEY-----",
 		Cipher:           "AES-256-GCM",
 		RouteCIDRs:       []string{"192.168.1.0/24"},
 		DNSServers:       []string{"1.1.1.1"},
@@ -32,7 +32,7 @@ func TestBuild(t *testing.T) {
 			t.Errorf("profile must not contain %q", forbidden)
 		}
 	}
-	for _, want := range []string{"client\n", "auth-user-pass\n", "remote vpn.example.com 11194\n", "proto tcp\n", "cipher AES-256-GCM\n", "<ca>\n", "<tls-crypt>\n", "<cert>\n", "<key>\n", "route 192.168.1.0 255.255.255.0\n", "push \"dhcp-option DNS 1.1.1.1\"\n", "topology subnet\n"} {
+	for _, want := range []string{"client\n", "auth-user-pass\n", "remote vpn.example.com 11194\n", "proto tcp\n", "cipher AES-256-GCM\n", "<ca>\n", "<tls-crypt>\n", "<cert>\n", "<key>\n", "route 192.168.1.0 255.255.255.0\n", "dhcp-option DNS 1.1.1.1\n", "topology subnet\n"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -48,14 +48,14 @@ func TestBuild(t *testing.T) {
 
 func TestBuildFullTunnelAddsDefaultGateway(t *testing.T) {
 	opts := Options{
-		CertificateName:       "dev-full",
+		CertificateName:  "dev-full",
 		CommonName:       "dev-full",
 		RemoteHost:       "vpn.example.com",
 		RemotePort:       11194,
 		Protocol:         "tcp",
-		CASuffix:         "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----",
-		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nccc\n-----END CERTIFICATE-----",
-		ClientKeySuffix:  "-----BEGIN PRIVATE KEY-----\nk\n-----END PRIVATE KEY-----",
+		CASuffix:         "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----",
+		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----",
+		ClientKeySuffix:  "-----BEGIN PRIVATE KEY-----\nYQ==\n-----END PRIVATE KEY-----",
 		Cipher:           "AES-256-GCM",
 		FullTunnel:       true,
 		DNSServers:       []string{"1.1.1.1", "8.8.8.8"},
@@ -72,21 +72,24 @@ func TestBuildFullTunnelAddsDefaultGateway(t *testing.T) {
 	if strings.Contains(s, "\nroute ") {
 		t.Error("full tunnel profile must not contain split-tunnel route directives")
 	}
-	if !strings.Contains(s, "push \"dhcp-option DNS 1.1.1.1\"\n") || !strings.Contains(s, "push \"dhcp-option DNS 8.8.8.8\"\n") {
-		t.Error("full tunnel profile is missing DNS pushes")
+	if !strings.Contains(s, "dhcp-option DNS 1.1.1.1\n") || !strings.Contains(s, "dhcp-option DNS 8.8.8.8\n") {
+		t.Error("full tunnel profile is missing client DNS directives")
+	}
+	if strings.Contains(s, "push \"dhcp-option DNS") {
+		t.Error("client profile must not contain server-only push DNS directives")
 	}
 }
 
 func TestBuildSplitTunnelDoesNotAddDefaultGateway(t *testing.T) {
 	opts := Options{
-		CertificateName:       "dev-split",
+		CertificateName:  "dev-split",
 		CommonName:       "dev-split",
 		RemoteHost:       "vpn.example.com",
 		RemotePort:       11194,
 		Protocol:         "tcp",
-		CASuffix:         "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----",
-		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nccc\n-----END CERTIFICATE-----",
-		ClientKeySuffix:  "-----BEGIN PRIVATE KEY-----\nk\n-----END PRIVATE KEY-----",
+		CASuffix:         "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----",
+		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----",
+		ClientKeySuffix:  "-----BEGIN PRIVATE KEY-----\nYQ==\n-----END PRIVATE KEY-----",
 		Cipher:           "AES-256-GCM",
 		RouteCIDRs:       []string{"172.16.0.0/12"},
 		FullTunnel:       false,
@@ -106,13 +109,13 @@ func TestBuildSplitTunnelDoesNotAddDefaultGateway(t *testing.T) {
 
 func TestBuildRejectsBadInput(t *testing.T) {
 	base := Options{
-		CertificateName:       "dev-1",
+		CertificateName:  "dev-1",
 		RemoteHost:       "vpn.example.com",
 		RemotePort:       1194,
 		Protocol:         "tcp",
-		CASuffix:         "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----",
-		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nccc\n-----END CERTIFICATE-----",
-		ClientKeySuffix:  "-----BEGIN PRIVATE KEY-----\nk\n-----END PRIVATE KEY-----",
+		CASuffix:         "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----",
+		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----",
+		ClientKeySuffix:  "-----BEGIN PRIVATE KEY-----\nYQ==\n-----END PRIVATE KEY-----",
 		Cipher:           "AES-256-GCM",
 	}
 	base.Cipher = ""
@@ -144,6 +147,23 @@ func TestBuildRejectsBadInput(t *testing.T) {
 	if _, err := Build(bad); err == nil {
 		t.Error("expected error for bad cipher")
 	}
+	bad = base
+	bad.Cipher = "AES-256-GCM"
+	bad.TLSCryptSuffix = "-----BEGIN OpenVPN Static key V1-----\nnot-base64\n-----END OpenVPN Static key V1-----"
+	if _, err := Build(bad); err == nil {
+		t.Error("expected error for invalid TLS crypt key")
+	}
+	bad.Topology = "invalid"
+	if _, err := Build(bad); err == nil {
+		t.Error("expected error for invalid topology")
+	}
+	for _, topology := range []string{"net30", "p2p"} {
+		bad.Topology = topology
+		if _, err := Build(bad); err == nil {
+			t.Errorf("expected %s topology to be rejected", topology)
+		}
+	}
+
 }
 
 func TestNormalizeRemoteHostAndIPv6Rendering(t *testing.T) {
@@ -165,13 +185,13 @@ func TestNormalizeRemoteHostAndIPv6Rendering(t *testing.T) {
 		}
 	}
 	opts := Options{
-		CertificateName:       "dev-v6",
+		CertificateName:  "dev-v6",
 		RemoteHost:       "2001:db8::1",
 		RemotePort:       1194,
 		Protocol:         "udp",
-		CASuffix:         "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----",
-		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nccc\n-----END CERTIFICATE-----",
-		ClientKeySuffix:  "-----BEGIN PRIVATE KEY-----\nk\n-----END PRIVATE KEY-----",
+		CASuffix:         "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----",
+		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----",
+		ClientKeySuffix:  "-----BEGIN PRIVATE KEY-----\nYQ==\n-----END PRIVATE KEY-----",
 		Cipher:           "AES-256-GCM",
 	}
 	out, err := Build(opts)

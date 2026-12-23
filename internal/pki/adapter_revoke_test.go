@@ -40,3 +40,30 @@ func TestCertificateIndexDoesNotTreatOlderRevocationAsCurrent(t *testing.T) {
 		t.Fatal("a valid renewed certificate must still be revoked")
 	}
 }
+
+func TestCertificateStateInIndexUsesNewestCNEntry(t *testing.T) {
+	dir := t.TempDir()
+	index := strings.Join([]string{
+		strings.Join([]string{"V", "270101000000Z", "", "01", "unknown", "/CN=rotated-client"}, string(rune(9))),
+		strings.Join([]string{"R", "270101000000Z", "260101000000Z", "02", "unknown", "/CN=rotated-client"}, string(rune(9))),
+		strings.Join([]string{"V", "280101000000Z", "", "03", "unknown", "/CN=rotated-client"}, string(rune(9))),
+	}, string(rune(10)))
+	if err := os.WriteFile(filepath.Join(dir, "index.txt"), []byte(index), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state, found, err := certificateStateInIndex(dir, "rotated-client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !found || state != "V" {
+		t.Fatalf("state/found = %q/%v, want V/true", state, found)
+	}
+}
+
+func TestRotateRejectsSameCommonName(t *testing.T) {
+	dir := t.TempDir()
+	adapter := Adapter{Binary: filepath.Join(dir, "unused-easyrsa"), PKIDir: dir}
+	if _, err := adapter.Rotate(context.Background(), "same-cn", "same-cn", 30); err == nil {
+		t.Fatal("Rotate should reject an unchanged common name")
+	}
+}

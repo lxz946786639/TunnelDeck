@@ -15,10 +15,9 @@ import (
 	"ovpn-admin/internal/store"
 )
 
-// ServerConfigApplyExecutor applies a server config revision by writing the
-// structured values through the agent's ApplyServerConfig RPC and marking the
-// revision applied. The agent validates and reports; no raw file content or
-// shell command is sent.
+// ServerConfigApplyExecutor applies a server config revision by rendering the
+// structured values through the agent, restarting OpenVPN through the fixed
+// supervisor channel, and only then marking the revision applied.
 type ServerConfigApplyExecutor struct {
 	Store *store.Store
 	Agent agentclient.Client
@@ -46,10 +45,16 @@ func (e *ServerConfigApplyExecutor) Execute(ctx context.Context, op domain.Opera
 	if revision.State == "applied" {
 		return map[string]any{"revision_id": revisionID, "applied": true, "replayed": true}, nil
 	}
+	if revision.State != "draft" {
+		return nil, fmt.Errorf("server config revision is not applyable: %s", revision.State)
+	}
 	values := normalizeValues(revision.Values)
 	payload := map[string]any{"values": values}
 	if _, err := e.Agent.ApplyServerConfig(ctx, op.RequestID, payload); err != nil {
 		return nil, fmt.Errorf("server config apply failed: %w", err)
+	}
+	if _, err := e.Agent.RestartOpenVPN(ctx, op.RequestID+"-restart"); err != nil {
+		return nil, fmt.Errorf("server config restart failed: %w", err)
 	}
 	if err := e.Store.MarkServerConfigApplied(ctx, revisionID); err != nil {
 		return nil, fmt.Errorf("mark server config applied failed: %w", err)
@@ -57,8 +62,8 @@ func (e *ServerConfigApplyExecutor) Execute(ctx context.Context, op domain.Opera
 	return map[string]any{"revision_id": revisionID, "version": revision.Version, "applied": true}, nil
 }
 
-// ServerConfigRollbackExecutor rolls back the server config by re-applying the
-// previous revision through the same agent RPC.
+// ServerConfigRollbackExecutor rolls back the current revision by applying its
+// predecessor, restarting OpenVPN, and updating both revision states together.
 type ServerConfigRollbackExecutor struct {
 	Store *store.Store
 	Agent agentclient.Client
@@ -74,19 +79,27 @@ func (e *ServerConfigRollbackExecutor) Execute(ctx context.Context, op domain.Op
 	if err := json.Unmarshal(input, &in); err != nil {
 		return nil, fmt.Errorf("invalid server config rollback input: %w", err)
 	}
-	previous, err := e.Store.LatestServerConfig(ctx)
+	current, err := e.Store.LatestServerConfig(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("no applied server config revision to roll back: %w", err)
+	}
+	if current.PreviousID == nil {
+		return nil, errors.New("no previous server config revision to roll back")
+	}
+	previous, err := e.Store.FindServerConfigRevision(ctx, *current.PreviousID)
+	if err != nil {
+		return nil, fmt.Errorf("previous server config revision not found: %w", err)
 	}
 	values := normalizeValues(previous.Values)
 	payload := map[string]any{"values": values, "rollback": true}
 	if _, err := e.Agent.ApplyServerConfig(ctx, op.RequestID, payload); err != nil {
 		return nil, fmt.Errorf("server config rollback failed: %w", err)
 	}
-	if previous.PreviousID != nil {
-		if err := e.Store.MarkServerConfigRolledBack(ctx, *previous.PreviousID); err != nil {
-			return nil, fmt.Errorf("mark server config rolled back failed: %w", err)
-		}
+	if _, err := e.Agent.RestartOpenVPN(ctx, op.RequestID+"-restart"); err != nil {
+		return nil, fmt.Errorf("server config rollback restart failed: %w", err)
+	}
+	if err := e.Store.MarkServerConfigRollback(ctx, current.ID, previous.ID); err != nil {
+		return nil, fmt.Errorf("mark server config rollback failed: %w", err)
 	}
 	return map[string]any{"rolled_back": true, "revision_id": previous.ID, "version": previous.Version}, nil
 }
@@ -105,7 +118,7 @@ var _ Executor = (*NetworkApplyExecutor)(nil)
 func (e *NetworkApplyExecutor) Execute(ctx context.Context, op domain.Operation, input json.RawMessage) (any, error) {
 	var in struct {
 		CertificateIDs []string `json:"certificate_ids"`
-		ActorID   *string  `json:"actor_id,omitempty"`
+		ActorID        *string  `json:"actor_id,omitempty"`
 	}
 	if err := json.Unmarshal(input, &in); err != nil {
 		return nil, fmt.Errorf("invalid network apply input: %w", err)
@@ -131,10 +144,10 @@ func (e *NetworkApplyExecutor) Execute(ctx context.Context, op domain.Operation,
 	}
 
 	type certificateResult struct {
-		CertificateID   uuid.UUID `json:"certificate_id"`
-		CommonName string    `json:"common_name,omitempty"`
-		Result     string    `json:"result"`
-		Error      string    `json:"error,omitempty"`
+		CertificateID uuid.UUID `json:"certificate_id"`
+		CommonName    string    `json:"common_name,omitempty"`
+		Result        string    `json:"result"`
+		Error         string    `json:"error,omitempty"`
 	}
 	results := make([]certificateResult, 0, len(in.CertificateIDs))
 	failed := 0

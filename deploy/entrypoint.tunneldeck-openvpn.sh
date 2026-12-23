@@ -23,6 +23,19 @@ mkdir -p "$CONTROL_DIR" 2>/dev/null || true
 # Listing remains denied to other users.
 chmod 711 "$CONTROL_DIR" 2>/dev/null || true
 
+# The deployment template is read-only. The agent renders approved structured
+# changes into this shared active file, and this supervisor is the only process
+# that asks OpenVPN to consume it. Copy the template once on a fresh volume so
+# a restart always has a concrete, inspectable configuration.
+ACTIVE_CONFIG="$CONTROL_DIR/server.conf.active"
+if [ ! -s "$ACTIVE_CONFIG" ]; then
+    temporary="$ACTIVE_CONFIG.tmp"
+    cp /etc/openvpn/server.conf "$temporary"
+    chmod 0644 "$temporary"
+    chown 999:999 "$temporary" 2>/dev/null || true
+    mv -f "$temporary" "$ACTIVE_CONFIG"
+fi
+
 # OpenVPN ?????? root ??????0600????? nobody ?????
 # ? agent?uid 999????????????????? other ???
 # ?????????log-append ??????????????
@@ -52,10 +65,19 @@ for f in \
     "$PKI_DIR/ca.crt" \
     "$PKI_DIR/crl.pem" \
     "$PKI_DIR/issued/server.crt" \
-    "$PKI_DIR/private/server.key" \
     "$PKI_DIR/dh.pem"; do
     [ -f "$f" ] && chmod 0644 "$f" 2>/dev/null || true
 done
+if [ -f "$PKI_DIR/private/server.key" ]; then
+    # OpenVPN's `group nogroup` is the effective group after privilege drop;
+    # assign the shared key to that group explicitly instead of relying on
+    # supplementary groups surviving OpenVPN's set-user/group transition.
+    chown 999:65534 "$PKI_DIR/private/server.key"
+    chmod 0640 "$PKI_DIR/private/server.key"
+else
+    echo "entrypoint: required server private key is missing" >&2
+    exit 1
+fi
 # ???? issued/ ? private/ ??????0711: owner ??????
 # other ?????????
 chmod 0711 "$PKI_DIR/issued" "$PKI_DIR/private" 2>/dev/null || true
@@ -80,19 +102,19 @@ fi
 
 while :; do
     rm -f "$RESTART_ACK" 2>/dev/null || true
-    # The small helper owns acknowledgement and consumes the fixed request file.
-    # The entrypoint itself never interprets a command or path from that file.
-    /usr/local/bin/tunneldeck-openvpn-restart &
-    helper_pid=$!
-
     set +e
-    openvpn --config /etc/openvpn/server.conf "$@" &
+    openvpn --config "$ACTIVE_CONFIG" "$@" &
     openvpn_pid=$!
     # Publish the OpenVPN PID on the shared control volume so the low-privilege
     # agent can report the server process id (and derive uptime from this file
     # mtime, which is refreshed on every controlled restart). The agent only
     # ever reads this fixed file; no command, path or PID is accepted from it.
     printf '%s\n' "$openvpn_pid" > "$CONTROL_DIR/openvpn.pid" 2>/dev/null || true
+    # The helper validates the fixed PID file, sends SIGTERM to the managed
+    # OpenVPN child, and then exits. The shell observes that exit and starts
+    # OpenVPN again from the active configuration.
+    /usr/local/bin/tunneldeck-openvpn-restart &
+    helper_pid=$!
     wait "$openvpn_pid"
     openvpn_status=$?
     set -e

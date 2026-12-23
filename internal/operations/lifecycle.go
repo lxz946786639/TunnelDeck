@@ -112,7 +112,7 @@ func (e *LifecycleExecutor) renew(ctx context.Context, op domain.Operation, in l
 	if in.CommonName == "" {
 		return nil, errors.New("common_name is required")
 	}
-	cert, err := e.currentVersion(ctx, in.CertificateID, in.ExpectedVersionID, in.CommonName)
+	cert, err := e.currentVersion(ctx, in.CertificateID, in.ExpectedVersionID, in.CommonName, false)
 	if err != nil {
 		return nil, fmt.Errorf("certificate lookup failed: %w", err)
 	}
@@ -128,6 +128,9 @@ func (e *LifecycleExecutor) renew(ctx context.Context, op domain.Operation, in l
 	}
 	parsed, err := parseIssueResult(result)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateAgentIssueResult(parsed, in.CommonName); err != nil {
 		return nil, err
 	}
 	// Renew keeps the CN and private key, but Easy-RSA issues a fresh serial.
@@ -158,7 +161,7 @@ func (e *LifecycleExecutor) rotate(ctx context.Context, op domain.Operation, in 
 	if in.OldCommonName == "" || in.NewCommonName == "" {
 		return nil, errors.New("old and new common names are required")
 	}
-	if _, err := e.currentVersion(ctx, in.CertificateID, in.ExpectedVersionID, in.OldCommonName); err != nil {
+	if _, err := e.currentVersion(ctx, in.CertificateID, in.ExpectedVersionID, in.OldCommonName, false); err != nil {
 		return nil, err
 	}
 	result, err := e.Agent.RotateUntil(ctx, op.RequestID, in.OldCommonName, in.NewCommonName, in.ValidityDays, time.Time{})
@@ -167,6 +170,9 @@ func (e *LifecycleExecutor) rotate(ctx context.Context, op domain.Operation, in 
 	}
 	parsed, err := parseIssueResult(result)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateAgentIssueResult(parsed, in.NewCommonName); err != nil {
 		return nil, err
 	}
 	// Rotate first revokes the old CN in Easy-RSA. Keep the new history row
@@ -248,7 +254,7 @@ func (e *LifecycleExecutor) revoke(ctx context.Context, op domain.Operation, in 
 	if in.CommonName == "" {
 		return nil, errors.New("common_name is required")
 	}
-	if _, err := e.currentVersion(ctx, in.CertificateID, in.ExpectedVersionID, in.CommonName); err != nil {
+	if _, err := e.currentVersion(ctx, in.CertificateID, in.ExpectedVersionID, in.CommonName, true); err != nil {
 		return nil, err
 	}
 	if _, err := e.Agent.RevokeCertificate(ctx, op.RequestID, in.CommonName); err != nil {
@@ -260,10 +266,10 @@ func (e *LifecycleExecutor) revoke(ctx context.Context, op domain.Operation, in 
 		}
 	}
 	// Mark the certificate record revoked so the certificate cannot download config.
-	if err := e.Store.MarkCertificateRevoked(ctx, in.CommonName); err != nil {
+	if err := e.disconnectSessions(ctx, op.RequestID, in.CommonName); err != nil {
 		return nil, err
 	}
-	if err := e.disconnectSessions(ctx, op.RequestID, in.CommonName); err != nil {
+	if err := e.Store.MarkCertificateRevoked(ctx, in.CommonName); err != nil {
 		return nil, err
 	}
 	if err := e.Store.InsertAudit(ctx, in.ActorID, "certificate.revoked", "certificate", in.CertificateID, op.RequestID, "orchestrator", "succeeded", map[string]any{
@@ -304,7 +310,7 @@ func (e *LifecycleExecutor) verifyPKIState(ctx context.Context, cn string) error
 // worker, immediately before an external PKI mutation. The HTTP check alone
 // is insufficient because another lifecycle task may have completed while the
 // operation was queued.
-func (e *LifecycleExecutor) currentVersion(ctx context.Context, certificateID, expectedID *uuid.UUID, cn string) (domain.CertificateVersion, error) {
+func (e *LifecycleExecutor) currentVersion(ctx context.Context, certificateID, expectedID *uuid.UUID, cn string, allowRevoking bool) (domain.CertificateVersion, error) {
 	if certificateID == nil || expectedID == nil || *certificateID == uuid.Nil || *expectedID == uuid.Nil {
 		return domain.CertificateVersion{}, errors.New("expected current certificate version is required")
 	}
@@ -314,6 +320,9 @@ func (e *LifecycleExecutor) currentVersion(ctx context.Context, certificateID, e
 	}
 	if current.ID != *expectedID || current.CommonName != cn {
 		return domain.CertificateVersion{}, fmt.Errorf("certificate version is stale: expected %s, current %s", expectedID, current.ID)
+	}
+	if current.State != domain.CertificateValid && current.State != domain.CertificateExpiring && current.State != domain.CertificateExpired && !(allowRevoking && current.State == domain.CertificateRevoking) {
+		return domain.CertificateVersion{}, fmt.Errorf("certificate state %s does not allow lifecycle operation", current.State)
 	}
 	return current, nil
 }
@@ -329,7 +338,7 @@ func (e *LifecycleExecutor) writeAndVerifyCCD(ctx context.Context, requestID str
 	}
 	payload := map[string]any{"common_name": cn, "addresses": []string{}, "routes": routes, "dns_servers": dns}
 	if address, ok, err := e.Store.FindActiveIPAllocation(ctx, certificateID); err == nil && ok {
-		payload["addresses"] = []string{address + " 255.255.255.255"}
+		payload["addresses"] = []string{address}
 	} else if err != nil {
 		return fmt.Errorf("rotated certificate IP lookup failed: %w", err)
 	}

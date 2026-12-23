@@ -280,7 +280,7 @@ export default function Users() {
               </span>
             ) },
             { key: "status", title: "状态", render: (u) => <Status user={u} /> },
-            { key: "certificates", title: "证书数", sortValue: (u) => certificateCount(u.id), render: (u) => certificateCount(u.id) + "/3" },
+            { key: "certificates", title: "证书数", sortValue: (u) => certificateCount(u.id), render: (u) => `${certificateCount(u.id)}/${settings.certificate_limit_per_user}` },
             {
               key: "created",
               title: "创建时间",
@@ -328,7 +328,7 @@ export default function Users() {
               { label: "账号类型", value: detail.accountType === "temp" ? "临时账号" : "长期账号" },
               { label: "状态", value: <Status user={detail} /> },
               { label: "有效期", value: detail.expiresAt ? fmtDate(detail.expiresAt) + " 到期" : "长期有效" },
-              { label: "证书数", value: certificateCount(detail.id) + "/3" },
+              { label: "证书数", value: `${certificateCount(detail.id)}/${settings.certificate_limit_per_user}` },
               { label: "创建时间", value: fmtDateTime(detail.createdAt, true) },
               { label: "备注", value: detail.note || "—" },
             ]}

@@ -62,6 +62,60 @@ func (a Adapter) RotateUntil(ctx context.Context, oldCN, newCN string, days int,
 	return a.rotateWithNotAfter(ctx, oldCN, newCN, days, notAfter)
 }
 
+// EnsurePKI creates the server PKI on a fresh named volume. Existing PKI data
+// is never silently re-created: a partial tree is a deployment error that must
+// be repaired or replaced by the operator.
+func (a Adapter) EnsurePKI(ctx context.Context) error {
+	if !filepath.IsAbs(a.PKIDir) || !filepath.IsAbs(a.Binary) {
+		return errors.New("PKI paths must be absolute")
+	}
+	if err := os.MkdirAll(a.PKIDir, 0o750); err != nil {
+		return fmt.Errorf("create PKI directory: %w", err)
+	}
+	missing := make([]string, 0)
+	for _, name := range []string{
+		"ca.crt",
+		"private/ca.key",
+		"issued/server.crt",
+		"private/server.key",
+		"dh.pem",
+		"crl.pem",
+	} {
+		if _, err := os.Stat(filepath.Join(a.PKIDir, name)); errors.Is(err, os.ErrNotExist) {
+			missing = append(missing, name)
+		} else if err != nil {
+			return fmt.Errorf("inspect PKI file %s: %w", name, err)
+		}
+	}
+	if len(missing) == 0 {
+		return a.FixPKIPermissions()
+	}
+
+	entries, err := os.ReadDir(a.PKIDir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect PKI directory: %w", err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != "tmp" {
+			return fmt.Errorf("PKI is incomplete; missing %s (remove or repair %s before starting)", strings.Join(missing, ", "), a.PKIDir)
+		}
+	}
+
+	steps := [][]string{
+		{"--batch", "init-pki"},
+		{"--batch", "build-ca", "nopass"},
+		{"--batch", "build-server-full", "server", "nopass"},
+		{"--batch", "gen-dh"},
+		{"--batch", "gen-crl"},
+	}
+	for _, step := range steps {
+		if _, err := a.run(ctx, step...); err != nil {
+			return fmt.Errorf("initialize PKI with %s: %w", strings.Join(step, " "), err)
+		}
+	}
+	return a.FixPKIPermissions()
+}
+
 func (a Adapter) issueWithNotAfter(ctx context.Context, cn string, days int, notAfter time.Time) (Result, error) {
 	// Easy-RSA 3.x parses --days as a global option: it must precede the
 	// subcommand, otherwise the subcommand rejects it as an unknown option.
@@ -73,10 +127,48 @@ func (a Adapter) renewWithNotAfter(ctx context.Context, cn string, days int, not
 }
 
 func (a Adapter) rotateWithNotAfter(ctx context.Context, oldCN, newCN string, days int, notAfter time.Time) (Result, error) {
-	if _, err := a.run(ctx, "revoke", oldCN); err != nil {
-		return Result{}, fmt.Errorf("revoke old certificate failed: %w", err)
+	if oldCN == newCN {
+		return Result{}, errors.New("old and new common names must differ")
 	}
-	return a.runCert(ctx, []string{"--days=" + strconv.Itoa(days), "build-client-full", newCN, "nopass"}, newCN, notAfter)
+	state, found, err := certificateStateInIndex(a.PKIDir, newCN)
+	if err != nil {
+		return Result{}, err
+	}
+	var result Result
+	switch {
+	case found && state == "V":
+		// The old certificate may already have been revoked by an earlier
+		// attempt. Reuse the pending replacement so retry can finish safely.
+		result = Result{CommonName: newCN, CompletedAt: time.Now().UTC()}
+		result.Serial, result.Fingerprint, err = readCertSerialFingerprint(a.PKIDir, newCN)
+		if err != nil {
+			return Result{}, fmt.Errorf("read existing replacement certificate identity: %w", err)
+		}
+		if result.Serial == "" {
+			return Result{}, errors.New("existing replacement certificate serial is missing")
+		}
+		result.NotBefore, result.NotAfter, err = readCertValidity(a.PKIDir, newCN)
+		if err != nil {
+			return Result{}, fmt.Errorf("read existing replacement certificate: %w", err)
+		}
+		if !notAfter.IsZero() && result.NotAfter.Before(notAfter.Add(-24*time.Hour)) {
+			return Result{}, fmt.Errorf("existing replacement expires at %s, before requested %s", result.NotAfter.Format(time.RFC3339), notAfter.Format(time.RFC3339))
+		}
+	case found:
+		return Result{}, fmt.Errorf("replacement certificate %s already exists in state %s", newCN, state)
+	default:
+		result, err = a.runCert(ctx, []string{"--days=" + strconv.Itoa(days), "build-client-full", newCN, "nopass"}, newCN, notAfter)
+		if err != nil {
+			return result, err
+		}
+	}
+	// Create/verify the replacement first. If revoking the old CN fails, a
+	// retry can reuse this exact replacement instead of encountering a name
+	// collision after the old credential has already been revoked.
+	if _, err := a.Revoke(ctx, oldCN); err != nil {
+		return result, fmt.Errorf("revoke old certificate failed: %w", err)
+	}
+	return result, nil
 }
 
 func normalizeDays(days int, notAfter time.Time) int {
@@ -127,16 +219,24 @@ func (a Adapter) Revoke(ctx context.Context, cn string) (Result, error) {
 }
 
 func certificateRevokedInIndex(pkiDir, cn string) (bool, error) {
-	index, err := os.Open(filepath.Join(pkiDir, "index.txt"))
-	if errors.Is(err, os.ErrNotExist) {
-		return false, nil
-	}
+	state, found, err := certificateStateInIndex(pkiDir, cn)
 	if err != nil {
 		return false, err
 	}
+	return found && state != "V", nil
+}
+
+func certificateStateInIndex(pkiDir, cn string) (string, bool, error) {
+	index, err := os.Open(filepath.Join(pkiDir, "index.txt"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
 	defer index.Close()
 	scanner := bufio.NewScanner(index)
-	found, valid := false, false
+	var state string
 	for scanner.Scan() {
 		fields := strings.Split(scanner.Text(), "	")
 		if len(fields) < 6 {
@@ -144,18 +244,15 @@ func certificateRevokedInIndex(pkiDir, cn string) (bool, error) {
 		}
 		for _, part := range strings.Split(fields[5], "/") {
 			if strings.HasPrefix(part, "CN=") && strings.TrimPrefix(part, "CN=") == cn {
-				found = true
-				if fields[0] == "V" {
-					valid = true
-				}
+				state = fields[0]
 				break
 			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return false, err
+		return "", false, err
 	}
-	return found && !valid, nil
+	return state, state != "", nil
 }
 
 func (a Adapter) GenerateCRL(ctx context.Context) error {
@@ -225,12 +322,12 @@ func (a Adapter) run(ctx context.Context, args ...string) (Result, error) {
 	if err != nil {
 		return result, fmt.Errorf("easyrsa operation failed: %w", err)
 	}
-	// Easy-RSA 3.x creates files with 0600/0700 (owner = agent uid). The
-	// OpenVPN process runs as "nobody" and cannot read CA, CRL, certificates,
-	// or keys. Fix permissions after every operation so the PKI directory is
-	// always readable by the OpenVPN process, regardless of which subcommand
-	// (issue, renew, revoke, gen-crl, etc.) was just executed.
-	_ = a.FixPKIPermissions()
+	// Easy-RSA 3.x creates files with 0600/0700. Re-apply the shared-volume
+	// policy after every operation so OpenVPN can read only the server key and
+	// public material, while the agent remains the only reader of CA/client keys.
+	if err := a.FixPKIPermissions(); err != nil {
+		return result, fmt.Errorf("fix PKI permissions: %w", err)
+	}
 	if serial, fingerprint, ok := parseSerialFingerprint(output.String(), cn, a.PKIDir); ok {
 		result.Serial = serial
 		result.Fingerprint = fingerprint
@@ -238,20 +335,13 @@ func (a Adapter) run(ctx context.Context, args ...string) (Result, error) {
 	return result, nil
 }
 
-// fixPKIPermissions walks the PKI directory and ensures all files are readable
-// by the OpenVPN process (user "nobody", uid 65534). Easy-RSA 3.x creates
-// files with restrictive permissions (0600 for files, 0700 for directories);
-// this function widens them to 0644/0755 so the OpenVPN process can read
-// ca.crt, crl.pem, issued/*.crt, private/*.key, and dh.pem.
-//
-// Private keys are set to 0640 (owner+group read) rather than 0644 to limit
-// exposure: the agent (uid 999, gid 999) and OpenVPN (uid 65534, gid 65534)
-// are in different groups, so we use 0644 for all files to ensure both can
-// read. The container boundary is the security boundary here.
+// FixPKIPermissions applies the shared-volume policy. Public PKI material is
+// readable by both containers. OpenVPN only needs server.key; client keys and
+// ca.key stay owner-only even though both containers share the volume.
 func (a Adapter) FixPKIPermissions() error {
 	return filepath.Walk(a.PKIDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
-			return nil // skip unreadable entries
+			return err
 		}
 		// Skip the tmp directory (Easy-RSA internal use, 0700 is fine).
 		if info.IsDir() && info.Name() == "tmp" {
@@ -262,19 +352,26 @@ func (a Adapter) FixPKIPermissions() error {
 			return filepath.SkipDir
 		}
 		if info.IsDir() {
-			// Directories: ensure traversal (0711 for issued/private, 0755 for root).
-			base := filepath.Base(path)
-			if base == "issued" || base == "private" || base == "reqs" || base == "certs_by_serial" {
-				_ = os.Chmod(path, 0o711)
-			} else {
-				_ = os.Chmod(path, 0o755)
+			mode := os.FileMode(0o750)
+			if info.Name() == "tmp" {
+				mode = 0o700
 			}
+			return os.Chmod(path, mode)
+		}
+		// OpenVPN creates this shared key as root; it is not Easy-RSA state and
+		// is managed by the OpenVPN entrypoint, so the unprivileged agent must
+		// not try to chmod it.
+		if info.Name() == "tls-crypt.key" {
 			return nil
 		}
-		// Files: ensure world-readable (0644). This covers ca.crt, crl.pem,
-		// issued/*.crt, private/*.key, dh.pem, index.txt, serial, etc.
-		_ = os.Chmod(path, 0o644)
-		return nil
+		mode := os.FileMode(0o644)
+		if filepath.Base(filepath.Dir(path)) == "private" && strings.HasSuffix(info.Name(), ".key") {
+			mode = 0o600
+			if info.Name() == "server.key" {
+				mode = 0o640
+			}
+		}
+		return os.Chmod(path, mode)
 	})
 }
 

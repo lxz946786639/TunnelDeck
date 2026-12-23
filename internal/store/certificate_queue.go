@@ -37,7 +37,18 @@ func (s *Store) QueueCertificateIssuance(ctx context.Context, op domain.Operatio
 		if err := tx.Commit(); err != nil {
 			return op, err
 		}
-		return s.FindOperation(ctx, existing)
+		queued, err := s.FindOperation(ctx, existing)
+		if err != nil {
+			return op, err
+		}
+		// A new issuance has no caller-owned target yet; its target ID is
+		// generated before the insert and will naturally differ on a replay.
+		// The idempotency key is the identity in that case. Existing-asset
+		// operations still require an exact target match.
+		if queued.Type != op.Type || queued.TargetType != op.TargetType || (asset == nil && !sameUUID(queued.TargetID, op.TargetID)) {
+			return op, errors.New("idempotency key belongs to a different operation")
+		}
+		return queued, nil
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return op, err
 	}
@@ -150,4 +161,11 @@ func (s *Store) QueueCertificateIssuance(ctx context.Context, op domain.Operatio
 		return op, err
 	}
 	return op, nil
+}
+
+func sameUUID(left, right *uuid.UUID) bool {
+	if left == nil || right == nil {
+		return left == nil && right == nil
+	}
+	return *left == *right
 }

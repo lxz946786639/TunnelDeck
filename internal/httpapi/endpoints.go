@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -983,16 +985,16 @@ func (s *Server) writeCertificateTimeline(w http.ResponseWriter, r *http.Request
 	safeRequests := make([]map[string]any, 0, len(requests))
 	for _, request := range requests {
 		safeRequests = append(safeRequests, map[string]any{
-			"id":              request.ID,
-			"certificate_id":  request.CertificateID,
-			"kind":            request.Kind,
-			"certificate_name": request.CertificateName,
-			"platform":        request.Platform,
-			"reason":          request.Reason,
-			"state":           request.State,
-			"display_state":   store.PortalRequestDisplayState(request.State, states[certificateRequestIssueKey(request.ID.String())]),
-			"validity_days":   request.ValidityDays,
-			"fixed_ip":        request.FixedIP,
+			"id":                      request.ID,
+			"certificate_id":          request.CertificateID,
+			"kind":                    request.Kind,
+			"certificate_name":        request.CertificateName,
+			"platform":                request.Platform,
+			"reason":                  request.Reason,
+			"state":                   request.State,
+			"display_state":           store.PortalRequestDisplayState(request.State, states[certificateRequestIssueKey(request.ID.String())]),
+			"validity_days":           request.ValidityDays,
+			"fixed_ip":                request.FixedIP,
 			"requested_fixed_ip":      request.RequestedFixedIP,
 			"requested_route_cidrs":   request.RequestedRouteCIDRs,
 			"coverage_exception_note": request.CoverageExceptionNote,
@@ -1432,16 +1434,25 @@ func (s *Server) serverConfigDefaults(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
 		return
 	}
-	if s.Config.ServerConfPath == "" {
+	defaultsPath := s.Config.ServerConfDefaultsPath
+	if defaultsPath == "" {
+		defaultsPath = s.Config.ServerConfPath
+	}
+	if defaultsPath == "" {
 		writeError(w, r, http.StatusNotFound, "SERVER_CONF_NOT_CONFIGURED", "未配置 server.conf 路径，无法提供推荐默认值", nil)
 		return
 	}
-	values, err := serverconf.Parse(s.Config.ServerConfPath)
+	values, err := serverconf.Parse(defaultsPath)
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, "SERVER_CONF_PARSE_FAILED", "推荐默认值解析失败", map[string]any{"detail": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"values": values})
+	normalized, err := serverconf.NormalizeValues(values)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "SERVER_CONF_INVALID", "推荐默认值不符合当前部署约束", map[string]any{"detail": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"values": normalized})
 }
 
 // serverConfigPreview validates a proposed server config through the agent's
@@ -1465,7 +1476,7 @@ func (s *Server) serverConfigPreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "SERVER_CONFIG_INVALID", err.Error(), nil)
 		return
 	}
-	result, err := s.Agent.ApplyServerConfig(r.Context(), requestIDFromContext(r.Context()), map[string]any{"values": input.Values})
+	result, err := s.Agent.PreviewServerConfig(r.Context(), requestIDFromContext(r.Context()), map[string]any{"values": input.Values})
 	if err != nil {
 		writeError(w, r, http.StatusBadGateway, "SERVER_CONFIG_PRECHECK_FAILED", "配置预检失败", nil)
 		return
@@ -1474,14 +1485,18 @@ func (s *Server) serverConfigPreview(w http.ResponseWriter, r *http.Request) {
 	// operation can reference a revision_id. Diff is computed against the
 	// latest applied revision for audit display.
 	session, _ := sessionFromContext(r.Context())
-	previous, _ := s.Store.LatestServerConfig(r.Context())
+	previous, previousErr := s.Store.LatestServerConfig(r.Context())
+	var previousID *uuid.UUID
+	if previousErr == nil && previous.ID != uuid.Nil {
+		previousID = &previous.ID
+	}
 	revision := store.ServerConfigRevision{
 		ID:         uuid.New(),
 		Values:     input.Values,
 		Diff:       serverConfigDiff(previous.Values, input.Values),
 		Precheck:   map[string]any{"status": "ok", "agent": result},
 		State:      "draft",
-		PreviousID: &previous.ID,
+		PreviousID: previousID,
 		CreatedBy:  &session.User.ID,
 	}
 	if err := s.Store.CreateServerConfigRevision(r.Context(), revision); err != nil {
@@ -1496,21 +1511,35 @@ func (s *Server) serverConfigPreview(w http.ResponseWriter, r *http.Request) {
 }
 
 // serverConfigDiff returns the changed fields between two structured config
-// value maps (old first). Values are compared as strings.
+// value maps (old first). Values retain their original JSON types so numeric
+// and boolean changes are visible in the audit diff as well.
 func serverConfigDiff(oldValues, newValues any) []map[string]any {
 	oldMap, _ := toValueMap(oldValues)
 	newMap, _ := toValueMap(newValues)
-	keys := make([]string, 0, len(newMap))
+	keySet := make(map[string]struct{}, len(oldMap)+len(newMap))
+	for k := range oldMap {
+		keySet[k] = struct{}{}
+	}
 	for k := range newMap {
+		keySet[k] = struct{}{}
+	}
+	keys := make([]string, 0, len(keySet))
+	for k := range keySet {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
 	out := make([]map[string]any, 0, len(keys))
 	for _, k := range keys {
-		oldStr, _ := oldMap[k].(string)
-		newStr, _ := newMap[k].(string)
-		if oldStr != newStr {
-			out = append(out, map[string]any{"field": k, "old": oldStr, "new": newStr})
+		oldValue, oldOK := oldMap[k]
+		newValue, newOK := newMap[k]
+		if !oldOK {
+			oldValue = nil
+		}
+		if !newOK {
+			newValue = nil
+		}
+		if !reflect.DeepEqual(oldValue, newValue) {
+			out = append(out, map[string]any{"field": k, "old": oldValue, "new": newValue})
 		}
 	}
 	return out
@@ -1526,34 +1555,8 @@ func toValueMap(v any) (map[string]any, bool) {
 }
 
 func validateServerConfigValues(values map[string]any) error {
-	allowed := map[string]bool{
-		"protocol": true, "port": true, "cipher": true, "topology": true,
-		"keepalive": true, "persist_key": true, "max_clients": true,
-		"log": true, "status": true, "duplicate_cn": true,
-	}
-	for key, value := range values {
-		if !allowed[key] {
-			return fmt.Errorf("不支持的配置字段: %s", key)
-		}
-		switch current := value.(type) {
-		case string:
-			if strings.ContainsAny(current, "\r\n;") || len(current) > 256 {
-				return fmt.Errorf("配置字段值无效: %s", key)
-			}
-		case bool:
-		case float64:
-			if current != float64(int(current)) || current < 0 || current > 65535 {
-				return fmt.Errorf("配置字段值无效: %s", key)
-			}
-		default:
-			return fmt.Errorf("配置字段值无效: %s", key)
-		}
-	}
-	if port, ok := values["port"].(float64); ok && (port < 1 || port > 65535) {
-		return fmt.Errorf("端口超出有效范围")
-	}
-	if maxClients, ok := values["max_clients"].(float64); ok && maxClients < 1 {
-		return fmt.Errorf("客户端上限无效")
+	if _, err := serverconf.NormalizeValues(values); err != nil {
+		return fmt.Errorf("配置字段值无效: %w", err)
 	}
 	return nil
 }
@@ -1778,6 +1781,23 @@ func (s *Server) certificateAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
 		return
 	}
+	if key := strings.TrimSpace(r.Header.Get("Idempotency-Key")); key != "" {
+		if len(key) > 200 {
+			writeError(w, r, http.StatusBadRequest, "IDEMPOTENCY_KEY_INVALID", "幂等键长度不能超过 200 个字符", nil)
+			return
+		}
+		if existing, err := s.Store.FindOperationByIdempotencyKey(r.Context(), key); err == nil {
+			if existing.Type != "certificate_"+parts[1] || existing.TargetType != "certificate" || existing.TargetID == nil || *existing.TargetID != id {
+				writeError(w, r, http.StatusConflict, "IDEMPOTENCY_KEY_REUSED", "幂等键已用于其他操作", nil)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"operation_id": existing.ID, "operation": existing, "replayed": true})
+			return
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			writeError(w, r, http.StatusInternalServerError, "OPERATION_LOOKUP_FAILED", "证书任务查询失败", nil)
+			return
+		}
+	}
 	var (
 		expectedVersionID    *uuid.UUID
 		config               any
@@ -1986,13 +2006,24 @@ func (s *Server) certificateAction(w http.ResponseWriter, r *http.Request) {
 			auditInput["vpn_credential_mode"] = mode
 		}
 	}
-	if err := s.Store.CreateOperationWithInput(r.Context(), op, key, &session.User.ID, input); err != nil {
+	queued, wasReplayed, err := s.Store.QueueCertificateLifecycleOperation(
+		r.Context(), op, key, &session.User.ID, input, asset.ID, cert.ID, parts[1] == "revoke",
+	)
+	if err != nil {
 		writeError(w, r, http.StatusConflict, "OPERATION_CREATE_FAILED", "证书任务创建失败", nil)
 		return
 	}
+	op = queued
+	replayed := wasReplayed
 	created = true
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate."+parts[1]+"_requested", "certificate", &id, op.RequestID, "api", "accepted", auditInput)
-	writeJSON(w, http.StatusAccepted, map[string]any{"operation_id": op.ID, "operation": op})
+	if !replayed {
+		_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate."+parts[1]+"_requested", "certificate", &id, op.RequestID, "api", "accepted", auditInput)
+	}
+	status := http.StatusAccepted
+	if replayed {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, map[string]any{"operation_id": op.ID, "operation": op, "replayed": replayed})
 }
 
 // serverRestart creates the fixed controlled restart operation.

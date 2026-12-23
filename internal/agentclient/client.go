@@ -104,6 +104,16 @@ func (c Client) ApplyNetworkConfig(ctx context.Context, requestID string, payloa
 	return c.call(ctx, requestID, "ApplyNetworkConfig", payload)
 }
 
+// PreviewServerConfig validates a structured server config without publishing
+// an active file. The API uses this for the draft/precheck step.
+func (c Client) PreviewServerConfig(ctx context.Context, requestID string, payload map[string]any) (any, error) {
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	payload["preview"] = true
+	return c.call(ctx, requestID, "ApplyServerConfig", payload)
+}
+
 // ApplyServerConfig applies a structured server config revision.
 func (c Client) ApplyServerConfig(ctx context.Context, requestID string, payload map[string]any) (any, error) {
 	return c.call(ctx, requestID, "ApplyServerConfig", payload)

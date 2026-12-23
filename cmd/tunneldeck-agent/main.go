@@ -19,10 +19,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	// Fix PKI file permissions on startup: Easy-RSA 3.x creates files with
-	// 0600/0700, but the OpenVPN process (user "nobody") needs to read them.
-	// This ensures existing files from previous runs are also corrected.
-	_ = (pki.Adapter{Binary: cfg.EasyRSABin, PKIDir: cfg.PKIPath}).FixPKIPermissions()
+	adapter := pki.Adapter{Binary: cfg.EasyRSABin, PKIDir: cfg.PKIPath}
+	if err := adapter.EnsurePKI(context.Background()); err != nil {
+		log.Fatalf("initialize or validate PKI: %v", err)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := os.MkdirAll(filepath.Dir(cfg.AgentSocket), 0750); err != nil {

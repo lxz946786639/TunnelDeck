@@ -8,10 +8,10 @@ RUN CGO_ENABLED=0 go build -o /out/tunneldeck-agent ./cmd/tunneldeck-agent
 
 FROM docker.m.daocloud.io/library/debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates curl && rm -rf /var/lib/apt/lists/*
-COPY EasyRSA-3.2.5.tgz /tmp/easyrsa.tgz
+COPY deploy/EasyRSA-3.2.5.tgz /tmp/easyrsa.tgz
 RUN tar xzf /tmp/easyrsa.tgz -C /usr/local && ln -s /usr/local/EasyRSA-3.2.5/easyrsa /usr/local/bin/easyrsa && rm /tmp/easyrsa.tgz
-RUN useradd --system --home-dir /var/lib/tunneldeck --create-home --shell /usr/sbin/nologin tunneldeck
-RUN mkdir -p /run/tunneldeck /var/lib/tunneldeck/ccd /usr/local/bin /etc/openvpn/easyrsa && chown -R tunneldeck:tunneldeck /run/tunneldeck /var/lib/tunneldeck /etc/openvpn
+RUN groupadd --system --gid 999 tunneldeck && useradd --system --uid 999 --gid 999 --home-dir /var/lib/tunneldeck --create-home --shell /usr/sbin/nologin tunneldeck
+RUN mkdir -p /run/tunneldeck /var/lib/tunneldeck/pki /var/lib/tunneldeck/ccd /usr/local/bin /etc/openvpn/easyrsa && chown -R tunneldeck:tunneldeck /run/tunneldeck /var/lib/tunneldeck /etc/openvpn
 COPY --from=build /out/tunneldeck-agent /app/tunneldeck-agent
 # The agent runs unprivileged (uid 999) on a normal bridge network: Docker
 # embedded DNS must resolve tunneldeck-openvpn, and the agent socket in the

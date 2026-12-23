@@ -30,11 +30,11 @@ type Config struct {
 	HookSpoolDir      string
 	BackupPath        string
 	ClientPackagePath string
-	MigrationsPath      string
-	StaticPath          string
-	BootstrapAdmin      string
-	BootstrapPassword   string
-	Environment         string
+	MigrationsPath    string
+	StaticPath        string
+	BootstrapAdmin    string
+	BootstrapPassword string
+	Environment       string
 	// DockerSocket is the read-only mounted Docker Engine API socket used by
 	// the host network probe collector. Empty disables host discovery.
 	DockerSocket string
@@ -49,13 +49,22 @@ type Config struct {
 	VpnAuthSharedSecret string
 	VpnAuthFailLimit    int
 	VpnAuthLock         time.Duration
-	// ServerConfPath points at the OpenVPN server.conf used to seed the
-	// initial server config revision on first boot. Empty disables seeding.
-	ServerConfPath string
+	// ServerConfPath points at the OpenVPN server.conf template used by the
+	// agent to render approved structured changes. The API uses its separate
+	// ServerConfDefaultsPath for reading recommended defaults and its own
+	// active config path for status parsing.
+	ServerConfPath         string
+	ServerConfDefaultsPath string
 	// Client profile deployment defaults.
 	ClientProfileProtocol string
 	ClientProfileCipher   string
 	ClientProfileTopology string
+	// VPNTopology and VPNNetmask describe the OpenVPN server's address
+	// semantics used when rendering fixed-IP CCD entries. They must match the
+	// server.conf deployment values; fixed addresses are intentionally rejected
+	// for unsupported topologies instead of silently generating a wrong CCD.
+	VPNTopology string
+	VPNNetmask  string
 	// HostRoute* configure the agent's host-route guardian, a background
 	// loop that keeps the host route for the OpenVPN subnet pointed at the
 	// openvpn container's current bridge IP. Docker reassigns container IPs
@@ -81,6 +90,9 @@ func Load() (Config, error) {
 	if c.VpnCredentialSecret == "" {
 		return Config{}, errors.New("TUNNELDECK_VPN_CREDENTIAL_SECRET is required")
 	}
+	if err := validateTopology(c); err != nil {
+		return Config{}, err
+	}
 	return c, nil
 }
 
@@ -89,48 +101,64 @@ func LoadAgent() (Config, error) {
 	if c.AgentSocket == "" {
 		return Config{}, errors.New("TUNNELDECK_AGENT_SOCKET is required")
 	}
+	if err := validateTopology(c); err != nil {
+		return Config{}, err
+	}
 	return c, nil
+}
+
+func validateTopology(c Config) error {
+	if c.ClientProfileTopology != "" && c.ClientProfileTopology != "subnet" {
+		return errors.New("TUNNELDECK_CLIENT_PROFILE_TOPOLOGY must be subnet")
+	}
+	if c.VPNTopology != "" && c.VPNTopology != "subnet" {
+		return errors.New("TUNNELDECK_VPN_TOPOLOGY must be subnet")
+	}
+	return nil
 }
 
 func load() Config {
 	c := Config{
-		APIListen:             env("TUNNELDECK_API_LISTEN", "0.0.0.0:18080"),
-		AgentSocket:           env("TUNNELDECK_AGENT_SOCKET", "/run/tunneldeck/agent.sock"),
-		DatabaseURL:           os.Getenv("TUNNELDECK_DATABASE_URL"),
-		CookieName:            env("TUNNELDECK_COOKIE_NAME", "tunneldeck_session"),
-		CookieSecure:          envBool("TUNNELDECK_COOKIE_SECURE", true),
-		CSRFHeader:            env("TUNNELDECK_CSRF_HEADER", "X-CSRF-Token"),
-		LoginWindow:           envDuration("TUNNELDECK_LOGIN_WINDOW", 15*time.Minute),
-		OperationPoll:         envDuration("TUNNELDECK_OPERATION_POLL", time.Second),
-		OperationLease:        envDuration("TUNNELDECK_OPERATION_LEASE", 30*time.Second),
-		OperationDeadline:     envDuration("TUNNELDECK_OPERATION_DEADLINE", 30*time.Minute),
-		PKIPath:               env("TUNNELDECK_PKI_PATH", "/etc/openvpn/easyrsa"),
-		CCDPath:               env("TUNNELDECK_CCD_PATH", "/etc/openvpn/ccd"),
-		EasyRSABin:            env("TUNNELDECK_EASYRSA_BIN", "/usr/local/bin/easyrsa"),
-		OpenVPNManagement:     env("TUNNELDECK_OPENVPN_MANAGEMENT", "127.0.0.1:8989"),
-		HookSpoolDir:          env("TUNNELDECK_HOOK_SPOOL_DIR", "/run/tunneldeck/hooks"),
-		BackupPath:            env("TUNNELDECK_BACKUP_PATH", "/var/lib/tunneldeck/backups"),
-		ClientPackagePath:     env("TUNNELDECK_CLIENT_PACKAGE_PATH", "/var/lib/tunneldeck/client-packages"),
-		MigrationsPath:        env("TUNNELDECK_MIGRATIONS_PATH", "./migrations"),
-		StaticPath:            env("TUNNELDECK_STATIC_PATH", "./frontend/static"),
-		BootstrapAdmin:        env("TUNNELDECK_BOOTSTRAP_ADMIN", "admin"),
-		BootstrapPassword:     os.Getenv("TUNNELDECK_BOOTSTRAP_PASSWORD"),
-		Environment:           env("TUNNELDECK_ENV", "production"),
-		DockerSocket:          env("TUNNELDECK_DOCKER_SOCKET", "/var/run/docker.sock"),
-		CSRFSecret:            csrfSecret(),
-		VpnCredentialSecret:   os.Getenv("TUNNELDECK_VPN_CREDENTIAL_SECRET"),
-		VpnAuthSharedSecret:   os.Getenv("TUNNELDECK_VPN_AUTH_SHARED_SECRET"),
-		VpnAuthFailLimit:      envInt("TUNNELDECK_VPN_AUTH_FAIL_LIMIT", 5),
-		VpnAuthLock:           envDuration("TUNNELDECK_VPN_AUTH_LOCK", 15*time.Minute),
-		ServerConfPath:        env("TUNNELDECK_SERVER_CONF_PATH", ""),
-		ClientProfileProtocol: env("TUNNELDECK_CLIENT_PROFILE_PROTOCOL", ""),
-		ClientProfileCipher:   env("TUNNELDECK_CLIENT_PROFILE_CIPHER", ""),
-		ClientProfileTopology: env("TUNNELDECK_CLIENT_PROFILE_TOPOLOGY", ""),
-		HostRouteGuardian:     envBool("TUNNELDECK_HOST_ROUTE_GUARDIAN", true),
-		HostRouteContainer:    env("TUNNELDECK_HOST_ROUTE_CONTAINER", "tunneldeck-openvpn"),
-		HostRouteNetwork:      env("TUNNELDECK_HOST_ROUTE_NETWORK", "tunneldeck_default"),
-		HostRouteSubnet:       env("TUNNELDECK_HOST_ROUTE_SUBNET", ""),
-		HostRouteInterval:     envDuration("TUNNELDECK_HOST_ROUTE_INTERVAL", 15*time.Second),
+		APIListen:              env("TUNNELDECK_API_LISTEN", "0.0.0.0:18080"),
+		AgentSocket:            env("TUNNELDECK_AGENT_SOCKET", "/run/tunneldeck/agent.sock"),
+		DatabaseURL:            os.Getenv("TUNNELDECK_DATABASE_URL"),
+		CookieName:             env("TUNNELDECK_COOKIE_NAME", "tunneldeck_session"),
+		CookieSecure:           envBool("TUNNELDECK_COOKIE_SECURE", true),
+		CSRFHeader:             env("TUNNELDECK_CSRF_HEADER", "X-CSRF-Token"),
+		LoginWindow:            envDuration("TUNNELDECK_LOGIN_WINDOW", 15*time.Minute),
+		OperationPoll:          envDuration("TUNNELDECK_OPERATION_POLL", time.Second),
+		OperationLease:         envDuration("TUNNELDECK_OPERATION_LEASE", 30*time.Second),
+		OperationDeadline:      envDuration("TUNNELDECK_OPERATION_DEADLINE", 30*time.Minute),
+		PKIPath:                env("TUNNELDECK_PKI_PATH", "/etc/openvpn/easyrsa"),
+		CCDPath:                env("TUNNELDECK_CCD_PATH", "/etc/openvpn/ccd"),
+		EasyRSABin:             env("TUNNELDECK_EASYRSA_BIN", "/usr/local/bin/easyrsa"),
+		OpenVPNManagement:      env("TUNNELDECK_OPENVPN_MANAGEMENT", "127.0.0.1:8989"),
+		HookSpoolDir:           env("TUNNELDECK_HOOK_SPOOL_DIR", "/run/tunneldeck/hooks"),
+		BackupPath:             env("TUNNELDECK_BACKUP_PATH", "/var/lib/tunneldeck/backups"),
+		ClientPackagePath:      env("TUNNELDECK_CLIENT_PACKAGE_PATH", "/var/lib/tunneldeck/client-packages"),
+		MigrationsPath:         env("TUNNELDECK_MIGRATIONS_PATH", "./migrations"),
+		StaticPath:             env("TUNNELDECK_STATIC_PATH", "./frontend/static"),
+		BootstrapAdmin:         env("TUNNELDECK_BOOTSTRAP_ADMIN", "admin"),
+		BootstrapPassword:      os.Getenv("TUNNELDECK_BOOTSTRAP_PASSWORD"),
+		Environment:            env("TUNNELDECK_ENV", "production"),
+		DockerSocket:           env("TUNNELDECK_DOCKER_SOCKET", "/var/run/docker.sock"),
+		CSRFSecret:             csrfSecret(),
+		VpnCredentialSecret:    os.Getenv("TUNNELDECK_VPN_CREDENTIAL_SECRET"),
+		VpnAuthSharedSecret:    os.Getenv("TUNNELDECK_VPN_AUTH_SHARED_SECRET"),
+		VpnAuthFailLimit:       envInt("TUNNELDECK_VPN_AUTH_FAIL_LIMIT", 5),
+		VpnAuthLock:            envDuration("TUNNELDECK_VPN_AUTH_LOCK", 15*time.Minute),
+		ServerConfPath:         env("TUNNELDECK_SERVER_CONF_PATH", ""),
+		ServerConfDefaultsPath: env("TUNNELDECK_SERVER_CONF_DEFAULTS_PATH", ""),
+		ClientProfileProtocol:  env("TUNNELDECK_CLIENT_PROFILE_PROTOCOL", ""),
+		ClientProfileCipher:    env("TUNNELDECK_CLIENT_PROFILE_CIPHER", ""),
+		ClientProfileTopology:  env("TUNNELDECK_CLIENT_PROFILE_TOPOLOGY", ""),
+		VPNTopology:            env("TUNNELDECK_VPN_TOPOLOGY", "subnet"),
+		VPNNetmask:             env("TUNNELDECK_VPN_NETMASK", "255.255.255.0"),
+		HostRouteGuardian:      envBool("TUNNELDECK_HOST_ROUTE_GUARDIAN", true),
+		HostRouteContainer:     env("TUNNELDECK_HOST_ROUTE_CONTAINER", "tunneldeck-openvpn"),
+		HostRouteNetwork:       env("TUNNELDECK_HOST_ROUTE_NETWORK", "tunneldeck_default"),
+		HostRouteSubnet:        env("TUNNELDECK_HOST_ROUTE_SUBNET", ""),
+		HostRouteInterval:      envDuration("TUNNELDECK_HOST_ROUTE_INTERVAL", 15*time.Second),
 	}
 	return c
 }

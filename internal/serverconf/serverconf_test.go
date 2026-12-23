@@ -3,6 +3,7 @@ package serverconf
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -48,7 +49,7 @@ func TestParseMinimal(t *testing.T) {
 		"proto udp\n" +
 		"port 11940\n" +
 		"cipher AES-256-GCM\n" +
-		"topology net30\n" +
+		"topology subnet\n" +
 		"keepalive 10 60\n" +
 		"max-clients 64\n" +
 		"verb 5\n" +
@@ -66,7 +67,7 @@ func TestParseMinimal(t *testing.T) {
 		"protocol":     "udp",
 		"port":         11940,
 		"cipher":       "AES-256-GCM",
-		"topology":     "net30",
+		"topology":     "subnet",
 		"keepalive":    "10 60",
 		"max_clients":  64,
 		"log":          "level5",
@@ -109,6 +110,19 @@ func TestParseVerbMapping(t *testing.T) {
 func TestParseMissingFile(t *testing.T) {
 	if _, err := Parse(filepath.Join(t.TempDir(), "nope.conf")); err == nil {
 		t.Fatal("expected error for missing file")
+	}
+}
+
+func TestParseRejectsUnsupportedTopology(t *testing.T) {
+	for _, topology := range []string{"net30", "p2p"} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "server.conf")
+		if err := os.WriteFile(path, []byte("topology "+topology+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Parse(path); err == nil {
+			t.Errorf("Parse accepted unsupported topology %q", topology)
+		}
 	}
 }
 
@@ -202,3 +216,47 @@ func TestParseRawMissingFile(t *testing.T) {
 	}
 }
 
+func TestRenderFileReplacesManagedDirectivesAndPreservesUnknowns(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.conf")
+	body := "# keep this comment\nproto tcp\nport 1194\nunknown foo\npersist-key\nduplicate-cn\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := RenderFile(path, map[string]any{
+		"protocol":     "udp",
+		"port":         1194,
+		"persist_key":  false,
+		"duplicate_cn": false,
+		"keepalive":    "10 60",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(rendered)
+	for _, want := range []string{"# keep this comment", "proto udp", "port 1194", "unknown foo", "keepalive 10 60"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("rendered config missing %q: %s", want, text)
+		}
+	}
+	if strings.Contains(text, "duplicate-cn") || strings.Contains(text, "persist-key") {
+		t.Fatalf("disabled boolean directives were not removed: %s", text)
+	}
+}
+
+func TestNormalizeValuesRejectsUnsupportedDeploymentSettings(t *testing.T) {
+	cases := []map[string]any{
+		{"protocol": "sctp"},
+		{"topology": "invalid"},
+		{"topology": "net30"},
+		{"topology": "p2p"},
+		{"port": 1195},
+		{"duplicate_cn": true},
+		{"keepalive": "0 60"},
+	}
+	for _, values := range cases {
+		if _, err := NormalizeValues(values); err == nil {
+			t.Errorf("NormalizeValues(%v) unexpectedly succeeded", values)
+		}
+	}
+}

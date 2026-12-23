@@ -113,7 +113,7 @@ func (w *ExpiryWorker) expireAccount(ctx context.Context, userID uuid.UUID) erro
 	if err != nil || !claimed {
 		return err
 	}
-	certs, err := w.Store.CertificateAssetCertificates(ctx, userID)
+	certs, err := w.Store.CertificateAssetActiveCertificates(ctx, userID)
 	if err != nil {
 		return err
 	}

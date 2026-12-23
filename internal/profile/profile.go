@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
@@ -50,8 +51,6 @@ var (
 	cidrRe   = regexp.MustCompile(`^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}/(3[0-2]|[12]?\d)$`)
 	ipRe     = regexp.MustCompile(`^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$`)
 	cipherRe = regexp.MustCompile(`^[A-Z0-9-]{3,32}$`)
-	// pemBlockRe validates a PEM block header.
-	pemBlockRe = regexp.MustCompile(`-----BEGIN [A-Za-z0-9 -]+-----`)
 )
 
 // NormalizeRemoteHost accepts a DNS name, IPv4 address, or IPv6 literal and
@@ -108,23 +107,29 @@ func Build(opts Options) ([]byte, error) {
 	if opts.Protocol != "tcp" && opts.Protocol != "udp" {
 		return nil, errors.New("protocol is invalid")
 	}
-	if !pemBlockRe.MatchString(opts.CASuffix) {
-		return nil, errors.New("CA certificate is invalid")
+	if err := validatePEM("CA certificate", opts.CASuffix, "CERTIFICATE"); err != nil {
+		return nil, err
 	}
-	if !pemBlockRe.MatchString(opts.ClientCertSuffix) {
-		return nil, errors.New("client certificate is invalid")
+	if err := validatePEM("client certificate", opts.ClientCertSuffix, "CERTIFICATE"); err != nil {
+		return nil, err
 	}
-	if !pemBlockRe.MatchString(opts.ClientKeySuffix) {
-		return nil, errors.New("client key is invalid")
+	if err := validatePEM("client key", opts.ClientKeySuffix, "PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY", "ED25519 PRIVATE KEY"); err != nil {
+		return nil, err
 	}
-	if strings.Contains(opts.TLSCryptSuffix, "-----BEGIN") && !pemBlockRe.MatchString(opts.TLSCryptSuffix) {
-		return nil, errors.New("TLS crypt key is invalid")
+	if opts.TLSCryptSuffix != "" {
+		if err := validatePEM("TLS crypt key", opts.TLSCryptSuffix, "OpenVPN Static key V1"); err != nil {
+			return nil, err
+		}
 	}
-	if opts.Cipher == "" {
+	cipher := strings.ToUpper(strings.TrimSpace(opts.Cipher))
+	if cipher == "" {
 		return nil, errors.New("cipher is required")
 	}
-	if !cipherRe.MatchString(opts.Cipher) {
+	if !cipherRe.MatchString(cipher) {
 		return nil, errors.New("cipher is invalid")
+	}
+	if opts.Topology != "" && opts.Topology != "subnet" {
+		return nil, errors.New("topology must be subnet")
 	}
 	if len(opts.RouteCIDRs) > 32 {
 		return nil, errors.New("too many routes")
@@ -160,9 +165,9 @@ func Build(opts Options) ([]byte, error) {
 	b.WriteString("nobind\n")
 	b.WriteString("persist-key\n")
 	b.WriteString("persist-tun\n")
-	fmt.Fprintf(&b, "cipher %s\n", opts.Cipher)
-	if opts.Topology == "subnet" {
-		b.WriteString("topology subnet\n")
+	fmt.Fprintf(&b, "cipher %s\n", cipher)
+	if opts.Topology != "" {
+		fmt.Fprintf(&b, "topology %s\n", opts.Topology)
 	}
 	// The deployment uses tls-crypt on the server side; the client embeds the
 	// shared key in a <tls-crypt> block. tls-crypt needs no key-direction.
@@ -189,9 +194,22 @@ func Build(opts Options) ([]byte, error) {
 		fmt.Fprintf(&b, "route %s\n", openVPNRouteArg(route))
 	}
 	for _, dns := range opts.DNSServers {
-		fmt.Fprintf(&b, "push \"dhcp-option DNS %s\"\n", dns)
+		fmt.Fprintf(&b, "dhcp-option DNS %s\n", dns)
 	}
 	return []byte(b.String()), nil
+}
+
+func validatePEM(label, raw string, allowedTypes ...string) error {
+	block, rest := pem.Decode([]byte(strings.TrimSpace(raw)))
+	if block == nil || len(block.Bytes) == 0 || strings.TrimSpace(string(rest)) != "" {
+		return fmt.Errorf("%s is invalid", label)
+	}
+	for _, allowed := range allowedTypes {
+		if block.Type == allowed {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s has unexpected PEM type %q", label, block.Type)
 }
 
 func openVPNRouteArg(route string) string {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -47,7 +48,9 @@ func main() {
 		}
 		if cfg.ServerConfPath != "" {
 			if values, err := serverconf.Parse(cfg.ServerConfPath); err != nil {
-				log.Printf("server config seed: parse %s failed: %v", cfg.ServerConfPath, err)
+				return fmt.Errorf("server config parse %s failed: %w", cfg.ServerConfPath, err)
+			} else if _, err := serverconf.NormalizeValues(values); err != nil {
+				return fmt.Errorf("server config %s violates deployment constraints: %w", cfg.ServerConfPath, err)
 			} else if seeded, err := db.SeedDefaultServerConfig(ctx, values); err != nil {
 				log.Printf("server config seed failed: %v", err)
 			} else if seeded {

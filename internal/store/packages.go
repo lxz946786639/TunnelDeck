@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
@@ -153,11 +154,24 @@ func (s *Store) CreateServerConfigRevision(ctx context.Context, rev ServerConfig
 	values, _ := json.Marshal(rev.Values)
 	diff, _ := json.Marshal(rev.Diff)
 	precheck, _ := json.Marshal(rev.Precheck)
-	_, err := s.DB.ExecContext(ctx, `
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Preview requests can arrive concurrently from multiple admin tabs. Lock
+	// the revision stream while deriving MAX(version)+1 so the history remains
+	// strictly ordered instead of creating duplicate version numbers.
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "server_config_revisions"); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO server_config_revisions(id, version, values, diff, precheck, state, previous_id, created_by)
 		VALUES ($1, COALESCE((SELECT MAX(version) FROM server_config_revisions), 0) + 1, $2, $3, $4, 'draft', $5, $6)`,
-		rev.ID, values, diff, precheck, rev.PreviousID, rev.CreatedBy)
-	return err
+		rev.ID, values, diff, precheck, rev.PreviousID, rev.CreatedBy); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ListServerConfigRevisions returns newest revisions.
@@ -210,29 +224,57 @@ func (s *Store) FindServerConfigRevision(ctx context.Context, id uuid.UUID) (Ser
 // The revision is attributed to the system (created_by NULL) and marked with
 // precheck source "server.conf" so it is distinguishable from manual edits.
 func (s *Store) SeedDefaultServerConfig(ctx context.Context, values map[string]any) (bool, error) {
-	var count int
-	if err := s.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM server_config_revisions").Scan(&count); err != nil {
-		return false, err
-	}
-	if count > 0 {
-		return false, nil
-	}
-	precheck := map[string]any{"status": "ok", "source": "server.conf"}
-	_, err := s.DB.ExecContext(ctx, `
-		INSERT INTO server_config_revisions(id, version, values, diff, precheck, state, previous_id, created_by, applied_at)
-		VALUES ($1, 1, $2, '[]'::jsonb, $3, 'applied', NULL, NULL, now())`,
-		uuid.New(), mustJSON(values), mustJSON(precheck))
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
-	return true, nil
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "server_config_revisions"); err != nil {
+		return false, err
+	}
+	var count int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM server_config_revisions").Scan(&count); err != nil {
+		return false, err
+	}
+	if count > 0 {
+		return false, tx.Commit()
+	}
+	precheck := map[string]any{"status": "ok", "source": "server.conf"}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO server_config_revisions(id, version, values, diff, precheck, state, previous_id, created_by, applied_at)
+		VALUES ($1, 1, $2, '[]'::jsonb, $3, 'applied', NULL, NULL, now())`,
+		uuid.New(), mustJSON(values), mustJSON(precheck)); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
-// MarkServerConfigApplied marks a revision as applied.
+// MarkServerConfigApplied marks one revision as the sole applied revision.
+// Older applied rows remain in history as rolled_back revisions so the state
+// column describes the effective configuration unambiguously.
 func (s *Store) MarkServerConfigApplied(ctx context.Context, id uuid.UUID) error {
-	_, err := s.DB.ExecContext(ctx, `
-		UPDATE server_config_revisions SET state = 'applied', applied_at = now() WHERE id = $1`, id)
-	return err
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE server_config_revisions
+		SET state = 'rolled_back'
+		WHERE state = 'applied' AND id <> $1`, id); err != nil {
+		return err
+	}
+	result, err := tx.ExecContext(ctx, `
+		UPDATE server_config_revisions
+		SET state = 'applied', applied_at = now()
+		WHERE id = $1`, id)
+	if err != nil {
+		return err
+	}
+	if affected, _ := result.RowsAffected(); affected != 1 {
+		return errors.New("server config revision not found")
+	}
+	return tx.Commit()
 }
 
 // MarkServerConfigRolledBack marks a revision as rolled back.
@@ -240,6 +282,40 @@ func (s *Store) MarkServerConfigRolledBack(ctx context.Context, id uuid.UUID) er
 	_, err := s.DB.ExecContext(ctx, `
 		UPDATE server_config_revisions SET state = 'rolled_back' WHERE id = $1`, id)
 	return err
+}
+
+// MarkServerConfigRollback atomically moves the current applied revision back
+// to rolled_back and makes the selected predecessor the sole applied revision.
+func (s *Store) MarkServerConfigRollback(ctx context.Context, currentID, targetID uuid.UUID) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE server_config_revisions SET state = 'rolled_back'
+		WHERE state = 'applied' AND id <> $1`, targetID); err != nil {
+		return err
+	}
+	current, err := tx.ExecContext(ctx, `
+		UPDATE server_config_revisions SET state = 'rolled_back'
+		WHERE id = $1 AND state = 'applied'`, currentID)
+	if err != nil {
+		return err
+	}
+	if affected, _ := current.RowsAffected(); affected != 1 {
+		return errors.New("current server config revision is not applied")
+	}
+	target, err := tx.ExecContext(ctx, `
+		UPDATE server_config_revisions SET state = 'applied', applied_at = now()
+		WHERE id = $1`, targetID)
+	if err != nil {
+		return err
+	}
+	if affected, _ := target.RowsAffected(); affected != 1 {
+		return errors.New("target server config revision not found")
+	}
+	return tx.Commit()
 }
 
 // LatestServerConfig returns the newest applied revision values.

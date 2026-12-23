@@ -820,6 +820,45 @@ func (s *Store) CertificateAssetCertificates(ctx context.Context, userID uuid.UU
 	return result, rows.Err()
 }
 
+// CertificateAssetActiveCertificates returns certificate versions that can
+// still affect an account's access. Superseded, revoked, and failed issuance
+// rows are historical records and must not be sent through expiry revocation
+// again. A failed replacement does not hide the previous usable version, so
+// this intentionally filters by lifecycle state instead of taking the newest
+// row across all states.
+func (s *Store) CertificateAssetActiveCertificates(ctx context.Context, userID uuid.UUID) ([]domain.CertificateVersion, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT DISTINCT ON (c.common_name)
+			c.id, c.certificate_id, c.common_name, c.serial, c.fingerprint, c.state,
+			c.not_before, c.not_after, c.issued_at, c.renewed_from_id, c.revoked_at,
+			c.issued_policy_revision_id, c.config_ready, c.operation_id, c.metadata
+		FROM certificate_versions c
+		JOIN certificates d ON d.id = c.certificate_id
+		WHERE d.user_id = $1 AND d.deleted_at IS NULL
+		  AND c.state IN ('pending','valid','expiring','expired','revoking')
+		ORDER BY c.common_name, c.issued_at DESC, c.id DESC`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]domain.CertificateVersion, 0)
+	for rows.Next() {
+		var cert domain.CertificateVersion
+		var state string
+		var metadata []byte
+		if err := rows.Scan(&cert.ID, &cert.CertificateID, &cert.CommonName, &cert.Serial,
+			&cert.Fingerprint, &state, &cert.NotBefore, &cert.NotAfter, &cert.IssuedAt,
+			&cert.RenewedFromID, &cert.RevokedAt, &cert.IssuedPolicyRevisionID,
+			&cert.ConfigReady, &cert.OperationID, &metadata); err != nil {
+			return nil, err
+		}
+		cert.State = domain.CertificateState(state)
+		cert.Metadata = CertificateVersionMetadata(metadata)
+		result = append(result, cert)
+	}
+	return result, rows.Err()
+}
+
 // CertificateVersionMetadata decodes the JSONB metadata column of one
 // certificate version (purpose, fixed_ip, renewed_from_cn, ...).
 func CertificateVersionMetadata(metadata []byte) map[string]any {

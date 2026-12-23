@@ -1,5 +1,7 @@
 # TunnelDeck 更新指南
 
+> `172.16.30.227` 当前为测试环境。下文旧有“生产”字样是历史部署说明，不代表该主机属于生产环境；运行破坏性命令前仍须确认项目名与 volume。
+
 ## 为什么以前更新慢
 
 旧流程每次都在 227 的 Docker 里完整重建：`pnpm install`（经常网络超时）→ `vite build` → `go mod download` → `go build`。任何一层失败就要 `--no-cache` 全量重来，一次 5 分钟以上。另外 `COPY . .` 会把整个仓库拷进构建上下文，改任何无关文件都会让 Go 构建层缓存失效。
@@ -46,6 +48,10 @@ ssh app227 'cd /opt/docker-data/TunnelDeck && ./deploy/deploy-tunneldeck.sh api 
 ./deploy/deploy-tunneldeck.sh logs api       # 跟踪日志
 ./deploy/deploy-tunneldeck.sh restart api    # 仅重启
 ```
+
+Agent、OpenVPN 入口或 Dockerfile 变更必须一并重建对应镜像（`agent`、`openvpn`）；API/worker 生命周期变更重建 `api`。PKI 新建和权限修复由 Agent 启动时完成：空 PKI volume 会创建 CA/server/DH/CRL，完整 PKI 保留原数据，非空半成品会拒绝启动。不要为修复启动错误直接删除挂载卷；先核对并备份证书资产。
+
+发布前至少执行 `go test ./...`、`go vet ./...`，以及 `frontend` 目录中的 `pnpm test`、`pnpm typecheck`、`pnpm build`。完整签发和下载 E2E 说明见《全栈实施运行手册》的“证书签发 E2E”；该测试会产生新证书，只能针对隔离测试环境运行。
 
 ### 各模式耗时对比（227 实测）
 
@@ -115,6 +121,7 @@ ssh app227 'cd /opt/docker-data/TunnelDeck && ./deploy/deploy-tunneldeck.sh api 
 - 证书上限、密码最小长度、会话时长、登录锁定、证书提醒梯度全部从缓存读取并即时生效；不再使用 `TUNNELDECK_SESSION_*` / `TUNNELDECK_LOGIN_*` 环境变量作为第二配置源。
 - `RetentionWorker` 每小时按保留期清理过期 `audit_events`、`vpn_sessions`（级联连接事件/流量样本）以及超期且非 `running` 的 `backup_records` 与 `BackupPath/<id>/` 归档目录，并写 `system.retention_cleanup` 审计；将保留期设为 0 可禁用对应清理。
 - 前端「系统管理 → 全局策略」以及「网络管理」「服务配置」「客户端接入」页统一使用底部全局操作栏 `FormActionBar`（左侧状态提示 + 右侧重置/主操作）；通过 Dockerfile 重建前端时记得同步 `frontend/src`，不能只复制 `frontend/static`。
+- 「服务配置」预检只生成草稿，不会修改 OpenVPN 运行文件；确认应用或回滚会自动受控重启 OpenVPN，并等待 management 恢复后才算任务成功。容器内端口固定为 `1194`，topology 固定为 `subnet`，重复 CN 固定关闭；页面不再提供这些不可用开关，API、Agent、profile 生成和环境变量校验也会拒绝其他 topology。
 
 ## 用户与证书回收站
 

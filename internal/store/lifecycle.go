@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -9,6 +11,102 @@ import (
 
 	"ovpn-admin/internal/domain"
 )
+
+// QueueCertificateLifecycleOperation serializes lifecycle work by certificate
+// identity. A revoke also closes the download/authentication window in the
+// same transaction as enqueueing its operation.
+func (s *Store) QueueCertificateLifecycleOperation(ctx context.Context, op domain.Operation, key string, actorID *uuid.UUID, input any, certificateID, versionID uuid.UUID, revoke bool) (domain.Operation, bool, error) {
+	raw := json.RawMessage("{}")
+	if input != nil {
+		encoded, err := json.Marshal(input)
+		if err != nil {
+			return op, false, err
+		}
+		raw = encoded
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return op, false, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", certificateID.String()); err != nil {
+		return op, false, err
+	}
+	var existing uuid.UUID
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM operations WHERE idempotency_key=$1", key).Scan(&existing); err == nil {
+		if err := tx.Commit(); err != nil {
+			return op, false, err
+		}
+		queued, err := s.FindOperation(ctx, existing)
+		if err == nil && (queued.Type != op.Type || queued.TargetType != "certificate" || queued.TargetID == nil || *queued.TargetID != certificateID) {
+			return op, false, errors.New("idempotency key belongs to a different operation")
+		}
+		return queued, true, err
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return op, false, err
+	}
+	var lockedID uuid.UUID
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM certificates
+		WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, certificateID).Scan(&lockedID); err != nil {
+		return op, false, err
+	}
+	var activeID uuid.UUID
+	err = tx.QueryRowContext(ctx, `SELECT id FROM operations
+		WHERE target_type='certificate' AND target_id=$1
+		  AND type IN ('certificate_issue','certificate_renew','certificate_rotate','certificate_revoke','certificate_delete')
+		  AND state IN ('queued','running','retrying')
+		ORDER BY created_at,id LIMIT 1`, certificateID).Scan(&activeID)
+	if err == nil {
+		return op, false, errors.New("certificate has an active operation")
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return op, false, err
+	}
+
+	var currentCN string
+	var currentState string
+	err = tx.QueryRowContext(ctx, `
+		SELECT common_name,state FROM certificate_versions
+		WHERE id=$1 AND certificate_id=$2
+		  AND state IN ('valid','expiring','expired','revoking')
+		  AND NOT EXISTS (
+			SELECT 1 FROM certificate_versions newer
+			WHERE newer.certificate_id=certificate_versions.certificate_id
+			  AND (newer.issued_at,newer.id)>(certificate_versions.issued_at,certificate_versions.id)
+		  ) FOR UPDATE`, versionID, certificateID).Scan(&currentCN, &currentState)
+	if err != nil {
+		return op, false, err
+	}
+	if currentCN == "" {
+		return op, false, errors.New("certificate version is no longer current")
+	}
+	if currentState == "revoking" && !revoke {
+		return op, false, errors.New("certificate is already revoking")
+	}
+	if revoke {
+		if _, err := tx.ExecContext(ctx, `UPDATE certificate_versions
+			SET state='revoking', config_ready=false
+			WHERE id=$1 AND certificate_id=$2`, versionID, certificateID); err != nil {
+			return op, false, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE certificates
+			SET config_ready=false WHERE id=$1 AND deleted_at IS NULL`, certificateID); err != nil {
+			return op, false, err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE certificate_vpn_credentials
+			SET enabled=false, updated_at=now() WHERE certificate_id=$1`, certificateID); err != nil {
+			return op, false, err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO operations(id,idempotency_key,type,target_type,target_id,state,actor_id,request_id,input)
+		VALUES($1,$2,$3,'certificate',$4,'queued',$5,$6,$7)`, op.ID, key, op.Type, certificateID, actorID, op.RequestID, raw); err != nil {
+		return op, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return op, false, err
+	}
+	return op, false, nil
+}
 
 // MarkCertificateRevoked revokes every still-usable issuance version for a
 // common name, then disables its stable access identity and VPN credential.

@@ -66,6 +66,18 @@ func TestParseIssueResult(t *testing.T) {
 	}
 }
 
+func TestValidateAgentIssueResult(t *testing.T) {
+	valid := agentIssueResult{CommonName: "td-dev-test01", Serial: "4A3B2C"}
+	if err := validateAgentIssueResult(valid, "td-dev-test01"); err != nil {
+		t.Fatalf("expected matching common name to pass, got %v", err)
+	}
+	for _, result := range []agentIssueResult{{Serial: "4A3B2C"}, {CommonName: "td-dev-other", Serial: "4A3B2C"}} {
+		if err := validateAgentIssueResult(result, "td-dev-test01"); err == nil {
+			t.Fatalf("expected mismatched agent result to fail: %+v", result)
+		}
+	}
+}
+
 func TestIssueTargetStandalone(t *testing.T) {
 	target := IssueTarget{New: true}
 	if target.UserID != nil {
