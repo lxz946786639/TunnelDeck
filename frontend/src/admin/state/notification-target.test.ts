@@ -15,6 +15,6 @@ describe("notification target mapping", () => {
         state: "pending",
         created_at: "2026-01-01T00:00:00Z",
       }),
-    ).toBe("/admin/user-verifications?request=v-1");
+    ).toBe("/admin/users?tab=verifications&request=v-1");
   });
 });

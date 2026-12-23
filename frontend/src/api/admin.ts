@@ -58,6 +58,7 @@ export type VerificationRequestFilters = {
   state?: string;
   username?: string;
   real_name?: string;
+  limit?: number;
 };
 
 export const listVerificationRequests = (filters: VerificationRequestFilters = {}, signal?: AbortSignal) => {
@@ -65,6 +66,7 @@ export const listVerificationRequests = (filters: VerificationRequestFilters = {
   if (filters.state) params.set("state", filters.state);
   if (filters.username?.trim()) params.set("username", filters.username.trim());
   if (filters.real_name?.trim()) params.set("real_name", filters.real_name.trim());
+  if (filters.limit) params.set("limit", String(filters.limit));
   const query = params.toString();
   return apiFetch<{ items: import("./types").ApiUserVerificationRequest[]; next_cursor?: string }>(
     "/user-verifications" + (query ? "?" + query : ""),

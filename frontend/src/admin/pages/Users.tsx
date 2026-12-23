@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { FileUp, UserPlus, KeyRound, Ban, Pencil, RotateCcw, Trash2, CalendarPlus } from "lucide-react";
+import { FileUp, UserPlus, KeyRound, Ban, Pencil, RotateCcw, Trash2, CalendarPlus, RefreshCcw } from "lucide-react";
 import {
   Button,
   Card,
@@ -8,6 +8,7 @@ import {
   Input,
   PageHeader,
   SearchInput,
+  Tabs,
   Textarea,
 } from "../../ds/primitives";
 import { DataTable, FilterBar } from "../../ds/table";
@@ -18,6 +19,7 @@ import { fmtDateTime, daysUntil, fmtDate, requestFailureMessage } from "../../li
 import { accountSourceLabel } from "../../lib/account";
 import { Filter, Status, useInventory, type Account } from "../Inventory";
 import ImportUsers from "./ImportUsers";
+import UserVerifications from "./UserVerifications";
 import {
   createUser,
   deleteUser,
@@ -25,6 +27,7 @@ import {
   resetUserPassword,
   restoreUser,
   renewUser,
+  listVerificationRequests,
   updateUser,
   type UpdateUserInput,
 } from "../../api/admin";
@@ -42,8 +45,13 @@ export default function Users() {
   const [q, setQ] = useState("");
   const [role, setRole] = useState("");
   const [state, setState] = useState("");
-  const { path } = useRouter();
-  const linkedUser = new URLSearchParams(path.split("?")[1] ?? "").get("user") ?? "";
+  const { path, navigate } = useRouter();
+  const query = new URLSearchParams(path.split("?")[1] ?? "");
+  const tab: "accounts" | "verifications" = query.get("tab") === "verifications" ? "verifications" : "accounts";
+  const linkedUser = query.get("user") ?? "";
+  const [pendingVerificationCount, setPendingVerificationCount] = useState(0);
+  const [verificationRefreshKey, setVerificationRefreshKey] = useState(0);
+  const [pendingCountRefreshKey, setPendingCountRefreshKey] = useState(0);
   const [detailId, setDetailId] = useState<string>();
   const detail = users.find((u) => u.id === detailId);
   const show = (u?: Account) => setDetailId(u?.id);
@@ -81,6 +89,18 @@ export default function Users() {
   }, [defaultsApplied, settings.default_account_type, settings.temp_account_default_days]);
 
   useEffect(() => {
+    const controller = new AbortController();
+    listVerificationRequests({ state: "pending", limit: 100 }, controller.signal)
+      .then((result) => {
+        if (!controller.signal.aborted) setPendingVerificationCount(result.items.length);
+      })
+      .catch(() => {
+        // Keep the last known count; opening the verification tab shows its own error.
+      });
+    return () => controller.abort();
+  }, [verificationRefreshKey, pendingCountRefreshKey]);
+
+  useEffect(() => {
     if (!linkedUser || handledLinkedUser.current === linkedUser) return;
     const target = users.find((u) => u.id === linkedUser);
     if (target) {
@@ -96,6 +116,17 @@ export default function Users() {
       (!state || u.status === state),
   );
   const certificateCount = (id: string) => certificates.filter((d) => d.userId === id && d.certStatus !== "revoked").length;
+  const goTab = (next: "accounts" | "verifications") => {
+    setError("");
+    setDetailId(undefined);
+    navigate(next === "verifications" ? "/admin/users?tab=verifications" : "/admin/users");
+  };
+
+  const refreshCurrent = () => {
+    if (tab === "verifications") setVerificationRefreshKey((value) => value + 1);
+    else void refresh();
+  };
+
   const canRenew = (u: Account) =>
     u.accountType === "temp" &&
     (u.status === "active" || u.status === "first_login") &&
@@ -270,9 +301,12 @@ export default function Users() {
     <>
       <PageHeader
         title="用户管理"
-        desc="管理 TunnelDeck 本地账号、账号来源、角色、长期 / 临时账号与停用恢复"
+        desc="管理本地账号、角色、账号来源、有效期、实名认证审批与停用恢复"
         actions={
           <>
+            <Button icon={<RefreshCcw size={15} />} onClick={refreshCurrent}>
+              刷新
+            </Button>
             <Button icon={<FileUp size={15} />} onClick={() => setImportOpen(true)}>
               CSV 导入
             </Button>
@@ -283,6 +317,18 @@ export default function Users() {
         }
       />
       {error && <Banner tone="bad" className="mb-4">{error}</Banner>}
+      <div className="mb-5 overflow-auto">
+        <Tabs
+          className="min-w-max"
+          tabs={[
+            { key: "accounts", label: "账号列表", count: users.length },
+            { key: "verifications", label: "认证申请", count: pendingVerificationCount },
+          ]}
+          value={tab}
+          onChange={goTab}
+        />
+      </div>
+      {tab === "accounts" ? (
       <Card>
         <FilterBar>
           <SearchInput className="w-64" placeholder="搜索用户名 / 姓名 / 来源 / 备注" value={q} onChange={setQ} />
@@ -369,6 +415,12 @@ export default function Users() {
           ]}
         />
       </Card>
+      ) : (
+        <UserVerifications
+          refreshKey={verificationRefreshKey}
+          onChanged={() => setPendingCountRefreshKey((value) => value + 1)}
+        />
+      )}
       {detail && (
         <Drawer open onClose={() => show(undefined)} title={"账号详情 · " + detail.login} width={560}>
           <DescList
