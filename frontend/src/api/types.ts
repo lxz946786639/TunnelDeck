@@ -212,6 +212,7 @@ export type ApiNetworkDefaults = {
   mode: "full_tunnel" | "split_tunnel"
   dns_servers: string[]
   allowed_routes: string[]
+  default_routes: string[]
   allowed_dns: string[]
   nat_enabled: boolean
   nat_chain: string

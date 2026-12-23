@@ -35,6 +35,7 @@ const blankDefaults = (): ApiNetworkDefaults => ({
   mode: "full_tunnel",
   dns_servers: [],
   allowed_routes: [],
+  default_routes: [],
   allowed_dns: [],
   nat_enabled: false,
   nat_chain: "TunnelDeck",
@@ -54,6 +55,7 @@ function normalizeDefaults(value: unknown): ApiNetworkDefaults {
     mode: raw.mode === "split_tunnel" ? "split_tunnel" : "full_tunnel",
     dns_servers: stringList(raw.dns_servers),
     allowed_routes: stringList(raw.allowed_routes),
+    default_routes: stringList(raw.default_routes),
     allowed_dns: stringList(raw.allowed_dns),
     nat_enabled: typeof raw.nat_enabled === "boolean" ? raw.nat_enabled : base.nat_enabled,
     nat_chain: typeof raw.nat_chain === "string" ? raw.nat_chain : base.nat_chain,
@@ -131,6 +133,14 @@ export default function Network() {
         allowed_routes: defaults.allowed_routes.filter((cidr) =>
           serverRoutes.some((route) => route.cidr === cidr),
         ),
+        // 默认推送网段只保留批准范围内且仍在路由表中的项；full_tunnel 不下发。
+        default_routes:
+          defaults.mode === "split_tunnel"
+            ? defaults.default_routes.filter((cidr) =>
+                defaults.allowed_routes.includes(cidr) &&
+                serverRoutes.some((route) => route.cidr === cidr),
+              )
+            : [],
       };
       await saveNetworkDefaults(payload);
       await refreshDefaults();
@@ -243,12 +253,15 @@ export default function Network() {
             <Field label="默认路由模式" hint="全流量模式会下发 redirect-gateway，指定网段模式只推送下方业务网段">
               <Select
                 value={defaults.mode}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const nextMode = e.target.value === "split_tunnel" ? "split_tunnel" : "full_tunnel";
                   setDefaults({
                     ...defaults,
-                    mode: e.target.value === "split_tunnel" ? "split_tunnel" : "full_tunnel",
-                  })
-                }
+                    mode: nextMode,
+                    // full_tunnel 不下发指定网段；切回 split_tunnel 时由管理员重新勾选。
+                    default_routes: nextMode === "split_tunnel" ? defaults.default_routes : [],
+                  });
+                }}
               >
                 <option value="full_tunnel">转发全部 IPv4 流量</option>
                 <option value="split_tunnel">仅转发指定网段</option>
@@ -314,6 +327,55 @@ export default function Network() {
                 )}
               </div>
             </Field>
+            {defaults.mode === "split_tunnel" && (
+              <Field
+                label="默认推送网段"
+                hint="仅转发指定网段模式下，签发时默认推送给客户端的网段；从批准范围内勾选，未勾选的网段不会随默认值下发"
+              >
+                <div className="max-h-48 space-y-1 overflow-auto rounded-md border border-line-strong bg-surface px-2.5 py-2">
+                  {serverRoutesLoading ? (
+                    <div className="text-sm text-ink-2">路由信息读取中…</div>
+                  ) : serverRoutesError ? (
+                    <div className="flex flex-wrap items-center gap-2 text-sm text-bad">
+                      <span>{serverRoutesError}</span>
+                      <Button size="sm" variant="ghost" onClick={() => void refreshServerRoutes()}>
+                        重试
+                      </Button>
+                    </div>
+                  ) : (() => {
+                    const candidates = serverRoutes.filter((route) =>
+                      defaults.allowed_routes.includes(route.cidr),
+                    );
+                    if (candidates.length === 0) {
+                      return (
+                        <div className="text-sm text-ink-2">
+                          批准范围为空，请先勾选批准路由范围后再选择默认推送网段。
+                        </div>
+                      );
+                    }
+                    return candidates.map((route) => {
+                      const cidr = route.cidr;
+                      const checked = defaults.default_routes.includes(cidr);
+                      return (
+                        <Checkbox
+                          key={route.id}
+                          checked={checked}
+                          onChange={(v) =>
+                            setDefaults({
+                              ...defaults,
+                              default_routes: checked
+                                ? defaults.default_routes.filter((item) => item !== cidr)
+                                : [...defaults.default_routes, cidr],
+                            })
+                          }
+                          label={<span className="font-mono text-sm">{cidr}</span>}
+                        />
+                      );
+                    });
+                  })()}
+                </div>
+              </Field>
+            )}
             <Field label="批准 DNS 范围（每行一个）" hint="留空表示不限制；配置后严格校验 DNS 是否在此范围内">
               <textarea
                 className="min-h-16 w-full rounded-md border border-line-strong bg-surface px-2.5 py-2 font-mono text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"

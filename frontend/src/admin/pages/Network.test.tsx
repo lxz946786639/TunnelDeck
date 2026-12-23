@@ -63,6 +63,7 @@ function setup(overrides: { probe?: unknown; routes?: typeof mocks.configState.s
       mode: "split_tunnel",
       dns_servers: ["114.114.114.114"],
       allowed_routes: ["172.16.0.0/16"],
+      default_routes: [],
       allowed_dns: [],
       nat_enabled: false,
       nat_chain: "TunnelDeck",
@@ -153,6 +154,37 @@ describe("Network page", () => {
     };
     expect(saved.dns_servers).toContain("223.5.5.5");
     expect(saved.dns_servers).toContain("114.114.114.114");
+  });
+
+  it("selects default push routes from the approved scope and saves them", async () => {
+    setup({
+      routes: [routeA, routeB],
+    });
+    expect(await screen.findByText("默认路由与 DNS")).toBeInTheDocument();
+    // routeA（172.16.20.0/24）在默认批准范围 172.16.0.0/16 内；勾选 routeB 使其也进入批准范围
+    // 批准路由范围列表：routeA 已勾选，routeB 未勾选
+    const routeBCheckbox = await screen.findByRole("checkbox", { name: "192.168.122.0/24" });
+    fireEvent.click(routeBCheckbox);
+    // 默认推送网段列表出现（split_tunnel 模式），候选含批准范围内的 routeA 与 routeB
+    expect(screen.getByText("默认推送网段")).toBeInTheDocument();
+    // split_tunnel 模式：批准范围列表[0]=routeA(未勾), [1]=routeB(已勾)；
+    // 默认推送候选只含批准范围内的项。先勾选 routeA 使其进入批准范围，
+    // 再在推送候选里勾选 routeA。
+    const scopeCheckboxes = await screen.findAllByRole("checkbox");
+    fireEvent.click(scopeCheckboxes[0]);
+    // 现在批准范围 = {routeA, routeB}；推送候选出现 routeA、routeB 两项。
+    const pushCheckboxes = await screen.findAllByRole("checkbox");
+    // 顺序：批准范围[0]=routeA(已勾), [1]=routeB(已勾), 推送候选[2]=routeA, [3]=routeB, NAT[4], 转发[5]
+    fireEvent.click(pushCheckboxes[2]);
+    fireEvent.click(screen.getByRole("button", { name: "保存默认值" }));
+    await waitFor(() => expect(mocks.saveNetworkDefaults).toHaveBeenCalled());
+    const saved = mocks.saveNetworkDefaults.mock.calls[0][0] as {
+      allowed_routes: string[];
+      default_routes: string[];
+    };
+    expect(saved.allowed_routes).toEqual(expect.arrayContaining(["172.16.20.0/24", "192.168.122.0/24"]));
+    expect(saved.allowed_routes).toHaveLength(2);
+    expect(saved.default_routes).toEqual(["172.16.20.0/24"]);
   });
 
   it("warns when the probe returns no DNS", async () => {

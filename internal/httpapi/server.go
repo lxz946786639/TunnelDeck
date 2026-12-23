@@ -1064,6 +1064,7 @@ func (s *Server) networkDefaults(w http.ResponseWriter, r *http.Request) {
 		Mode           string   `json:"mode"`
 		DNSServers     []string `json:"dns_servers"`
 		AllowedRoutes  []string `json:"allowed_routes"`
+		DefaultRoutes   []string `json:"default_routes"`
 		AllowedDNS     []string `json:"allowed_dns"`
 		NATEnabled     bool     `json:"nat_enabled"`
 		NATChain       string   `json:"nat_chain"`
@@ -1089,7 +1090,7 @@ func (s *Server) networkDefaults(w http.ResponseWriter, r *http.Request) {
 		// RouteCIDRs retired: the authoritative default-route source is the
 		// server_routes table (see /api/v1/server/routes).
 		Mode: mode, DNSServers: input.DNSServers,
-		AllowedRoutes: input.AllowedRoutes, AllowedDNS: input.AllowedDNS,
+		AllowedRoutes: input.AllowedRoutes, DefaultRoutes: input.DefaultRoutes, AllowedDNS: input.AllowedDNS,
 		NATEnabled: input.NATEnabled, NATChain: input.NATChain, ForwardEnabled: input.ForwardEnabled,
 	}
 	if err := s.Store.SaveNetworkDefaults(r.Context(), defaults, &session.User.ID); err != nil {

@@ -530,9 +530,15 @@ func buildRequestPolicySnapshot(defaults store.NetworkDefaults, routeCIDRs []str
 	if mode != domain.PolicyFullTunnel && mode != domain.PolicySplitTunnel {
 		mode = domain.PolicySplitTunnel
 	}
+	// split_tunnel 模式下默认推送网段优先取 default_routes（管理员在批准范围内
+	// 选定的子集）；未配置时回退为全部服务端路由。full_tunnel 不推送指定网段。
+	pushRoutes := routeCIDRs
+	if mode == domain.PolicySplitTunnel && len(defaults.DefaultRoutes) > 0 {
+		pushRoutes = defaults.DefaultRoutes
+	}
 	policy := domain.RoutingPolicy{
 		Mode:       mode,
-		RouteCIDRs: routeCIDRs,
+		RouteCIDRs: pushRoutes,
 		DNSServers: defaults.DNSServers,
 		Inherited:  true,
 		Source:     string(domain.PolicySourceServerDefault),
