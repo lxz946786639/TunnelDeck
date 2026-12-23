@@ -48,6 +48,7 @@ export type PortalRequest = {
   /** Server-derived display state: pending/approved/issuing/completed/issue_failed/rejected. */
   displayState: string;
   createdAt: string;
+  reviewedAt?: string;
   vpnUsername?: string;
   passwordRevealedAt?: string;
   validityDays: number;
@@ -277,6 +278,7 @@ function usePersonalData(session: Session): PersonalData {
         status: item.state,
         displayState: item.display_state ?? item.state,
         createdAt: item.created_at,
+        reviewedAt: item.reviewed_at,
         vpnUsername: item.vpn_username,
         passwordRevealedAt: item.password_revealed_at,
         validityDays: item.validity_days,
