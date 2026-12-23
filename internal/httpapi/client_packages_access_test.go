@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"strings"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -132,5 +133,34 @@ func TestPortalClientPackagesOnlyExposePublishedDownloads(t *testing.T) {
 	}
 	if ownDraft != 1 {
 		t.Fatalf("admin draft list: draft rows = %d, want 1", ownDraft)
+	}
+}
+
+// TestClientPackageDownloadFilename verifies the human-readable download name
+// derived from package metadata and the Content-Disposition header set on the
+// download response (browsers otherwise name navigation downloads after the UUID).
+func TestClientPackageDownloadFilename(t *testing.T) {
+	pkg := store.ClientPackage{Name: "OpenVPN Connect", Version: "2026-12-17"}
+	if got := clientPackageDownloadFilename(pkg, "abc.msI"); got != "OpenVPN Connect-2026-12-17.msI" {
+		t.Fatalf("filename = %q", got)
+	}
+	if got := clientPackageDownloadFilename(pkg, "abc"); got != "OpenVPN Connect-2026-12-17" {
+		t.Fatalf("filename without extension = %q", got)
+	}
+
+	header := contentDispositionAttachment("OpenVPN Connect-2026-12-17.msi")
+	if !strings.Contains(header, `filename="OpenVPN Connect-2026-12-17.msi"`) {
+		t.Fatalf("header missing legacy filename: %s", header)
+	}
+	if !strings.Contains(header, "filename*=UTF-8''") {
+		t.Fatalf("header missing RFC 5987 filename*: %s", header)
+	}
+
+	utf8 := contentDispositionAttachment("客户端安装包.msi")
+	if !strings.Contains(utf8, "filename*=UTF-8''") {
+		t.Fatalf("utf8 header missing filename*: %s", utf8)
+	}
+	if strings.Contains(utf8, `filename="客户端`) {
+		t.Fatalf("legacy filename must be ascii-sanitized: %s", utf8)
 	}
 }

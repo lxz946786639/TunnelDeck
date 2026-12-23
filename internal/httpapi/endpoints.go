@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -2171,7 +2172,24 @@ func (s *Server) clientPackageDownload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = s.Store.RecordClientPackageEvent(r.Context(), id, &session.User.ID, "download", "succeeded")
+	// Browsers name navigation downloads after the last URL segment (the UUID),
+	// so set an explicit Content-Disposition with a human-readable name.
+	w.Header().Set("Content-Disposition", contentDispositionAttachment(clientPackageDownloadFilename(pkg, name)))
 	http.ServeFile(w, r, target)
+}
+
+// clientPackageDownloadFilename builds a human-readable download name from the
+// package metadata, keeping the stored file extension.
+func clientPackageDownloadFilename(pkg store.ClientPackage, storedName string) string {
+	extension := path.Ext(storedName)
+	base := strings.TrimSpace(pkg.Name + "-" + pkg.Version)
+	if base == "" {
+		base = strings.TrimSuffix(storedName, extension)
+	}
+	if extension == "" {
+		return base
+	}
+	return base + extension
 }
 
 // clientPackageIDFromPath extracts the package id from a sub-path.
@@ -2191,6 +2209,25 @@ func clientPackageArchiveExtension(filename string) string {
 		return ".zip"
 	}
 	return extension
+}
+
+// contentDispositionAttachment builds a Content-Disposition header value for
+// an attachment download. Non-ASCII filenames are percent-encoded in both the
+// legacy filename parameter and the RFC 5987 filename* parameter so browsers
+// that ignore filename* still get a usable (escaped) name.
+func contentDispositionAttachment(filename string) string {
+	ascii := make([]rune, 0, len(filename))
+	for _, r := range filename {
+		if r >= 0x20 && r <= 0x7e && r != '"' && r != '\\' && r != '/' {
+			ascii = append(ascii, r)
+		} else {
+			ascii = append(ascii, '_')
+		}
+	}
+	// RFC 5987 percent-encodes with %20 for spaces; url.QueryEscape uses '+',
+	// so convert it back.
+	encoded := strings.ReplaceAll(url.QueryEscape(filename), "+", "%20")
+	return "attachment; filename=\"" + string(ascii) + "\"; filename*=UTF-8''" + encoded
 }
 
 // clientPackagePublish publishes a draft package.
