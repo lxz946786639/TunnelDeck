@@ -19,6 +19,9 @@ type NetworkDefaults struct {
 	Mode           string    `json:"mode"`
 	DNSServers     []string  `json:"dns_servers"`
 	AllowedRoutes  []string  `json:"allowed_routes"`
+	// DefaultRoutes 是 split_tunnel 模式下默认推送给客户端的网段（批准范围的子集）。
+	// full_tunnel 模式下为空；为空时签发回退为全部服务端路由。
+	DefaultRoutes  []string  `json:"default_routes"`
 	AllowedDNS     []string  `json:"allowed_dns"`
 	NATEnabled     bool      `json:"nat_enabled"`
 	NATChain       string    `json:"nat_chain"`
@@ -62,6 +65,9 @@ func (s *Store) LatestNetworkDefaults(ctx context.Context) (NetworkDefaults, err
 	}
 	if defaults.AllowedRoutes == nil {
 		defaults.AllowedRoutes = []string{}
+	}
+	if defaults.DefaultRoutes == nil {
+		defaults.DefaultRoutes = []string{}
 	}
 	if defaults.AllowedDNS == nil {
 		defaults.AllowedDNS = []string{}

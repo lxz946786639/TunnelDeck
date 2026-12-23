@@ -229,7 +229,11 @@ export function defaultsFrom(
   const dnsServers = Array.isArray(defaults.dns_servers) ? defaults.dns_servers : [];
   return {
     mode: defaults.mode === "split_tunnel" ? "split_tunnel" : "full_tunnel",
-    routes: defaults.mode === "split_tunnel" ? [...routes] : [],
+    // split_tunnel 时默认推送网段优先取 default_routes（批准范围的子集），
+    // 未配置时回退为全部服务端路由。
+    routes: defaults.mode === "split_tunnel"
+      ? (defaults.default_routes?.length ? [...defaults.default_routes] : [...routes])
+      : [],
     dns: [...dnsServers],
   };
 }
