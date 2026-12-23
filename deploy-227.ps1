@@ -325,7 +325,10 @@ while ((Get-Date) -lt $restartDeadline) {
 }
 if (-not $restartOutput) { throw "remote service restart timed out; inspect /tmp/remote-restart.log on 227" }
 Write-Host $restartOutput
-Invoke-Remote 'rm -f /tmp/remote-restart.sh /tmp/remote-restart.log /tmp/remote-restart.done /tmp/remote-restart.pid' | Out-Null
+# Cleanup is best-effort: SELinux may refuse to remove files the detached
+# restart process touched, and a failed rm must not fail a successful restart
+# or skip health verification.
+Invoke-Remote 'rm -f /tmp/remote-restart.sh /tmp/remote-restart.log /tmp/remote-restart.done /tmp/remote-restart.pid' -IgnoreError | Out-Null
 Write-Ok 'Service restarted'# -- 6. verify --------------------------------------------------------------
 if (-not $SkipVerify) {
     Write-Step 'Health verification'
