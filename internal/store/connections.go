@@ -49,7 +49,11 @@ func (s *Store) UpsertVPNSession(ctx context.Context, session VPNSession) error 
 			bytes_in = EXCLUDED.bytes_in,
 			bytes_out = EXCLUDED.bytes_out,
 			source_ip = EXCLUDED.source_ip,
-			vpn_ip = EXCLUDED.vpn_ip
+			vpn_ip = EXCLUDED.vpn_ip,
+			common_name = EXCLUDED.common_name,
+			started_at = EXCLUDED.started_at,
+			ended_at = NULL,
+			end_reason = NULL
 		RETURNING id`,
 		session.ID, session.CertificateID, session.CertificateVersionID, session.ServerEpoch, session.ConnectionID, session.CommonName,
 		nullIfEmpty(session.SourceIP), nullIfEmpty(session.VPNIP),
