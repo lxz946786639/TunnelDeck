@@ -112,6 +112,7 @@ func (s *Server) myCertificateAssetCertificates(w http.ResponseWriter, r *http.R
 			"not_before": certificate.NotBefore, "not_after": certificate.NotAfter,
 			"issued_at": certificate.IssuedAt, "revoked_at": certificate.RevokedAt,
 			"config_ready": certificate.ConfigReady,
+			"metadata":     certificate.Metadata,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})

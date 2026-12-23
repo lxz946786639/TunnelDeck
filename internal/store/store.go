@@ -604,6 +604,73 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit int) ([]AuditEvent, e
 	return result, rows.Err()
 }
 
+// ListCertificateTimelineAuditEvents returns every audit event recorded for one
+// certificate asset, either directly (target_type 'certificate') or through one
+// of its certificate requests (target_type 'certificate_request'), oldest
+// first. The portal and admin timeline views rely on this.
+func (s *Store) ListCertificateTimelineAuditEvents(ctx context.Context, certificateID uuid.UUID) ([]AuditEvent, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT e.id, e.actor_id, COALESCE(u.username, ''), e.action, e.target_type, e.target_id,
+		       e.request_id, e.source, e.result, e.diff, e.created_at
+		FROM audit_events e LEFT JOIN users u ON u.id = e.actor_id
+		WHERE (e.target_type = 'certificate' AND e.target_id = $1)
+		   OR (e.target_type = 'certificate_request' AND e.target_id IN (SELECT id FROM certificate_requests WHERE certificate_id = $1))
+		ORDER BY e.created_at ASC, e.id ASC`, certificateID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]AuditEvent, 0)
+	for rows.Next() {
+		var event AuditEvent
+		var diff []byte
+		if err := rows.Scan(&event.ID, &event.Actor, &event.ActorName, &event.Action, &event.TargetType, &event.TargetID, &event.RequestID, &event.Source, &event.Result, &diff, &event.CreatedAt); err != nil {
+			return nil, err
+		}
+		if len(diff) > 0 {
+			_ = json.Unmarshal(diff, &event.Diff)
+		}
+		result = append(result, event)
+	}
+	return result, rows.Err()
+}
+
+// ListCertificateTimelineOperations returns every certificate lifecycle
+// operation whose target is the certificate, oldest first, including the steps
+// so the timeline can render the full processing record.
+func (s *Store) ListCertificateTimelineOperations(ctx context.Context, certificateID uuid.UUID) ([]domain.Operation, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id FROM operations
+		WHERE type LIKE 'certificate_%' AND target_id = $1
+		ORDER BY created_at ASC, id ASC`, certificateID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, 0)
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+	result := make([]domain.Operation, 0, len(ids))
+	for _, id := range ids {
+		op, err := s.GetOperation(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, op)
+	}
+	return result, nil
+}
+
 // ActiveCertificateAssetOperation is the minimal projection needed to reject a certificate
 // action while certificate lifecycle work or a delete is already queued.
 type ActiveCertificateAssetOperation struct {
@@ -750,6 +817,16 @@ func (s *Store) CertificateAssetCertificates(ctx context.Context, userID uuid.UU
 	return result, rows.Err()
 }
 
+// CertificateVersionMetadata decodes the JSONB metadata column of one
+// certificate version (purpose, fixed_ip, renewed_from_cn, ...).
+func CertificateVersionMetadata(metadata []byte) map[string]any {
+	result := map[string]any{}
+	if len(metadata) > 0 {
+		_ = json.Unmarshal(metadata, &result)
+	}
+	return result
+}
+
 // CertificateAssetCertificatesForCertificateAsset returns every certificate row for one certificate,
 // newest first, including revoked history. The portal uses it to explain a
 // revoked certificate instead of falling back to an "issuing" label.
@@ -776,6 +853,7 @@ func (s *Store) CertificateAssetCertificatesForCertificateAsset(ctx context.Cont
 			return nil, err
 		}
 		cert.State = domain.CertificateState(state)
+		cert.Metadata = CertificateVersionMetadata(metadata)
 		result = append(result, cert)
 	}
 	return result, rows.Err()

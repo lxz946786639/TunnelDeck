@@ -125,6 +125,9 @@ func (s *Server) myCertificateAssetPortalSub(w http.ResponseWriter, r *http.Requ
 	case "certificates":
 		s.myCertificateAssetCertificates(w, r)
 		return
+	case "timeline":
+		s.myCertificateAssetTimeline(w, r, uuid.MustParse(parts[0]))
+		return
 	case "rename":
 		s.myCertificateAssetRename(w, r)
 		return
@@ -929,6 +932,134 @@ func (s *Server) myCertificateRequestAction(w http.ResponseWriter, r *http.Reque
 	})
 }
 
+// myCertificateAssetTimeline aggregates the full lifecycle timeline of one owned
+// certificate: certificate creation, requests and their reviews, issuance
+// versions, audit events and lifecycle tasks. The portal uses it to render the
+// certificate timeline card.
+func (s *Server) myCertificateAssetTimeline(w http.ResponseWriter, r *http.Request, certificateID uuid.UUID) {
+	if r.Method != http.MethodGet {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	session, _ := sessionFromContext(r.Context())
+	certificate, err := s.Store.FindOwnedCertificateAsset(r.Context(), session.User.ID, certificateID)
+	if err != nil {
+		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在或不属于当前账号", nil)
+		return
+	}
+	s.writeCertificateTimeline(w, r, certificate)
+}
+
+// writeCertificateTimeline builds the timeline response for one certificate:
+// requests (with review notes), issuance versions, audit events and lifecycle
+// operations. Requests only expose safe fields (no policy, reviewer id or
+// credential material); operations only expose safe status fields.
+func (s *Server) writeCertificateTimeline(w http.ResponseWriter, r *http.Request, certificate domain.CertificateAsset) {
+	requests, err := s.Store.ListCertificateRequestsByCertificateAsset(r.Context(), certificate.ID)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_TIMELINE_FAILED", "证书时间线读取失败", nil)
+		return
+	}
+	states, err := s.requestDisplayStates(r, requests)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_TIMELINE_FAILED", "证书时间线读取失败", nil)
+		return
+	}
+	audits, err := s.Store.ListCertificateTimelineAuditEvents(r.Context(), certificate.ID)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_TIMELINE_FAILED", "证书时间线读取失败", nil)
+		return
+	}
+	ops, err := s.Store.ListCertificateTimelineOperations(r.Context(), certificate.ID)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_TIMELINE_FAILED", "证书时间线读取失败", nil)
+		return
+	}
+	versions, err := s.Store.CertificateAssetCertificatesForCertificateAsset(r.Context(), certificate.ID)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_TIMELINE_FAILED", "证书时间线读取失败", nil)
+		return
+	}
+	safeRequests := make([]map[string]any, 0, len(requests))
+	for _, request := range requests {
+		safeRequests = append(safeRequests, map[string]any{
+			"id":              request.ID,
+			"certificate_id":  request.CertificateID,
+			"kind":            request.Kind,
+			"certificate_name": request.CertificateName,
+			"platform":        request.Platform,
+			"reason":          request.Reason,
+			"state":           request.State,
+			"display_state":   store.PortalRequestDisplayState(request.State, states[certificateRequestIssueKey(request.ID.String())]),
+			"validity_days":   request.ValidityDays,
+			"fixed_ip":        request.FixedIP,
+			"requested_fixed_ip":      request.RequestedFixedIP,
+			"requested_route_cidrs":   request.RequestedRouteCIDRs,
+			"coverage_exception_note": request.CoverageExceptionNote,
+			"vpn_credential_mode":     request.VpnCredentialMode,
+			"review_note":             request.ReviewNote,
+			"reviewed_at":             request.ReviewedAt,
+			"created_at":              request.CreatedAt,
+		})
+	}
+	safeOps := make([]map[string]any, 0, len(ops))
+	for _, op := range ops {
+		steps := make([]map[string]any, 0, len(op.Steps))
+		for _, step := range op.Steps {
+			steps = append(steps, map[string]any{
+				"index":       step.Index,
+				"name":        step.Name,
+				"state":       step.State,
+				"started_at":  step.StartedAt,
+				"finished_at": step.FinishedAt,
+				"detail":      step.Detail,
+			})
+		}
+		safeOps = append(safeOps, map[string]any{
+			"id":            op.ID,
+			"type":          op.Type,
+			"target_type":   op.TargetType,
+			"target_id":     op.TargetID,
+			"state":         op.State,
+			"current_step":  op.CurrentStep,
+			"attempts":      op.Attempts,
+			"error_code":    op.ErrorCode,
+			"error_message": op.ErrorMessage,
+			"created_at":    op.CreatedAt,
+			"updated_at":    op.UpdatedAt,
+			"steps":         steps,
+		})
+	}
+	safeVersions := make([]map[string]any, 0, len(versions))
+	for _, version := range versions {
+		safeVersions = append(safeVersions, map[string]any{
+			"id":          version.ID,
+			"common_name": version.CommonName,
+			"serial":      version.Serial,
+			"state":       version.State,
+			"not_before":  version.NotBefore,
+			"not_after":   version.NotAfter,
+			"issued_at":   version.IssuedAt,
+			"revoked_at":  version.RevokedAt,
+			"purpose":     version.Metadata["purpose"],
+		})
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"certificate": map[string]any{
+			"id":         certificate.ID,
+			"name":       certificate.Name,
+			"platform":   certificate.Platform,
+			"state":      certificate.State,
+			"created_at": certificate.CreatedAt,
+		},
+		"requests":   safeRequests,
+		"audits":     audits,
+		"operations": safeOps,
+		"versions":   safeVersions,
+	})
+}
+
 // myCertificateRequestDetail returns one owned certificate request with the safe field
 // subset, its audit trail and its issuance-task timeline. Internal columns
 // (policy, reviewer identity, credential delivery flags) are never exposed.
@@ -965,6 +1096,7 @@ func (s *Server) myCertificateRequestDetail(w http.ResponseWriter, r *http.Reque
 		"display_state":           store.PortalRequestDisplayState(request.State, states[certificateRequestIssueKey(request.ID.String())]),
 		"reviewed_at":             request.ReviewedAt,
 		"created_at":              request.CreatedAt,
+		"review_note":             request.ReviewNote,
 		"vpn_username":            request.VpnUsername,
 		"password_revealed_at":    request.PasswordRevealedAt,
 		"validity_days":           request.ValidityDays,

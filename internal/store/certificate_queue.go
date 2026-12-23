@@ -131,8 +131,8 @@ func (s *Store) QueueCertificateIssuance(ctx context.Context, op domain.Operatio
 	}
 	if review != nil {
 		if _, err := tx.ExecContext(ctx, `UPDATE certificate_requests SET state='approved',certificate_id=$2,reviewed_by=$3,reviewed_at=now(),
-   certificate_name=$4,platform=$5,reason=$6,validity_days=$7,fixed_ip=$8,policy=$9,coverage_exception_note=$10 WHERE id=$1`,
-			review.ID, op.TargetID, actor, review.CertificateName, review.Platform, review.Reason, review.ValidityDays, review.FixedIP, stringPolicy(review.Policy), review.CoverageExceptionNote); err != nil {
+   certificate_name=$4,platform=$5,reason=$6,validity_days=$7,fixed_ip=$8,policy=$9,coverage_exception_note=$10,review_note=$11 WHERE id=$1`,
+			review.ID, op.TargetID, actor, review.CertificateName, review.Platform, review.Reason, review.ValidityDays, review.FixedIP, stringPolicy(review.Policy), review.CoverageExceptionNote, strings.TrimSpace(review.ReviewNote)); err != nil {
 			return op, err
 		}
 		// A reissue approval may rename the certificate: synchronize the reviewed

@@ -350,6 +350,8 @@ type CertificateVersion struct {
 	IssuedPolicyRevisionID *uuid.UUID       `json:"issued_policy_revision_id,omitempty"`
 	ConfigReady            bool             `json:"config_ready"`
 	OperationID            *uuid.UUID       `json:"operation_id,omitempty"`
+	// Metadata carries the issuance metadata JSON (purpose, fixed_ip, ...).
+	Metadata map[string]any `json:"-"`
 }
 
 // PolicyRevision mirrors one immutable routing_policy_revisions row.

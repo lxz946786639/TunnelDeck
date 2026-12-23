@@ -6,6 +6,7 @@ import type {
   ApiCertificateRequest,
   ApiVpnCredential,
   ApiTrashItem,
+  ApiCertificateTimeline,
 } from "./types";
 import type { ApiOperation } from "./types";
 export type { ApiOperation } from "./types";
@@ -283,6 +284,8 @@ export const importServerRoutes = (cidrs: string[]) =>
 export const deleteServerRoute = (id: string) =>
   apiFetch<{ deleted: boolean; id: string }>("/server/routes/" + id, { method: "DELETE" });
 export const getPoolUsage = () => apiFetch<{ pool: ApiPoolUsage }>("/network/pool");
+export const getCertificateAssetTimeline = (id: string, signal?: AbortSignal) =>
+  apiFetch<ApiCertificateTimeline>(`/certificates/${id}/timeline`, { signal });
 export const getCertificateAssetRoutingPolicy = (id: string) =>
   apiFetch<{
     certificate_id: string;

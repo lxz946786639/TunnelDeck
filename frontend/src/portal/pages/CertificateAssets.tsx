@@ -16,8 +16,9 @@ import { daysUntil, fmtDate, fmtDateTime, fmtRelative } from "../../lib/format";
 import { useSystemSettings } from "../../state/systemSettings";
 import { usePortal, type PortalCertificateAsset, type PortalRequest } from "../store";
 import { DownloadDialog, NewCertificateAssetDialog, OneTimeCredentialBanner, ReissueDialog, RenameDialog, ResetVpnPasswordDialog, RevealPasswordDialog } from "../CertificateAssetDialogs";
-import { deleteMyCertificateAsset, myCertificateVpnCredential } from "../../api/portal";
+import { deleteMyCertificateAsset, myCertificateAssetTimeline, myCertificateVpnCredential } from "../../api/portal";
 import type { ApiVpnCredential } from "../../api/types";
+import { CertificateTimelineCard } from "../../components/CertificateTimeline";
 
 export function PlatformIcon({ p, className = "size-5" }: { p: string; className?: string }) {
   if (p === "iOS" || p === "Android") return <Smartphone className={className} />;
@@ -290,6 +291,9 @@ export default function CertificateAssets({ id }: { id: string }) {
             查看申请进度
           </Link>
         </Card>
+        <div className="mb-4">
+          <CertificateTimelineCard load={(signal) => myCertificateAssetTimeline(id, signal)} />
+        </div>
         <Card>
           <CardHeader title="本机连接历史" desc="北京时间 · 仅统计该证书" />
           {!history.length && <EmptyState compact title="暂无连接" />}

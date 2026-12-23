@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,6 +27,9 @@ type CertificateRequest struct {
 	ReviewedBy      *uuid.UUID `json:"reviewed_by,omitempty"`
 	ReviewedAt      *time.Time `json:"reviewed_at,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
+	// ReviewNote is the administrator's approval/rejection remark. Rejection
+	// requires it; approval treats it as optional.
+	ReviewNote string `json:"review_note,omitempty"`
 	// VpnUsername is the non-secret VPN login name delivered to the applicant.
 	VpnUsername       string               `json:"vpn_username,omitempty"`
 	ValidityDays      int                  `json:"validity_days,omitempty"`
@@ -101,12 +105,12 @@ func (s *Store) UpdateCertificateRequestReview(ctx context.Context, req Certific
 		SET state = $2, reviewed_by = $3, reviewed_at = now(),
 			certificate_name = $4, platform = $5, reason = $6,
 			validity_days = $7, fixed_ip = $8, policy = $9,
-			coverage_exception_note = $10
+			coverage_exception_note = $10, review_note = $11
 		WHERE id = $1 AND state = 'pending'
 			AND user_id IN (SELECT id FROM users WHERE deleted_at IS NULL)
 			AND (certificate_id IS NULL OR certificate_id IN (SELECT id FROM certificates WHERE deleted_at IS NULL))`,
 		req.ID, state, reviewerID, req.CertificateName, req.Platform, req.Reason,
-		req.ValidityDays, req.FixedIP, stringPolicy(req.Policy), req.CoverageExceptionNote)
+		req.ValidityDays, req.FixedIP, stringPolicy(req.Policy), req.CoverageExceptionNote, strings.TrimSpace(req.ReviewNote))
 	if err != nil {
 		return err
 	}
@@ -139,7 +143,7 @@ func (s *Store) UpdateCertificateRequestReview(ctx context.Context, req Certific
 const certificateRequestColumns = `id, user_id, certificate_id, kind, certificate_name, platform, reason, state,
 	reviewed_by, reviewed_at, created_at, validity_days, fixed_ip, policy, vpn_credential_mode,
 	vpn_username, vpn_password_encrypted, credential_delivery_encrypted, password_revealed_at, credential_delivery_ready,
-	requested_route_cidrs, requested_fixed_ip, coverage_exception_note`
+	requested_route_cidrs, requested_fixed_ip, coverage_exception_note, review_note`
 
 func scanCertificateRequest(scanner interface{ Scan(...any) error }) (CertificateRequest, error) {
 	var req CertificateRequest
@@ -148,7 +152,7 @@ func scanCertificateRequest(scanner interface{ Scan(...any) error }) (Certificat
 	err := scanner.Scan(&req.ID, &req.UserID, &req.CertificateID, &req.Kind, &req.CertificateName, &req.Platform, &req.Reason, &req.State,
 		&req.ReviewedBy, &req.ReviewedAt, &req.CreatedAt, &req.ValidityDays, &req.FixedIP, &policyJSON, &req.VpnCredentialMode,
 		&req.VpnUsername, &req.VpnPasswordEncrypted, &req.CredentialDeliveryCipher, &req.PasswordRevealedAt, &req.CredentialDeliveryReady,
-		&requestedRoutes, &requestedFixedIP, &exceptionNote)
+		&requestedRoutes, &requestedFixedIP, &exceptionNote, &req.ReviewNote)
 	if err == nil && policyJSON != "" && policyJSON != "{}" {
 		_ = json.Unmarshal([]byte(policyJSON), &req.Policy)
 	}
@@ -216,10 +220,10 @@ func (s *Store) ReviewCertificateRequest(ctx context.Context, req CertificateReq
 		SET state = $2, reviewed_by = $3, reviewed_at = now(),
 			certificate_name = $4, platform = $5, reason = $6,
 			validity_days = $7, fixed_ip = $8, policy = $9,
-			coverage_exception_note = $10
+			coverage_exception_note = $10, review_note = $11
 		WHERE id = $1 AND state = 'pending'`,
 		req.ID, state, reviewerID, req.CertificateName, req.Platform, req.Reason,
-		req.ValidityDays, req.FixedIP, stringPolicy(req.Policy), req.CoverageExceptionNote)
+		req.ValidityDays, req.FixedIP, stringPolicy(req.Policy), req.CoverageExceptionNote, strings.TrimSpace(req.ReviewNote))
 	if err != nil {
 		return err
 	}
@@ -430,6 +434,26 @@ func (s *Store) FindLatestCertificateRequestIssueOperationStates(ctx context.Con
 			return nil, err
 		}
 		result[id] = state
+	}
+	return result, rows.Err()
+}
+
+// ListCertificateRequestsByCertificateAsset returns every certificate request
+// linked to one certificate asset, oldest first. Used by the timeline view to
+// show application and review records (including the review note).
+func (s *Store) ListCertificateRequestsByCertificateAsset(ctx context.Context, certificateID uuid.UUID) ([]CertificateRequest, error) {
+	rows, err := s.DB.QueryContext(ctx, "SELECT "+certificateRequestColumns+" FROM certificate_requests WHERE certificate_id = $1 ORDER BY created_at ASC, id ASC", certificateID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]CertificateRequest, 0)
+	for rows.Next() {
+		req, err := scanCertificateRequest(rows)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, req)
 	}
 	return result, rows.Err()
 }

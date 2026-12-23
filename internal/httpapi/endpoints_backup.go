@@ -74,7 +74,20 @@ func (s *Server) certificateRequestAction(w http.ResponseWriter, r *http.Request
 		writeError(w, r, http.StatusBadRequest, "CERTIFICATE_REQUEST_ACTION_INVALID", "证书申请操作无效", nil)
 		return
 	}
+	// review_note 在访问数据库之前校验：拒绝时必填，通过时可选。
+	var reviewBody struct {
+		ReviewNote string `json:"review_note"`
+	}
+	if !decodeJSON(w, r, &reviewBody) {
+		return
+	}
+	reviewNote := strings.TrimSpace(reviewBody.ReviewNote)
+	if state == "rejected" && reviewNote == "" {
+		writeError(w, r, http.StatusBadRequest, "CERTIFICATE_REQUEST_REVIEW_NOTE_REQUIRED", "拒绝申请时必须填写审批信息", nil)
+		return
+	}
 	request, err := s.Store.FindCertificateRequest(r.Context(), id)
+	request.ReviewNote = reviewNote
 	if err != nil {
 		writeError(w, r, http.StatusNotFound, "CERTIFICATE_REQUEST_NOT_FOUND", "申请不存在", nil)
 		return
@@ -121,6 +134,7 @@ func (s *Server) certificateRequestAction(w http.ResponseWriter, r *http.Request
 			FixedIP               *string               `json:"fixed_ip"`
 			Policy                *domain.RoutingPolicy `json:"policy"`
 			CoverageExceptionNote *string               `json:"coverage_exception_note"`
+			ReviewNote            *string               `json:"review_note"`
 		}
 		var cfg reviewConfig
 		raw, _ := json.Marshal(body)
@@ -203,6 +217,9 @@ func (s *Server) certificateRequestAction(w http.ResponseWriter, r *http.Request
 		if cfg.CoverageExceptionNote != nil {
 			edited.CoverageExceptionNote = strings.TrimSpace(*cfg.CoverageExceptionNote)
 		}
+		if cfg.ReviewNote != nil {
+			request.ReviewNote = strings.TrimSpace(*cfg.ReviewNote)
+		}
 		coverage := domain.CompareRequestedRoutes(request.RequestedRouteCIDRs, edited.Policy)
 		if domain.RouteCoverageRequiresReview(coverage.Status) && strings.TrimSpace(edited.CoverageExceptionNote) == "" {
 			writeError(w, r, http.StatusConflict, "POLICY_ROUTE_COVERAGE_REQUIRED", "请调整路由策略覆盖申请网段，或填写例外说明", map[string]any{"coverage": coverage})
@@ -219,7 +236,7 @@ func (s *Server) certificateRequestAction(w http.ResponseWriter, r *http.Request
 			writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_REQUEST_REVIEW_FAILED", "证书申请处理失败", nil)
 			return
 		}
-		auditFields := map[string]any{"state": state}
+		auditFields := map[string]any{"state": state, "review_note": reviewNote}
 		if strings.TrimSpace(request.CoverageExceptionNote) != "" {
 			auditFields["coverage_exception_note"] = strings.TrimSpace(request.CoverageExceptionNote)
 		}
@@ -230,7 +247,7 @@ func (s *Server) certificateRequestAction(w http.ResponseWriter, r *http.Request
 				"coverage":                domain.CompareRequestedRoutes(request.RequestedRouteCIDRs, request.Policy),
 			})
 		}
-		_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate_request.rejected", "certificate_request", &id, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"state": state})
+		_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate_request.rejected", "certificate_request", &id, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"state": state, "review_note": reviewNote})
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": state})
 		return
 	}
@@ -246,7 +263,7 @@ func (s *Server) certificateRequestAction(w http.ResponseWriter, r *http.Request
 		writeError(w, r, http.StatusConflict, "CERTIFICATE_REQUEST_AUTO_ISSUE_FAILED", "审批与签发任务创建失败："+err.Error(), map[string]any{"state": "pending"})
 		return
 	}
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate_request.approved", "certificate_request", &id, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"operation_id": operationID})
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate_request.approved", "certificate_request", &id, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"operation_id": operationID, "review_note": request.ReviewNote})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": "approved", "operation_id": operationID})
 }
 
