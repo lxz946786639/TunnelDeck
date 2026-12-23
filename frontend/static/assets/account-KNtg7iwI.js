@@ -1,0 +1,1 @@
+function e(e){return e===`registration`?`注册`:`系统`}export{e as t};

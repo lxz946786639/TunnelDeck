@@ -55,6 +55,7 @@ const admin = {
   login: "admin",
   displayName: "管理员",
   role: "admin",
+  source: "manual",
   accountType: "long",
   status: "active",
   createdAt: "2026-01-01T00:00:00Z",
@@ -66,6 +67,7 @@ const normal = {
   login: "zhang.san",
   displayName: "张三",
   role: "user",
+  source: "registration",
   accountType: "long",
   status: "active",
   createdAt: "2026-01-01T00:00:00Z",
@@ -101,6 +103,22 @@ describe("Users admin protection", () => {
     fireEvent.click(screen.getByRole("row", { name: /zhang\.san/ }));
     await screen.findByText("账号详情 · zhang.san");
     expect(screen.getAllByText("2/7")).toHaveLength(2);
+  });
+
+  it("shows account source labels in the list and details", async () => {
+    render(
+      <RouterProvider>
+        <Users />
+      </RouterProvider>,
+    );
+    const adminRow = screen.getByRole("row", { name: /admin/ });
+    const normalRow = screen.getByRole("row", { name: /zhang\.san/ });
+    expect(within(adminRow).getByText("系统")).toBeInTheDocument();
+    expect(within(normalRow).getByText("注册")).toBeInTheDocument();
+    fireEvent.click(normalRow);
+    await screen.findByText("账号详情 · zhang.san");
+    const drawer = screen.getByRole("dialog");
+    expect(within(drawer).getByText("注册")).toBeInTheDocument();
   });
 
   it("hides disable and delete actions for admin accounts", () => {
