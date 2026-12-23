@@ -269,7 +269,7 @@ export default function Requests() {
                   { label: "申请网段", value: open.requestedRoutes?.length ? open.requestedRoutes.join("、") : "—" },
                   { label: "密码方式", value: open.vpnCredentialMode === "manual" ? "手动设置" : "自动生成" },
                   { label: "提交时间", value: fmtDateTime(open.createdAt) },
-                  { label: "审核时间", value: open.status === "pending" ? "待审核" : "—" },
+                  { label: "审核时间", value: open.status === "pending" ? "待审核" : open.reviewedAt ? fmtDateTime(open.reviewedAt) : "—" },
                   {
                     label: "当前状态",
                     value: (
