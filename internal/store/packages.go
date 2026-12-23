@@ -109,6 +109,23 @@ func (s *Store) WithdrawClientPackage(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+// UpdateClientPackage updates the operator-editable metadata of one package
+// (name, version, description, external link). Kind, storage reference,
+// digest, state and creator are immutable. Returns true when a row was updated.
+func (s *Store) UpdateClientPackage(ctx context.Context, id uuid.UUID, name, version, description, externalURL string) (bool, error) {
+	res, err := s.DB.ExecContext(ctx, `
+		UPDATE client_packages SET name = $2, version = $3, description = $4, external_url = $5 WHERE id = $1`,
+		id, name, version, description, externalURL)
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return affected > 0, nil
+}
+
 // RecordClientPackageEvent appends a package event.
 func (s *Store) RecordClientPackageEvent(ctx context.Context, packageID uuid.UUID, userID *uuid.UUID, eventType, result string) error {
 	_, err := s.DB.ExecContext(ctx, `

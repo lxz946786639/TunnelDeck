@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Plus, Package, ExternalLink, Upload, Link2, Trash2 } from "lucide-react";
+import { Plus, Package, ExternalLink, Upload, Link2, Trash2, Pencil } from "lucide-react";
 import {
   Button,
   Card,
@@ -155,6 +155,48 @@ export default function Clients() {
       setBusy(false);
     }
   };
+  const openEdit = (c: ApiClientPackage) => {
+    setEditName(c.name);
+    setEditVersion(c.version);
+    setEditDescription(c.description);
+    setEditUrl(c.external_url);
+    setFormError("");
+    setEditing(true);
+  };
+
+  const closeEdit = () => {
+    setEditing(false);
+    setFormError("");
+  };
+
+  const submitEdit = async () => {
+    if (!editName.trim() || !editVersion.trim()) {
+      setFormError("请填写名称与版本。");
+      return;
+    }
+    if (detail?.kind === "link") {
+      if (!editUrl.trim()) return setFormError("请填写外链地址。");
+      if (!/^https:\/\//.test(editUrl.trim())) return setFormError("外链必须为 HTTPS 地址。");
+    }
+    setBusy(true);
+    setFormError("");
+    try {
+      await updateClientPackage(detail!.id, {
+        name: editName.trim(),
+        version: editVersion.trim(),
+        description: editDescription.trim(),
+        ...(detail!.kind === "link" ? { external_url: editUrl.trim() } : {}),
+      });
+      closeEdit();
+      view(undefined);
+      await load();
+    } catch (cause) {
+      setFormError(requestFailureMessage(cause, "保存失败"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const doWithdraw = async (c: ApiClientPackage) => {
     setBusy(true);
     try {
@@ -272,25 +314,57 @@ export default function Clients() {
       {detail && (
         <Drawer
           open
-          title={detail.name}
+          title={editing ? "编辑客户端包" : detail.name}
           subtitle={label(detail)}
-          onClose={() => view(undefined)}
+          onClose={() => (editing ? closeEdit() : view(undefined))}
           footer={
-            <>
-              {detail.state === "draft" && (
-                <Button variant="primary" loading={busy} onClick={() => doPublish(detail)}>
-                  发布
+            editing ? (
+              <>
+                <Button onClick={closeEdit}>取消</Button>
+                <Button variant="primary" loading={busy} onClick={() => void submitEdit()}>
+                  保存
                 </Button>
-              )}
-              {detail.state === "published" && (
-                <Button variant="danger-outline" loading={busy} onClick={() => doWithdraw(detail)}>
-                  撤回
+              </>
+            ) : (
+              <>
+                <Button icon={<Pencil size={14} />} onClick={() => openEdit(detail)}>
+                  编辑
                 </Button>
-              )}
-            </>
+                {detail.state === "draft" && (
+                  <Button variant="primary" loading={busy} onClick={() => doPublish(detail)}>
+                    发布
+                  </Button>
+                )}
+                {detail.state === "published" && (
+                  <Button variant="danger-outline" loading={busy} onClick={() => doWithdraw(detail)}>
+                    撤回
+                  </Button>
+                )}
+              </>
+            )
           }
         >
           <div className="space-y-5">
+            {formError && <Banner tone="bad">{formError}</Banner>}
+            {editing && (
+              <div className="space-y-4">
+                <Field label="名称" required>
+                  <Input value={editName} onChange={(e) => setEditName(e.target.value)} maxLength={60} />
+                </Field>
+                <Field label="版本" required hint="例如 3.9.1.5153">
+                  <Input value={editVersion} onChange={(e) => setEditVersion(e.target.value)} maxLength={32} />
+                </Field>
+                <Field label="说明（可选）">
+                  <Textarea value={editDescription} onChange={(e) => setEditDescription(e.target.value)} rows={2} maxLength={200} />
+                </Field>
+                {detail.kind === "link" && (
+                  <Field label="HTTPS 外链" required>
+                    <Input value={editUrl} onChange={(e) => setEditUrl(e.target.value)} placeholder="https://…" />
+                  </Field>
+                )}
+              </div>
+            )}
+            {!editing && (
             <DescList
               cols={1}
               items={[
@@ -315,6 +389,7 @@ export default function Clients() {
                   : null,
               ].filter(Boolean) as { label: string; value: React.ReactNode }[]}
             />
+            )}
           </div>
         </Drawer>
       )}

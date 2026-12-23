@@ -164,6 +164,9 @@ func (s *Server) clientPackageSub(w http.ResponseWriter, r *http.Request) {
 
 		s.clientPackagePublish(w, r)
 
+	case "update":
+		s.clientPackageUpdate(w, r)
+
 	case "withdraw":
 
 		s.clientPackageWithdraw(w, r)
@@ -2268,6 +2271,87 @@ func (s *Server) clientPackagePublish(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 
+}
+
+// clientPackageUpdate edits the operator-maintainable metadata of a client
+// package: name, version, description and (for link packages) the external
+// URL. Kind, platform, storage reference, digest, state and creator are
+// immutable; publishing/withdrawal use the dedicated endpoints.
+func (s *Server) clientPackageUpdate(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	id, err := uuidFromPath(r.URL.Path, "/api/v1/client-packages/")
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "客户端包标识无效", nil)
+		return
+	}
+	session, _ := sessionFromContext(r.Context())
+	existing, err := s.Store.FindClientPackage(r.Context(), id)
+	if err != nil {
+		writeError(w, r, http.StatusNotFound, "CLIENT_PACKAGE_NOT_FOUND", "客户端包不存在", nil)
+		return
+	}
+	var input struct {
+		Name        string `json:"name"`
+		Version     string `json:"version"`
+		Description string `json:"description"`
+		ExternalURL string `json:"external_url"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	name := strings.TrimSpace(input.Name)
+	version := strings.TrimSpace(input.Version)
+	description := strings.TrimSpace(input.Description)
+	externalURL := strings.TrimSpace(input.ExternalURL)
+	switch {
+	case name == "":
+		writeError(w, r, http.StatusBadRequest, "CLIENT_PACKAGE_UPDATE_INVALID", "名称不能为空", nil)
+		return
+	case len(name) > 60:
+		writeError(w, r, http.StatusBadRequest, "CLIENT_PACKAGE_UPDATE_INVALID", "名称不能超过 60 个字符", nil)
+		return
+	case version == "":
+		writeError(w, r, http.StatusBadRequest, "CLIENT_PACKAGE_UPDATE_INVALID", "版本不能为空", nil)
+		return
+	case len(version) > 32:
+		writeError(w, r, http.StatusBadRequest, "CLIENT_PACKAGE_UPDATE_INVALID", "版本不能超过 32 个字符", nil)
+		return
+	case len(description) > 200:
+		writeError(w, r, http.StatusBadRequest, "CLIENT_PACKAGE_UPDATE_INVALID", "说明不能超过 200 个字符", nil)
+		return
+	}
+	if existing.Kind == "link" {
+		if externalURL == "" {
+			writeError(w, r, http.StatusBadRequest, "CLIENT_PACKAGE_UPDATE_INVALID", "外链地址不能为空", nil)
+			return
+		}
+		if !strings.HasPrefix(externalURL, "https://") {
+			writeError(w, r, http.StatusBadRequest, "CLIENT_PACKAGE_UPDATE_INVALID", "外链必须为 HTTPS 地址", nil)
+			return
+		}
+	} else {
+		externalURL = ""
+	}
+	updated, err := s.Store.UpdateClientPackage(r.Context(), id, name, version, description, externalURL)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CLIENT_PACKAGE_UPDATE_FAILED", "客户端包更新失败", nil)
+		return
+	}
+	if !updated {
+		writeError(w, r, http.StatusNotFound, "CLIENT_PACKAGE_NOT_FOUND", "客户端包不存在", nil)
+		return
+	}
+	after, err := s.Store.FindClientPackage(r.Context(), id)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CLIENT_PACKAGE_UPDATE_FAILED", "客户端包更新失败", nil)
+		return
+	}
+	_ = s.Store.RecordClientPackageEvent(r.Context(), id, &session.User.ID, "update", "succeeded")
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "client_package.update", "client_package", &id, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"name": name, "version": version, "before_name": existing.Name, "before_version": existing.Version})
+	writeJSON(w, http.StatusOK, map[string]any{"package": after})
 }
 
 // clientPackageWithdraw withdraws a published package.
