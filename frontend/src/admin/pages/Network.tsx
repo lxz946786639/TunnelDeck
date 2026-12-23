@@ -28,7 +28,7 @@ import {
   applyNetworkDefaults,
   runNetworkDiscover,
 } from "../../api/admin";
-import type { ApiNetworkDefaults, ApiPoolUsage, ApiServerRoute } from "../../api/types";
+import type { ApiNetworkDefaults, ApiPoolUsage } from "../../api/types";
 import type { ApiNatStatus } from "../../api/admin";
 
 const blankDefaults = (): ApiNetworkDefaults => ({
@@ -69,28 +69,6 @@ function cidrList(value: string): string[] {
     .filter(Boolean);
 }
 
-// bitsOfMask converts a dotted-decimal mask to its prefix length for display;
-// unknown masks fall back to 32 so the CIDR label never renders garbage.
-function bitsOfMask(mask: string): number {
-  const parts = mask.split(".").map((part) => Number(part));
-  if (parts.length !== 4 || parts.some((part) => Number.isNaN(part) || part < 0 || part > 255)) {
-    return 32;
-  }
-  let bits = 0;
-  for (const part of parts) {
-    let value = part;
-    while (value > 0) {
-      bits += value & 1;
-      value >>= 1;
-    }
-  }
-  return bits;
-}
-
-function routeCidr(route: ApiServerRoute): string {
-  const bits = route.mask === "255.255.255.255" ? 32 : bitsOfMask(route.mask);
-  return route.network + "/" + bits;
-}
 
 export default function Network() {
   const { refresh } = useOps();
@@ -151,7 +129,7 @@ export default function Network() {
       const payload: ApiNetworkDefaults = {
         ...defaults,
         allowed_routes: defaults.allowed_routes.filter((cidr) =>
-          serverRoutes.some((route) => routeCidr(route) === cidr),
+          serverRoutes.some((route) => route.cidr === cidr),
         ),
       };
       await saveNetworkDefaults(payload);
@@ -315,7 +293,7 @@ export default function Network() {
                   </div>
                 ) : (
                   serverRoutes.map((route) => {
-                    const cidr = routeCidr(route);
+                    const cidr = route.cidr;
                     const checked = defaults.allowed_routes.includes(cidr);
                     return (
                       <Checkbox

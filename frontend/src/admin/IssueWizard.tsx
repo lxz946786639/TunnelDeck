@@ -77,7 +77,7 @@ export default function IssueWizard({
   const [activePolicy, setActivePolicy] = useState<ApiPolicyRevision | null>(null);
   const [operation, setOperation] = useState<ApiOperation | null>(null);
   const existing = certificates.find((d) => d.id === certificateId);
-  const def = defaultsFrom(defaults, serverRoutes.map((r) => r.network + "/" + r.mask));
+  const def = defaultsFrom(defaults, serverRoutes.map((r) => r.cidr));
   const rotation = purpose === "密钥轮换";
   const options = certificates.filter((d) => issuable(d));
   const owner =

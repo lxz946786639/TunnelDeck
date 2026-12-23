@@ -196,6 +196,15 @@ type ServerRoute struct {
 	CreatedBy *uuid.UUID `json:"created_by,omitempty"`
 }
 
+// MarshalJSON 在标准字段之外追加 cidr（前缀长度形式，如 172.16.20.0/24），
+// 供前端直接用于路由勾选与批准范围校验，避免前端重复实现掩码换算。
+func (r ServerRoute) MarshalJSON() ([]byte, error) {
+	type alias ServerRoute
+	return json.Marshal(struct {
+		alias
+		CIDR string `json:"cidr"`
+	}{alias: alias(r), CIDR: r.CIDR()})
+}
 // CIDR 把 network/mask 拼回 CIDR 表示（如 172.16.20.0/24）。
 // mask 存的是点分十进制掩码，这里转换为前缀长度。
 func (r ServerRoute) CIDR() string {

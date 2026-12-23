@@ -463,7 +463,7 @@ export default function CertificateAssets() {
     }
   };
 
-  const def = defaultsFrom(defaults, serverRoutes.map((r) => r.network + "/" + r.mask));
+  const def = defaultsFrom(defaults, serverRoutes.map((r) => r.cidr));
   const reviewResolved = useMemo(() => {
     if (reviewActiveRevision) {
       return {
