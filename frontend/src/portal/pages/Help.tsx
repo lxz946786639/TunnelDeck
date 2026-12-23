@@ -122,9 +122,11 @@ export default function Help() {
                   )}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium">{p.name}</p>
+                  <p className="text-sm font-medium">
+                    {p.name} {p.version}
+                  </p>
                   <p className="text-xs text-ink-3">
-                    {p.platform} · {p.version} · 发布于 {fmtDate(p.published_at)}
+                    {p.platform} · 发布于 {fmtDate(p.published_at)}
                   </p>
                   <p className="mt-1 text-sm text-ink-2 break-words">{p.description}</p>
                   {p.sha256 && (

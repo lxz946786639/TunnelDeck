@@ -2,12 +2,12 @@ package httpapi
 
 import (
 	"context"
-	"strings"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -162,5 +162,94 @@ func TestClientPackageDownloadFilename(t *testing.T) {
 	}
 	if strings.Contains(utf8, `filename="客户端`) {
 		t.Fatalf("legacy filename must be ascii-sanitized: %s", utf8)
+	}
+}
+
+// TestClientPackageUpdateHandler verifies the operator metadata edit endpoint:
+// valid updates persist name/version/description, link packages keep their
+// external URL editable, and invalid input is rejected with 400.
+func TestClientPackageUpdateHandler(t *testing.T) {
+	dsn := os.Getenv("TUNNELDECK_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TUNNELDECK_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	st, err := store.Open(ctx, dsn)
+	if err != nil {
+		t.Skipf("database unavailable: %v", err)
+	}
+	defer st.Close()
+	if err := st.Migrate(ctx, "../../migrations"); err != nil {
+		t.Fatal(err)
+	}
+	admin := domain.User{ID: uuid.New(), Username: "upd-admin-" + uuid.NewString()[:8], Role: domain.RoleAdmin, AccountType: "long", State: domain.AccountActive}
+	if err := st.CreateUser(ctx, admin, "x"); err != nil {
+		t.Fatal(err)
+	}
+	pkgID := uuid.New()
+	pkg := store.ClientPackage{ID: pkgID, Platform: "Windows", Name: "OpenVPN Connect", Version: "3.9.1.5153", Kind: "package", StorageRef: "client-packages/" + pkgID.String() + ".msi", SHA256: "abc123", Description: "seeded", CreatedBy: &admin.ID}
+	if err := st.CreateClientPackage(ctx, pkg); err != nil {
+		t.Fatal(err)
+	}
+	linkID := uuid.New()
+	link := store.ClientPackage{ID: linkID, Platform: "Android", Name: "OpenVPN Connect", Version: "Google Play", Kind: "link", ExternalURL: "https://play.google.com/store/apps/details?id=net.openvpn.openvpn", CreatedBy: &admin.ID}
+	if err := st.CreateClientPackage(ctx, link); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = st.DB.ExecContext(context.Background(), "DELETE FROM client_package_events WHERE package_id IN ($1,$2)", pkgID, linkID)
+		_, _ = st.DB.ExecContext(context.Background(), "DELETE FROM client_packages WHERE id IN ($1,$2)", pkgID, linkID)
+		_, _ = st.DB.ExecContext(context.Background(), "DELETE FROM users WHERE id = $1", admin.ID)
+	})
+	server := NewServer(config.Config{ClientPackagePath: t.TempDir()}, st, agentclient.Client{})
+
+	updateReq := func(target uuid.UUID, body string) *http.Response {
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/client-packages/"+target.String()+"/update", strings.NewReader(body))
+		r = requestWithSession(r, admin)
+		rec := httptest.NewRecorder()
+		server.clientPackageUpdate(rec, r)
+		return rec.Result()
+	}
+
+	resp := updateReq(pkgID, `{"name":"OpenVPN Connect","version":"3.9.2.6318","description":"updated"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("update status = %d", resp.StatusCode)
+	}
+	var payload struct {
+		Package store.ClientPackage `json:"package"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Package.Version != "3.9.2.6318" || payload.Package.Description != "updated" {
+		t.Fatalf("payload mismatch: %+v", payload.Package)
+	}
+	got, err := st.FindClientPackage(ctx, pkgID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Version != "3.9.2.6318" || got.Description != "updated" || got.SHA256 != "abc123" {
+		t.Fatalf("db mismatch: %+v", got)
+	}
+
+	resp = updateReq(pkgID, `{"name":"OpenVPN Connect","version":""}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("empty version status = %d", resp.StatusCode)
+	}
+	resp = updateReq(pkgID, `{"name":"OpenVPN Connect","version":"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("long version status = %d", resp.StatusCode)
+	}
+	resp = updateReq(linkID, `{"name":"OpenVPN Connect","version":"Google Play","external_url":"http://insecure.example"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("insecure link status = %d", resp.StatusCode)
+	}
+	resp = updateReq(linkID, `{"name":"OpenVPN Connect","version":"Google Play","external_url":"https://play.google.com/store/apps/details?id=net.openvpn.openvpn"}`)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("link update status = %d", resp.StatusCode)
+	}
+	resp = updateReq(uuid.New(), `{"name":"x","version":"1"}`)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("missing package status = %d", resp.StatusCode)
 	}
 }
