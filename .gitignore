@@ -37,3 +37,8 @@ tunneldeck-agent.exe
 # 一键部署脚本产生的临时打包文件（不入库）
 .build/td-deploy-*.tar.gz
 .build/remote-*.sh
+
+# 本地编译的 agent / hostguard 可执行文件（部署用，不入库）
+tunneldeck-agent
+tunneldeck-hostguard.exe
+.build-check/

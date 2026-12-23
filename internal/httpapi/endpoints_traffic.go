@@ -72,17 +72,17 @@ func (s *Server) trafficRanks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"window": window, "group_by": groupBy, "items": items, "next_cursor": nil})
 }
 
-// myDeviceCertificates returns the safe certificate history for one owned
-// device, newest first. Private keys, fingerprints and PKI paths are never
+// myCertificateAssetCertificates returns the safe certificate history for one owned
+// certificate, newest first. Private keys, fingerprints and PKI paths are never
 // returned. The full history (including revoked rows) is what lets the portal
-// tell a revoked device apart from one that is still issuing.
-func (s *Server) myDeviceCertificates(w http.ResponseWriter, r *http.Request) {
+// tell a revoked certificate apart from one that is still issuing.
+func (s *Server) myCertificateAssetCertificates(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
 		return
 	}
 	session, _ := sessionFromContext(r.Context())
-	path := strings.TrimPrefix(r.URL.Path, "/api/v1/me/devices/")
+	path := strings.TrimPrefix(r.URL.Path, "/api/v1/me/certificates/")
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	if len(parts) < 2 || parts[1] != "certificates" {
 		writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
@@ -90,14 +90,14 @@ func (s *Server) myDeviceCertificates(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := uuid.Parse(parts[0])
 	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "设备标识无效", nil)
+		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "证书标识无效", nil)
 		return
 	}
-	if _, err := s.Store.FindOwnedDevice(r.Context(), session.User.ID, id); err != nil {
-		writeError(w, r, http.StatusNotFound, "DEVICE_NOT_FOUND", "设备不存在或不属于当前账号", nil)
+	if _, err := s.Store.FindOwnedCertificateAsset(r.Context(), session.User.ID, id); err != nil {
+		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在或不属于当前账号", nil)
 		return
 	}
-	certificates, err := s.Store.DeviceCertificatesForDevice(r.Context(), id)
+	certificates, err := s.Store.CertificateAssetCertificatesForCertificateAsset(r.Context(), id)
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_LIST_FAILED", "证书状态读取失败", nil)
 		return
@@ -115,56 +115,56 @@ func (s *Server) myDeviceCertificates(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
 }
 
-// myDeviceDelete allows a normal user to remove only their own device when it
+// myCertificateAssetDelete allows a normal user to remove only their own certificate when it
 // has never received a certificate. It uses the same eligibility gate, audit and
-// asynchronous device_delete worker as the administrator delete flow.
-func (s *Server) myDeviceDelete(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
+// asynchronous certificate_delete worker as the administrator delete flow.
+func (s *Server) myCertificateAssetDelete(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	session, ok := sessionFromContext(r.Context())
 	if !ok {
 		writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
 		return
 	}
-	device, err := s.Store.FindOwnedDevice(r.Context(), session.User.ID, id)
+	certificate, err := s.Store.FindOwnedCertificateAsset(r.Context(), session.User.ID, id)
 	if err != nil {
-		writeError(w, r, http.StatusNotFound, "DEVICE_NOT_FOUND", "设备不存在或不属于当前账号", nil)
+		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在或不属于当前账号", nil)
 		return
 	}
-	if device.State != domain.DevicePending && device.State != domain.DeviceRejected {
-		writeError(w, r, http.StatusConflict, "DEVICE_DELETE_BLOCKED", "仅待审批或已拒绝的设备可删除", nil)
+	if certificate.State != domain.CertificateAssetPending && certificate.State != domain.CertificateAssetRejected {
+		writeError(w, r, http.StatusConflict, "CERTIFICATE_DELETE_BLOCKED", "仅待审批或已拒绝的申请可删除", nil)
 		return
 	}
-	if !s.verifyDeviceDeleteQueueable(w, r, id) {
+	if !s.verifyCertificateAssetDeleteQueueable(w, r, id) {
 		return
 	}
 	now := time.Now().UTC()
-	op := domain.Operation{ID: uuid.New(), Type: "device_delete", TargetType: "device", TargetID: &id, State: "queued", RequestID: requestIDFromContext(r.Context()), CreatedAt: now, UpdatedAt: now}
-	key := "portal-device-delete:" + id.String() + ":" + op.RequestID
+	op := domain.Operation{ID: uuid.New(), Type: "certificate_delete", TargetType: "certificate", TargetID: &id, State: "queued", RequestID: requestIDFromContext(r.Context()), CreatedAt: now, UpdatedAt: now}
+	key := "portal-certificate-delete:" + id.String() + ":" + op.RequestID
 	if existing, err := s.Store.FindOperationByIdempotencyKey(r.Context(), key); err == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"operation_id": existing.ID, "operation": existing, "replayed": true})
 		return
 	}
-	if err := s.Store.BeginDeviceDeletion(r.Context(), id); err != nil {
-		writeError(w, r, http.StatusInternalServerError, "DEVICE_DELETE_PREPARE_FAILED", "设备停用失败", nil)
+	if err := s.Store.BeginCertificateAssetDeletion(r.Context(), id); err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_DELETE_PREPARE_FAILED", "证书停用失败", nil)
 		return
 	}
-	input := map[string]any{"device_id": id, "actor_id": session.User.ID}
+	input := map[string]any{"certificate_id": id, "actor_id": session.User.ID}
 	if err := s.Store.CreateOperationWithInput(r.Context(), op, key, &session.User.ID, input); err != nil {
 		writeError(w, r, http.StatusConflict, "OPERATION_CREATE_FAILED", "设备删除任务创建失败", nil)
 		return
 	}
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "device.delete_requested", "device", &id, op.RequestID, "portal", "accepted", map[string]any{"device_id": id})
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.delete_requested", "certificate", &id, op.RequestID, "portal", "accepted", map[string]any{"certificate_id": id})
 	writeJSON(w, http.StatusAccepted, map[string]any{"operation_id": op.ID, "operation": op})
 }
 
-// myDeviceRename changes only the device display name after ownership and
-// length checks. It does not alter CN, policy, certificate or IP state.
-func (s *Server) myDeviceRename(w http.ResponseWriter, r *http.Request) {
+// myCertificateAssetRename changes the display name and optional usage note
+// after ownership checks. It does not alter CN, policy, certificate or IP state.
+func (s *Server) myCertificateAssetRename(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
 		return
 	}
 	session, _ := sessionFromContext(r.Context())
-	path := strings.TrimPrefix(r.URL.Path, "/api/v1/me/devices/")
+	path := strings.TrimPrefix(r.URL.Path, "/api/v1/me/certificates/")
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	if len(parts) < 2 || parts[1] != "rename" {
 		writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
@@ -172,29 +172,35 @@ func (s *Server) myDeviceRename(w http.ResponseWriter, r *http.Request) {
 	}
 	id, err := uuid.Parse(parts[0])
 	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "设备标识无效", nil)
+		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "证书标识无效", nil)
 		return
 	}
 	var input struct {
-		Name string `json:"name"`
+		Name              string `json:"name"`
+		DeviceDescription string `json:"device_description"`
 	}
 	if !decodeJSON(w, r, &input) {
 		return
 	}
 	name := strings.TrimSpace(input.Name)
 	if name == "" || len([]rune(name)) > 64 {
-		writeError(w, r, http.StatusBadRequest, "DEVICE_NAME_INVALID", "设备名称须为 1–64 个字符", nil)
+		writeError(w, r, http.StatusBadRequest, "CERTIFICATE_NAME_INVALID", "证书名称须为 1–64 个字符", nil)
 		return
 	}
-	if _, err := s.Store.FindOwnedDevice(r.Context(), session.User.ID, id); err != nil {
-		writeError(w, r, http.StatusNotFound, "DEVICE_NOT_FOUND", "设备不存在或不属于当前账号", nil)
+	if _, err := s.Store.FindOwnedCertificateAsset(r.Context(), session.User.ID, id); err != nil {
+		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在或不属于当前账号", nil)
 		return
 	}
-	if err := s.Store.RenameOwnedDevice(r.Context(), session.User.ID, id, name); err != nil {
-		writeError(w, r, http.StatusInternalServerError, "DEVICE_RENAME_FAILED", "设备名称更新失败", nil)
+	description := strings.TrimSpace(input.DeviceDescription)
+	if len([]rune(description)) > 120 {
+		writeError(w, r, http.StatusBadRequest, "CERTIFICATE_DESCRIPTION_INVALID", "设备说明不能超过 120 个字符", nil)
 		return
 	}
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "device.rename", "device", &id, requestIDFromContext(r.Context()), "portal", "succeeded", map[string]any{"name": name})
+	if err := s.Store.UpdateOwnedCertificateAsset(r.Context(), session.User.ID, id, name, description); err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_RENAME_FAILED", "证书资料更新失败", nil)
+		return
+	}
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.update_profile", "certificate", &id, requestIDFromContext(r.Context()), "portal", "succeeded", map[string]any{"name": name, "device_description": description})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 

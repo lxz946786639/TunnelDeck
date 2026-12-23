@@ -4,8 +4,8 @@ import type { ApiClientPackage } from "../api/types";
 
 export type Draft = {
   kind: string;
-  deviceId?: string;
-  deviceName: string;
+  certificateId?: string;
+  certificateName: string;
   platform: string;
   reason: string;
 };
@@ -22,7 +22,7 @@ export function myProfile(session: Session) {
 
 export function unavailable(
   session: Session,
-  device: {
+  certificate: {
     config_ready: boolean;
     certStatus: string;
     unissued: boolean;
@@ -31,19 +31,19 @@ export function unavailable(
     notAfter?: string;
   },
 ) {
-  if (device.certStatus === "revoked") return "设备已停用，证书已吊销，请联系管理员处理";
-  if (device.certStatus === "disabled") return "设备已停用，如需恢复请联系管理员";
-  if (device.certStatus === "rejected") return "设备申请已被拒绝，该设备不可使用";
-  if (device.failed) return "设备状态异常，配置不可用，请联系管理员";
-  if (device.certStatus === "issuing" || device.issuing) return "证书签发中，请稍后刷新查看";
-  if (device.unissued || device.certStatus === "pending") return "尚未完成证书签发";
+  if (certificate.certStatus === "revoked") return "证书已停用，证书已吊销，请联系管理员处理";
+  if (certificate.certStatus === "disabled") return "证书已停用，如需恢复请联系管理员";
+  if (certificate.certStatus === "rejected") return "证书申请已被拒绝，该证书不可使用";
+  if (certificate.failed) return "证书状态异常，配置不可用，请联系管理员";
+  if (certificate.certStatus === "issuing" || certificate.issuing) return "证书签发中，请稍后刷新查看";
+  if (certificate.unissued || certificate.certStatus === "pending") return "尚未完成证书签发";
   if (
-    device.certStatus === "expired" ||
-    (device.notAfter && Date.parse(device.notAfter) <= Date.now())
+    certificate.certStatus === "expired" ||
+    (certificate.notAfter && Date.parse(certificate.notAfter) <= Date.now())
   ) {
     return "证书已过期，请申请重签";
   }
-  if (!device.config_ready) return "配置尚未就绪";
+  if (!certificate.config_ready) return "配置尚未就绪";
   if (!session.displayName) return "账号或会话已失效";
   return "";
 }

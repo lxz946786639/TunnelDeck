@@ -138,3 +138,67 @@ func TestParseIgnoresUnknownAndCommented(t *testing.T) {
 		t.Errorf("unknown directive push should be ignored")
 	}
 }
+
+func TestParseWithNetworkExtractsDevAndServer(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.conf")
+	body := "" +
+		"port 1194\n" +
+		"proto tcp\n" +
+		"dev tun0\n" +
+		"server 10.8.0.0 255.255.255.0\n" +
+		"push \"dhcp-option DNS 1.1.1.1\"\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	values, err := ParseWithNetwork(path)
+	if err != nil {
+		t.Fatalf("ParseWithNetwork: %v", err)
+	}
+	if values["dev"] != "tun0" {
+		t.Errorf("dev = %v, want tun0", values["dev"])
+	}
+	if values["server"] != "10.8.0.0/255.255.255.0" {
+		t.Errorf("server = %v, want 10.8.0.0/255.255.255.0", values["server"])
+	}
+	// Plain Parse must not carry the network fields.
+	values, err = Parse(path)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if _, ok := values["dev"]; ok {
+		t.Error("Parse should not expose dev")
+	}
+	if _, ok := values["server"]; ok {
+		t.Error("Parse should not expose server")
+	}
+}
+
+func TestParseRawReturnsVerbatimLines(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.conf")
+	body := "# comment\nport 1194\n\nproto tcp\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := ParseRaw(path)
+	if err != nil {
+		t.Fatalf("ParseRaw: %v", err)
+	}
+	want := []string{"# comment", "port 1194", "", "proto tcp"}
+	if len(lines) != len(want) {
+		t.Fatalf("lines = %#v, want %#v", lines, want)
+	}
+	for i := range want {
+		if lines[i] != want[i] {
+			t.Fatalf("line %d = %q, want %q", i, lines[i], want[i])
+		}
+	}
+}
+
+func TestParseRawMissingFile(t *testing.T) {
+	if _, err := ParseRaw(filepath.Join(t.TempDir(), "nope.conf")); err == nil {
+		t.Fatal("expected error for missing file")
+	}
+}
+

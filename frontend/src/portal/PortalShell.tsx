@@ -9,7 +9,7 @@ import UserMenu from "../shared/UserMenu";
 
 export const portalNav = [
   { path: "/portal/overview", label: "概览", icon: House },
-  { path: "/portal/devices", label: "我的设备", icon: MonitorSmartphone },
+  { path: "/portal/certificates", label: "我的证书", icon: MonitorSmartphone },
   { path: "/portal/requests", label: "我的申请", icon: ClipboardList },
   { path: "/portal/history", label: "连接与流量", icon: Activity },
   { path: "/portal/help", label: "客户端与帮助", icon: LifeBuoy },

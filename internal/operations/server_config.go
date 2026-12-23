@@ -91,7 +91,7 @@ func (e *ServerConfigRollbackExecutor) Execute(ctx context.Context, op domain.Op
 	return map[string]any{"rolled_back": true, "revision_id": previous.ID, "version": previous.Version}, nil
 }
 
-// NetworkApplyExecutor pushes the global network defaults to selected devices
+// NetworkApplyExecutor pushes the global network defaults to selected certificates
 // by writing their CCD through the agent and marking the defaults as the
 // network config revision in force.
 type NetworkApplyExecutor struct {
@@ -101,10 +101,10 @@ type NetworkApplyExecutor struct {
 
 var _ Executor = (*NetworkApplyExecutor)(nil)
 
-// Execute applies the global network defaults to the given devices.
+// Execute applies the global network defaults to the given certificates.
 func (e *NetworkApplyExecutor) Execute(ctx context.Context, op domain.Operation, input json.RawMessage) (any, error) {
 	var in struct {
-		DeviceIDs []string `json:"device_ids"`
+		CertificateIDs []string `json:"certificate_ids"`
 		ActorID   *string  `json:"actor_id,omitempty"`
 	}
 	if err := json.Unmarshal(input, &in); err != nil {
@@ -114,62 +114,69 @@ func (e *NetworkApplyExecutor) Execute(ctx context.Context, op domain.Operation,
 	if err != nil {
 		return nil, fmt.Errorf("network defaults not found: %w", err)
 	}
+	// server_routes is the single authoritative source of the default push
+	// routes (network management route_cidrs is retired); DNS defaults stay in
+	// the network defaults revision.
+	routeCIDRs, err := e.Store.ServerRouteCIDRs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("server routes read failed: %w", err)
+	}
 	// Validate the structured config through the agent before touching any
-	// device. This is the precheck step: it must pass or nothing is applied.
+	// certificate. This is the precheck step: it must pass or nothing is applied.
 	if _, err := e.Agent.ApplyNetworkConfig(ctx, op.RequestID, map[string]any{
-		"route_cidrs": defaults.RouteCIDRs,
+		"route_cidrs": routeCIDRs,
 		"dns_servers": defaults.DNSServers,
 	}); err != nil {
 		return nil, fmt.Errorf("network defaults precheck failed: %w", err)
 	}
 
-	type deviceResult struct {
-		DeviceID   uuid.UUID `json:"device_id"`
+	type certificateResult struct {
+		CertificateID   uuid.UUID `json:"certificate_id"`
 		CommonName string    `json:"common_name,omitempty"`
 		Result     string    `json:"result"`
 		Error      string    `json:"error,omitempty"`
 	}
-	results := make([]deviceResult, 0, len(in.DeviceIDs))
+	results := make([]certificateResult, 0, len(in.CertificateIDs))
 	failed := 0
-	for _, rawID := range in.DeviceIDs {
-		deviceID, err := uuid.Parse(rawID)
+	for _, rawID := range in.CertificateIDs {
+		certificateID, err := uuid.Parse(rawID)
 		if err != nil {
-			results = append(results, deviceResult{DeviceID: deviceID, Result: "failed", Error: "invalid device id"})
+			results = append(results, certificateResult{CertificateID: certificateID, Result: "failed", Error: "invalid certificate id"})
 			failed++
 			continue
 		}
-		device, err := e.Store.FindDevice(ctx, deviceID)
+		certificate, err := e.Store.FindCertificateAsset(ctx, certificateID)
 		if err != nil {
-			results = append(results, deviceResult{DeviceID: deviceID, Result: "failed", Error: "device not found"})
+			results = append(results, certificateResult{CertificateID: certificateID, Result: "failed", Error: "certificate not found"})
 			failed++
 			continue
 		}
-		if device.CurrentCN == "" {
-			results = append(results, deviceResult{DeviceID: deviceID, Result: "failed", Error: "device has no certificate issued"})
+		if certificate.CurrentCN == "" {
+			results = append(results, certificateResult{CertificateID: certificateID, Result: "failed", Error: "certificate has no certificate issued"})
 			failed++
 			continue
 		}
 		payload := map[string]any{
-			"common_name": device.CurrentCN,
+			"common_name": certificate.CurrentCN,
 			"addresses":   []string{},
 			"dns_servers": defaults.DNSServers,
-			"routes":      defaults.RouteCIDRs,
+			"routes":      routeCIDRs,
 		}
 		if _, err := e.Agent.WriteCCD(ctx, op.RequestID, payload); err != nil {
-			results = append(results, deviceResult{DeviceID: deviceID, CommonName: device.CurrentCN, Result: "failed", Error: err.Error()})
+			results = append(results, certificateResult{CertificateID: certificateID, CommonName: certificate.CurrentCN, Result: "failed", Error: err.Error()})
 			failed++
 			continue
 		}
-		results = append(results, deviceResult{DeviceID: deviceID, CommonName: device.CurrentCN, Result: "succeeded"})
+		results = append(results, certificateResult{CertificateID: certificateID, CommonName: certificate.CurrentCN, Result: "succeeded"})
 	}
-	if failed == len(in.DeviceIDs) && len(in.DeviceIDs) > 0 {
-		return nil, fmt.Errorf("network apply failed for all %d devices", failed)
+	if failed == len(in.CertificateIDs) && len(in.CertificateIDs) > 0 {
+		return nil, fmt.Errorf("network apply failed for all %d certificates", failed)
 	}
 	state := "succeeded"
 	if failed > 0 {
 		state = "partially_failed"
 	}
-	return map[string]any{"state": state, "applied": len(in.DeviceIDs) - failed, "failed": failed, "devices": results}, nil
+	return map[string]any{"state": state, "applied": len(in.CertificateIDs) - failed, "failed": failed, "certificates": results}, nil
 }
 
 // normalizeValues converts arbitrary decoded JSON values into the map the

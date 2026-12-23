@@ -48,7 +48,7 @@ function Pair({ up, down, rate = false }: { up?: number; down?: number; rate?: b
 }
 
 export default function Connections() {
-  const { users, devices, stale, sample, refresh } = useInventory();
+  const { users, certificates, stale, sample, refresh } = useInventory();
   const { openOp, upsertOperation } = useOps();
   const { path, navigate } = useRouter();
   const initialId = new URLSearchParams(path.split("?")[1]).get("id");
@@ -57,7 +57,7 @@ export default function Connections() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [user, setUser] = useState("");
-  const [device, setDevice] = useState("");
+  const [certificate, setCertificateAsset] = useState("");
   const [ip, setIp] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -71,7 +71,7 @@ export default function Connections() {
     try {
       const [liveResult, historyResult] = await Promise.all([listSessions(), listSessionHistory()]);
       const all = [...liveResult.items, ...historyResult.items];
-      setRows(all.map((item: ApiSession) => sessionRow(item, devices.find((d) => d.id === item.device_id))));
+      setRows(all.map((item: ApiSession) => sessionRow(item, certificates.find((d) => d.id === item.certificate_id))));
       setError("");
     } catch (cause) {
       setError(requestFailureMessage(cause, "会话读取失败"));
@@ -92,18 +92,18 @@ export default function Connections() {
   const live = rows.filter((c) => !c.endedAt),
     history = rows.filter((c) => c.endedAt);
   function owner(c: VpnRow) {
-    const linked = devices.find((d) => d.id === c.deviceId);
+    const linked = certificates.find((d) => d.id === c.certificateId);
     return linked && !linked.userId
-      ? "独立设备"
+      ? "独立证书"
       : (users.find((u) => u.id === (linked?.userId ?? c.userId))?.login ?? unknown);
   }
   function isIndependent(c: VpnRow) {
-    return !!devices.find((d) => d.id === c.deviceId && !d.userId);
+    return !!certificates.find((d) => d.id === c.certificateId && !d.userId);
   }
   function asset(c: VpnRow) {
-    return devices.find((d) => d.id === c.deviceId)?.name ?? unknown;
+    return certificates.find((d) => d.id === c.certificateId)?.name ?? unknown;
   }
-  const label = (c: VpnRow) => `${owner(c)} · ${asset(c)}${c.deviceId ? " / " + c.deviceId : ""}`;
+  const label = (c: VpnRow) => `${owner(c)} · ${asset(c)}${c.certificateId ? " / " + c.certificateId : ""}`;
   const list = realtime ? live : history;
   const session = list.find((c) => c.id === detail);
   const invalid = !!from && !!to && from > to;
@@ -111,18 +111,18 @@ export default function Connections() {
     const t = fmtDateTime(c.startedAt).replace(" ", "T");
     return (
       (!user || owner(c) === user) &&
-      (!device || deviceLabel(c) === device) &&
+      (!certificate || certificateLabel(c) === certificate) &&
       c.sourceAddr.includes(ip.trim()) &&
       (!from || t >= from) &&
       (!to || t <= to)
     );
   });
-  function deviceLabel(c: VpnRow) {
-    return c.deviceId ? asset(c) + " / " + c.deviceId : unknown;
+  function certificateLabel(c: VpnRow) {
+    return c.certificateId ? asset(c) + " / " + c.certificateId : unknown;
   }
   function clear() {
     setUser("");
-    setDevice("");
+    setCertificateAsset("");
     setIp("");
     setFrom("");
     setTo("");
@@ -164,7 +164,7 @@ export default function Connections() {
       render: (c) => (
         <button onClick={() => show(c.id)} className="text-left font-medium text-brand">
           {isIndependent(c) ? (
-            <Tag tone="brand">独立设备</Tag>
+            <Tag tone="brand">独立证书</Tag>
           ) : c.userId ? (
             owner(c)
           ) : (
@@ -177,12 +177,12 @@ export default function Connections() {
       ),
     },
     {
-      key: "device",
-      title: "设备 / ID · CN",
-      sortValue: deviceLabel,
+      key: "certificate",
+      title: "证书 / ID · CN",
+      sortValue: certificateLabel,
       render: (c) => (
         <>
-          {deviceLabel(c)}
+          {certificateLabel(c)}
           <span className={small + " font-mono"}>{c.cn}</span>
         </>
       ),
@@ -268,11 +268,11 @@ export default function Connections() {
       icon: UserRound,
     },
     {
-      title: "在线设备",
-      n: new Set(live.map((c) => c.deviceId).filter(Boolean)).size,
+      title: "在线证书",
+      n: new Set(live.map((c) => c.certificateId).filter(Boolean)).size,
       icon: MonitorSmartphone,
     },
-    { title: "待归属连接", n: live.filter((c) => !c.deviceId).length, icon: UserRoundSearch },
+    { title: "待归属连接", n: live.filter((c) => !c.certificateId).length, icon: UserRoundSearch },
   ];
   const focus = targets[0];
   const doDisconnect = async () => {
@@ -387,12 +387,12 @@ export default function Connections() {
                 </select>
                 <select
                   className="h-9 rounded-md border border-line bg-surface px-2 text-sm"
-                  value={device}
-                  onChange={(e) => setDevice(e.target.value)}
-                  aria-label="全部设备"
+                  value={certificate}
+                  onChange={(e) => setCertificateAsset(e.target.value)}
+                  aria-label="全部证书"
                 >
-                  <option value="">全部设备</option>
-                  {[...new Set(list.map(deviceLabel))].map((d) => (
+                  <option value="">全部证书</option>
+                  {[...new Set(list.map(certificateLabel))].map((d) => (
                     <option key={d} value={d}>
                       {d}
                     </option>
@@ -429,7 +429,7 @@ export default function Connections() {
               ) : (
                 <div className="[&_td]:whitespace-nowrap [&_td]:!px-2 [&_th]:!px-2 [&_td]:!py-3">
                   <DataTable
-                    key={[tab, user, device, ip, from, to].join("|")}
+                    key={[tab, user, certificate, ip, from, to].join("|")}
                     rows={filtered}
                     columns={cols}
                     rowKey={(c) => c.id}
@@ -450,7 +450,7 @@ export default function Connections() {
               <Info className="mt-0.5 shrink-0" size={14} />
               服务端视角：↑ 上传为服务端发往客户端，↓ 下载为服务端从客户端接收。
               {realtime
-                ? "在线时长截至最后采样。未映射会话不计入用户、设备数，不能断开。"
+                ? "在线时长截至最后采样。未映射会话不计入用户、证书数，不能断开。"
                 : "“推断”表示通过快照对账估算结束时间。连接记录保留期限待确认。"}
             </p>
           </>
@@ -476,16 +476,16 @@ export default function Connections() {
                       {owner(session)}
                     </Link>
                   ) : isIndependent(session) ? (
-                    <Tag tone="brand">独立设备</Tag>
+                    <Tag tone="brand">独立证书</Tag>
                   ) : (
                     unknown
                   ),
                 },
                 {
-                  label: "设备 / ID",
-                  value: session.deviceId ? (
-                    <Link className="text-brand" to={"/admin/devices?id=" + session.deviceId}>
-                      {deviceLabel(session)}
+                  label: "证书 / ID",
+                  value: session.certificateId ? (
+                    <Link className="text-brand" to={"/admin/certificates?id=" + session.certificateId}>
+                      {certificateLabel(session)}
                     </Link>
                   ) : (
                     unknown
@@ -525,9 +525,9 @@ export default function Connections() {
             />
             {!session.userId &&
               (isIndependent(session) ? (
-                <Banner tone="neutral">该连接来自独立设备，仅管理员可管理，不关联本地用户。</Banner>
+                <Banner tone="neutral">该连接来自独立证书，仅管理员可管理，不关联本地用户。</Banner>
               ) : (
-                <Banner tone="warn">未找到明确的证书与设备映射，保留为待归属。</Banner>
+                <Banner tone="warn">未找到明确的证书与证书映射，保留为待归属。</Banner>
               ))}
           </div>
         </Drawer>
@@ -549,11 +549,11 @@ export default function Connections() {
                   </div>
                 ),
                 impact: [
-                  "按当前连接标识断开该会话，不影响同用户的其他设备。",
-                  "不吊销设备证书，用户仍可重新连接。",
+                  "按当前连接标识断开该会话，不影响同用户的其他证书。",
+                  "不吊销证书，用户仍可重新连接。",
                   "执行前复核最新标识，等待新快照中目标消失后才判定成功。",
                 ],
-                interruption: "相关设备通过 VPN 进行的网络访问和文件传输会中断。",
+                interruption: "相关证书通过 VPN 进行的网络访问和文件传输会中断。",
                 confirmLabel: "提交断开任务",
               }
             : null

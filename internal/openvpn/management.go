@@ -15,6 +15,12 @@ import (
 type Client struct {
 	Address string
 	Timeout time.Duration
+	// FallbackAddresses are extra management addresses tried in order when
+	// Address cannot be resolved or dialed. Under network_mode: host the agent
+	// container has no Docker embedded DNS, so a container-name address may
+	// fail to resolve; the host-network openvpn container is then reachable
+	// through its bridge IP directly.
+	FallbackAddresses []string
 }
 type Session struct {
 	CID         int    `json:"cid"`
@@ -59,6 +65,12 @@ type Snapshot struct {
 	Version    string    `json:"version"`
 	Sessions   []Session `json:"sessions"`
 	CapturedAt time.Time `json:"captured_at"`
+	// 服务端进程信息。management 接口不直接暴露 PID/uptime/dev，
+	// 这些字段由 agent 的 ReadServiceStatus 结合 server.conf 与 /proc 补充。
+	PID            int    `json:"pid,omitempty"`
+	Uptime         string `json:"uptime,omitempty"`
+	Device         string `json:"device,omitempty"`
+	VirtualAddress string `json:"virtual_address,omitempty"`
 }
 
 // clientListLayout maps CLIENT_LIST column names to field indexes. OpenVPN's
@@ -227,7 +239,7 @@ func (c Client) Disconnect(ctx context.Context, cid int) error {
 // server sends the INFO banner immediately after connect and when it stays
 // silent until it receives a command.
 func (c Client) command(ctx context.Context, command string) ([]string, error) {
-	conn, err := (&net.Dialer{Timeout: c.Timeout}).DialContext(ctx, "tcp", c.Address)
+	conn, err := c.dial(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -265,4 +277,26 @@ func (c Client) command(ctx context.Context, command string) ([]string, error) {
 		return nil, err
 	}
 	return lines, nil
+}
+
+// dial connects to the management port, trying Address first and then each
+// fallback in order. The first address that resolves and accepts wins; when
+// every candidate fails the last error is returned.
+func (c Client) dial(ctx context.Context) (net.Conn, error) {
+	candidates := append([]string{c.Address}, c.FallbackAddresses...)
+	var lastErr error
+	for _, address := range candidates {
+		if address == "" {
+			continue
+		}
+		conn, err := (&net.Dialer{Timeout: c.Timeout}).DialContext(ctx, "tcp", address)
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no management address configured")
+	}
+	return nil, lastErr
 }

@@ -8,12 +8,12 @@ import (
 )
 
 func TestVpnCredentialStateOfProjection(t *testing.T) {
-	deviceID := uuid.New()
+	certificateID := uuid.New()
 	locked := time.Now().UTC().Add(10 * time.Minute)
 	last := time.Now().UTC().Add(-time.Hour)
-	cred := DeviceVpnCredential{
+	cred := CertificateVpnCredential{
 		ID:             uuid.New(),
-		DeviceID:       deviceID,
+		CertificateID:       certificateID,
 		Username:       "vpn-abc",
 		PasswordHash:   "secret-hash-must-not-leak",
 		Mode:           "password",
@@ -29,8 +29,8 @@ func TestVpnCredentialStateOfProjection(t *testing.T) {
 	if !state.Exists {
 		t.Fatal("expected exists=true")
 	}
-	if state.DeviceID != deviceID {
-		t.Fatalf("expected device %s, got %s", deviceID, state.DeviceID)
+	if state.CertificateID != certificateID {
+		t.Fatalf("expected certificate %s, got %s", certificateID, state.CertificateID)
 	}
 	if state.Username != "vpn-abc" {
 		t.Fatalf("expected username vpn-abc, got %s", state.Username)
@@ -49,7 +49,7 @@ func TestVpnCredentialStateOfProjection(t *testing.T) {
 
 func TestVpnCredentialStateOfNotLockedInPast(t *testing.T) {
 	past := time.Now().UTC().Add(-time.Minute)
-	cred := DeviceVpnCredential{LockedUntil: &past}
+	cred := CertificateVpnCredential{LockedUntil: &past}
 	if cred.StateOf().Locked {
 		t.Fatal("expected past lock to be not locked")
 	}

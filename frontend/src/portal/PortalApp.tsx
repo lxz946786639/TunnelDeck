@@ -9,7 +9,7 @@ import { useSession } from "../state/session";
 
 const Security = lazy(() => import("./pages/Security"));
 const Overview = lazy(() => import("./pages/Overview"));
-const Devices = lazy(() => import("./pages/Devices"));
+const CertificateAssets = lazy(() => import("./pages/CertificateAssets"));
 const Requests = lazy(() => import("./pages/Requests"));
 const History = lazy(() => import("./pages/History"));
 const Help = lazy(() => import("./pages/Help"));
@@ -40,8 +40,8 @@ export default function PortalApp({ path }: { path: string }) {
   } else if (path.startsWith("/portal/overview")) page = <Overview />;
   else if (path.startsWith("/portal/requests")) page = <Requests />;
   else if (path === "/portal/security") page = <Security />;
-  else if (path === "/portal/devices" || path.startsWith("/portal/devices/"))
-    page = <Devices key={path} id={path.slice("/portal/devices/".length)} />;
+  else if (path === "/portal/certificates" || path.startsWith("/portal/certificates/"))
+    page = <CertificateAssets key={path} id={path.slice("/portal/certificates/".length)} />;
   else if (path.startsWith("/portal/history")) page = <History />;
   else if (path.startsWith("/portal/help")) page = <Help />;
   else

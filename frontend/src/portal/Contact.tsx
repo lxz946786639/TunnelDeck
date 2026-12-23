@@ -12,7 +12,7 @@ export default function Contact() {
       </button>
       <Modal open={open} onClose={() => set(false)} title="联系管理员" width={420}>
         <p className="mb-3 text-sm">
-          请在内部服务台提交 VPN 工单，注明设备名、问题发生时间与页面提示。请勿附上密码或配置文件。
+          请在内部服务台提交 VPN 工单，注明证书名、问题发生时间与页面提示。请勿附上密码或配置文件。
         </p>
       </Modal>
     </>

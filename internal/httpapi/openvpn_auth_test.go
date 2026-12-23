@@ -78,64 +78,64 @@ func TestOpenvpnAuthRejectsInvalidJSON(t *testing.T) {
 	}
 }
 
-// TestDeviceActionVpnCredentialNoSubAction verifies the administrative
+// TestCertificateAssetActionVpnCredentialNoSubAction verifies the administrative
 // credential endpoint works without a sub-action segment:
-// GET /api/v1/devices/{id}/vpn-credential must route into deviceSub (and
+// GET /api/v1/certificates/{id}/vpn-credential must route into certificateSub (and
 // eventually the DB), not fall through to the uuid parse of "vpn-credential".
 // A dead DB connection makes the DB lookup fail fast with 404/500, but the
 // response must never be the INVALID_ID 400 produced by mis-routing.
-func TestDeviceActionVpnCredentialNoSubAction(t *testing.T) {
+func TestCertificateAssetActionVpnCredentialNoSubAction(t *testing.T) {
 	s := newTestServer(t)
 	id := uuid.New()
-	rec := callHandler(t, s, s.deviceAction, http.MethodGet, "/api/v1/devices/"+id.String()+"/vpn-credential", "")
+	rec := callHandler(t, s, s.certificateAction, http.MethodGet, "/api/v1/certificates/"+id.String()+"/vpn-credential", "")
 	if rec.Code == http.StatusBadRequest {
 		t.Fatalf("vpn-credential without sub-action mis-routed to uuid parse: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
-// TestDeviceActionVpnCredentialPasswordRoutes verifies POST password reaches the
+// TestCertificateAssetActionVpnCredentialPasswordRoutes verifies POST password reaches the
 // action handler instead of the generic NOT_FOUND fall-through. With the dead
-// test DB the lookup fails, but the error must be a DB/device error, not 404.
-func TestDeviceActionVpnCredentialPasswordRoutes(t *testing.T) {
+// test DB the lookup fails, but the error must be a DB/certificate error, not 404.
+func TestCertificateAssetActionVpnCredentialPasswordRoutes(t *testing.T) {
 	s := newTestServer(t)
 	id := uuid.New()
-	rec := callHandler(t, s, s.deviceAction, http.MethodPost, "/api/v1/devices/"+id.String()+"/vpn-credential/password", "")
+	rec := callHandler(t, s, s.certificateAction, http.MethodPost, "/api/v1/certificates/"+id.String()+"/vpn-credential/password", "")
 	if rec.Code == http.StatusBadRequest {
 		t.Fatalf("vpn-credential/password mis-routed: %d %s", rec.Code, rec.Body.String())
 	}
 }
 
-// TestDeviceSubVpnCredentialRoutes verifies deviceSub dispatches the
-// credential sub-paths. With a dead database the device lookup fails, so the
-// response must be DEVICE_NOT_FOUND (404 from the lookup), never INVALID_ID
+// TestCertificateAssetSubVpnCredentialRoutes verifies certificateSub dispatches the
+// credential sub-paths. With a dead database the certificate lookup fails, so the
+// response must be CERTIFICATE_NOT_FOUND (404 from the lookup), never INVALID_ID
 // (400 from a mis-parse) and never the generic NOT_FOUND fall-through.
-func TestDeviceSubVpnCredentialRoutes(t *testing.T) {
+func TestCertificateAssetSubVpnCredentialRoutes(t *testing.T) {
 	s := newTestServer(t)
 	id := uuid.New()
 	for _, tc := range []struct {
 		method string
 		path   string
 	}{
-		{http.MethodGet, "/api/v1/devices/" + id.String() + "/vpn-credential"},
-		{http.MethodGet, "/api/v1/devices/" + id.String() + "/vpn-credential/initial-password"},
-		{http.MethodPost, "/api/v1/devices/" + id.String() + "/vpn-credential/password"},
-		{http.MethodPost, "/api/v1/devices/" + id.String() + "/vpn-credential/unlock"},
+		{http.MethodGet, "/api/v1/certificates/" + id.String() + "/vpn-credential"},
+		{http.MethodGet, "/api/v1/certificates/" + id.String() + "/vpn-credential/initial-password"},
+		{http.MethodPost, "/api/v1/certificates/" + id.String() + "/vpn-credential/password"},
+		{http.MethodPost, "/api/v1/certificates/" + id.String() + "/vpn-credential/unlock"},
 	} {
 		method, path := tc.method, tc.path
-		rec := callHandler(t, s, s.deviceSub, method, path, "")
+		rec := callHandler(t, s, s.certificateSub, method, path, "")
 		t.Logf("%s %s -> %d %s", method, path, rec.Code, rec.Body.String())
 		if rec.Code == http.StatusBadRequest {
 			t.Fatalf("mis-routed to uuid parse: %s", path)
 		}
-		if code := decodeError(t, rec).Code; code != "DEVICE_NOT_FOUND" {
-			t.Fatalf("expected DEVICE_NOT_FOUND for %s, got %s", path, code)
+		if code := decodeError(t, rec).Code; code != "CERTIFICATE_NOT_FOUND" {
+			t.Fatalf("expected CERTIFICATE_NOT_FOUND for %s, got %s", path, code)
 		}
 	}
 }
 
 // TestHandlerVpnCredentialRouting runs the full Handler() chain (middlewares
 // included) against a dead database and verifies the credential routes are
-// dispatched: the response must be an auth/CSRF rejection or a DB/device
+// dispatched: the response must be an auth/CSRF rejection or a DB/certificate
 // error, never INVALID_ID (mis-route) and never the generic NOT_FOUND.
 func TestHandlerVpnCredentialRouting(t *testing.T) {
 	s := newTestServer(t)
@@ -147,9 +147,9 @@ func TestHandlerVpnCredentialRouting(t *testing.T) {
 		method string
 		path   string
 	}{
-		{http.MethodGet, "/api/v1/devices/" + id.String() + "/vpn-credential"},
-		{http.MethodPost, "/api/v1/devices/" + id.String() + "/vpn-credential/password"},
-		{http.MethodGet, "/api/v1/devices/" + id.String() + "/vpn-credential/initial-password"},
+		{http.MethodGet, "/api/v1/certificates/" + id.String() + "/vpn-credential"},
+		{http.MethodPost, "/api/v1/certificates/" + id.String() + "/vpn-credential/password"},
+		{http.MethodGet, "/api/v1/certificates/" + id.String() + "/vpn-credential/initial-password"},
 	} {
 		req, err := http.NewRequest(tc.method, srv.URL+tc.path, nil)
 		if err != nil {
@@ -171,9 +171,9 @@ func TestHandlerVpnCredentialRouting(t *testing.T) {
 	}
 }
 
-// TestDeviceActionVpnCredentialRoutesWithDB exercises the full route chain
+// TestCertificateAssetActionVpnCredentialRoutesWithDB exercises the full route chain
 // through a live database. It skips when no database is available.
-func TestDeviceActionVpnCredentialRoutesWithDB(t *testing.T) {
+func TestCertificateAssetActionVpnCredentialRoutesWithDB(t *testing.T) {
 	dbURL := os.Getenv("TUNNELDECK_TEST_DATABASE_URL")
 	if dbURL == "" {
 		t.Skip("TUNNELDECK_TEST_DATABASE_URL not set")
@@ -187,23 +187,23 @@ func TestDeviceActionVpnCredentialRoutesWithDB(t *testing.T) {
 	cfg := config.Config{CookieName: "tunneldeck_session", CSRFHeader: "X-CSRF-Token"}
 	s := NewServer(cfg, st, agentclient.Client{})
 	id := uuid.New()
-	// A fresh id has no device row; the credential GET must report the
-	// device-missing error, never INVALID_ID (mis-route) or bare 404.
-	rec := callHandler(t, s, s.deviceAction, http.MethodGet, "/api/v1/devices/"+id.String()+"/vpn-credential", "")
+	// A fresh id has no certificate row; the credential GET must report the
+	// certificate-missing error, never INVALID_ID (mis-route) or bare 404.
+	rec := callHandler(t, s, s.certificateAction, http.MethodGet, "/api/v1/certificates/"+id.String()+"/vpn-credential", "")
 	t.Logf("vpn-credential GET -> %d %s", rec.Code, rec.Body.String())
 	if rec.Code == http.StatusBadRequest {
 		t.Fatalf("mis-routed to uuid parse: %d %s", rec.Code, rec.Body.String())
 	}
 	if rec.Code != http.StatusNotFound {
-		t.Fatalf("expected 404 device-not-found, got %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("expected 404 certificate-not-found, got %d %s", rec.Code, rec.Body.String())
 	}
 }
 
-// TestDeviceVpnCredentialActionRoutesBadID verifies malformed ids are rejected
+// TestCertificateVpnCredentialActionRoutesBadID verifies malformed ids are rejected
 // before any database access.
-func TestDeviceVpnCredentialActionRoutesBadID(t *testing.T) {
+func TestCertificateVpnCredentialActionRoutesBadID(t *testing.T) {
 	s := newTestServer(t)
-	rec := callHandler(t, s, s.deviceAction, http.MethodGet, "/api/v1/devices/not-a-uuid/vpn-credential", "")
+	rec := callHandler(t, s, s.certificateAssetAction, http.MethodGet, "/api/v1/certificates/not-a-uuid/vpn-credential", "")
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid id, got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -221,7 +221,7 @@ func TestDeviceVpnCredentialActionRoutesBadID(t *testing.T) {
 // reaches Normalize without touching the (unavailable) test database.
 func TestIssuancePreviewAllowsSplitTunnelRoutes(t *testing.T) {
 	s := newTestServer(t)
-	body := `{"policy":{"mode":"split_tunnel","route_cidrs":["172.16.30.0/24","192.168.122.0/24"],"dns_servers":["114.114.114.114","8.8.8.8"]}}`
+	body := `{"name":"Preview certificate","platform":"other","policy":{"mode":"split_tunnel","route_cidrs":["172.16.30.0/24","192.168.122.0/24"],"dns_servers":["114.114.114.114","8.8.8.8"]}}`
 	rec := callHandler(t, s, s.issuancePreview, http.MethodPost, "/api/v1/certificates/issuance-preview", body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d %s", rec.Code, rec.Body.String())
@@ -252,8 +252,8 @@ func TestIssuancePreviewAllowsSplitTunnelRoutes(t *testing.T) {
 // the empty-allowlist scenario.
 func TestRoutingPolicyPreviewEmptyAllowlistIsUnrestricted(t *testing.T) {
 	s := newTestServer(t)
-	body := `{"mode":"split_tunnel","route_cidrs":["172.16.30.0/24","192.168.122.0/24"],"dns_servers":["114.114.114.114","8.8.8.8"],"inherited":true}`
-	rec := callHandler(t, s, s.previewRoutingPolicy, http.MethodPost, "/api/v1/devices/00000000-0000-0000-0000-000000000001/routing-policy/preview", body)
+	body := `{"mode":"split_tunnel","route_cidrs":["172.16.30.0/24","192.168.122.0/24"],"dns_servers":["114.114.114.114","8.8.8.8"]}`
+	rec := callHandler(t, s, s.previewRoutingPolicy, http.MethodPost, "/api/v1/certificates/00000000-0000-0000-0000-000000000001/routing-policy/preview", body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d %s", rec.Code, rec.Body.String())
 	}
@@ -274,14 +274,14 @@ func TestRoutingPolicyPreviewEmptyAllowlistIsUnrestricted(t *testing.T) {
 	}
 }
 
-// TestDeviceSubRoutesPreviewAction verifies the device sub-router dispatches
+// TestCertificateAssetSubRoutesPreviewAction verifies the certificate sub-router dispatches
 // routing-policy/preview to previewRoutingPolicy instead of falling through to
 // adjustRoutingPolicy (which would create a real certificate_policy_apply
 // operation when the user only clicked preview).
-func TestDeviceSubRoutesPreviewAction(t *testing.T) {
+func TestCertificateAssetSubRoutesPreviewAction(t *testing.T) {
 	s := newTestServer(t)
 	body := `{"mode":"split_tunnel","route_cidrs":["172.16.30.0/24"],"dns_servers":["114.114.114.114"]}`
-	rec := callHandler(t, s, s.deviceSub, http.MethodPost, "/api/v1/devices/00000000-0000-0000-0000-000000000001/routing-policy/preview", body)
+	rec := callHandler(t, s, s.certificateSub, http.MethodPost, "/api/v1/certificates/00000000-0000-0000-0000-000000000001/routing-policy/preview", body)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 from preview, got %d %s", rec.Code, rec.Body.String())
 	}

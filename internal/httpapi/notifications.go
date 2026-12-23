@@ -9,7 +9,7 @@ import (
 	"ovpn-admin/internal/store"
 )
 
-// notifications lists the admin inbox: pending device requests, unhandled
+// notifications lists the admin inbox: pending certificate requests, unhandled
 // alerts and operations that need attention, newest first. The read state is
 // derived from notification_reads; unread_count counts entries without it.
 func (s *Server) notifications(w http.ResponseWriter, r *http.Request) {
@@ -64,7 +64,7 @@ func (s *Server) notificationsMarkRead(w http.ResponseWriter, r *http.Request) {
 	}
 	prefix, id, ok := strings.Cut(key, ":")
 	switch prefix {
-	case store.NotificationTypeDeviceRequest, store.NotificationTypeAlert, store.NotificationTypeOperation:
+	case store.NotificationTypeCertificateRequest, store.NotificationTypeAlert, store.NotificationTypeOperation:
 	default:
 		writeError(w, r, http.StatusBadRequest, "NOTIFICATION_KEY_INVALID", "通知标识无效", nil)
 		return

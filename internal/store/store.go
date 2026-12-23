@@ -182,9 +182,9 @@ func (s *Store) CountActiveAdmins(ctx context.Context) (int, error) {
 	return count, err
 }
 
-func (s *Store) CountOwnedDevices(ctx context.Context, userID uuid.UUID) (int, error) {
+func (s *Store) CountOwnedCertificateAssets(ctx context.Context, userID uuid.UUID) (int, error) {
 	var count int
-	err := s.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM devices WHERE user_id = $1 AND deleted_at IS NULL", userID).Scan(&count)
+	err := s.DB.QueryRowContext(ctx, "SELECT (SELECT COUNT(*) FROM certificates WHERE user_id = $1 AND deleted_at IS NULL AND state IN ('pending','active','expiring')) + (SELECT COUNT(*) FROM certificate_requests WHERE user_id = $1 AND kind = 'new_certificate' AND state = 'pending')", userID).Scan(&count)
 	return count, err
 }
 
@@ -252,23 +252,23 @@ func (s *Store) RevokeUserSessions(ctx context.Context, userID uuid.UUID) error 
 	return err
 }
 
-func (s *Store) ListDevices(ctx context.Context, userID *uuid.UUID, limit int) ([]domain.Device, error) {
+func (s *Store) ListCertificateAssets(ctx context.Context, userID *uuid.UUID, limit int) ([]domain.CertificateAsset, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
-	query, args := "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.state, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.device_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM devices d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificates WHERE device_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN device_vpn_credentials v ON v.device_id = d.id WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT $1", []any{limit}
+	query, args := "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.state, d.device_description, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.certificate_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM certificates d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificate_versions WHERE certificate_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN certificate_vpn_credentials v ON v.certificate_id = d.id WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT $1", []any{limit}
 	if userID != nil {
-		query = "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.state, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.device_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM devices d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificates WHERE device_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN device_vpn_credentials v ON v.device_id = d.id WHERE d.deleted_at IS NULL AND d.user_id = $1 ORDER BY d.created_at DESC LIMIT $2"
+		query = "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.state, d.device_description, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.certificate_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM certificates d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificate_versions WHERE certificate_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN certificate_vpn_credentials v ON v.certificate_id = d.id WHERE d.deleted_at IS NULL AND d.user_id = $1 ORDER BY d.created_at DESC LIMIT $2"
 		args = []any{*userID, limit}
 	}
-	return s.listDevicesQuery(ctx, query, args...)
+	return s.listCertificateAssetsQuery(ctx, query, args...)
 }
 
-func (s *Store) ListDevicesAfter(ctx context.Context, userID *uuid.UUID, after time.Time, afterID uuid.UUID, limit int) ([]domain.Device, error) {
+func (s *Store) ListCertificateAssetsAfter(ctx context.Context, userID *uuid.UUID, after time.Time, afterID uuid.UUID, limit int) ([]domain.CertificateAsset, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	query := "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.state, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.device_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM devices d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificates WHERE device_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN device_vpn_credentials v ON v.device_id = d.id WHERE d.deleted_at IS NULL AND (d.created_at, d.id) < ($1, $2)"
+	query := "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.state, d.device_description, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.certificate_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM certificates d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificate_versions WHERE certificate_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN certificate_vpn_credentials v ON v.certificate_id = d.id WHERE d.deleted_at IS NULL AND (d.created_at, d.id) < ($1, $2)"
 	args := []any{after, afterID}
 	if userID != nil {
 		query += " AND user_id = $3"
@@ -276,18 +276,18 @@ func (s *Store) ListDevicesAfter(ctx context.Context, userID *uuid.UUID, after t
 	}
 	query += " ORDER BY created_at DESC, id DESC LIMIT $" + strconv.Itoa(len(args)+1)
 	args = append(args, limit)
-	return s.listDevicesQuery(ctx, query, args...)
+	return s.listCertificateAssetsQuery(ctx, query, args...)
 }
 
-func (s *Store) listDevicesQuery(ctx context.Context, query string, args ...any) ([]domain.Device, error) {
+func (s *Store) listCertificateAssetsQuery(ctx context.Context, query string, args ...any) ([]domain.CertificateAsset, error) {
 	rows, err := s.DB.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := make([]domain.Device, 0)
+	result := make([]domain.CertificateAsset, 0)
 	for rows.Next() {
-		d, err := scanDeviceWithExtras(rows)
+		d, err := scanCertificateAssetWithExtras(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -296,12 +296,12 @@ func (s *Store) listDevicesQuery(ctx context.Context, query string, args ...any)
 	return result, rows.Err()
 }
 
-// scanDeviceWithExtras scans one row produced by the device list queries:
-// the core device columns plus the latest certificate projection and the
-// VPN credential state. Certificate and credential columns are nullable
+// scanCertificateAssetWithExtras scans one row produced by the certificate list queries:
+// the core certificate columns plus the latest certificate projection and the
+// VPN credential state. CertificateVersion and credential columns are nullable
 // (LEFT JOIN) and project to nil pointers when absent.
-func scanDeviceWithExtras(rows *sql.Rows) (domain.Device, error) {
-	var d domain.Device
+func scanCertificateAssetWithExtras(rows *sql.Rows) (domain.CertificateAsset, error) {
+	var d domain.CertificateAsset
 	var state string
 	var certID sql.NullString
 	var certSerial sql.NullString
@@ -309,7 +309,7 @@ func scanDeviceWithExtras(rows *sql.Rows) (domain.Device, error) {
 	var certNotAfter sql.NullTime
 	var certConfigReady sql.NullBool
 	var credID sql.NullString
-	var credDeviceID sql.NullString
+	var credCertificateID sql.NullString
 	var credUsername sql.NullString
 	var credMode sql.NullString
 	var credEnabled sql.NullBool
@@ -328,14 +328,14 @@ func scanDeviceWithExtras(rows *sql.Rows) (domain.Device, error) {
 	var polBypassDHCP sql.NullBool
 	var polInherited sql.NullBool
 	var polSource sql.NullString
-	if err := rows.Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.CurrentCN, &state, &d.Note, &d.ConfigReady, &d.LastSeenAt, &d.CreatedAt, &d.PolicyRevision, &polMode, &polRoutes, &polDNS, &polBypassDHCP, &polInherited, &polSource,
+	if err := rows.Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.CurrentCN, &state, &d.DeviceDescription, &d.Note, &d.ConfigReady, &d.LastSeenAt, &d.CreatedAt, &d.PolicyRevision, &polMode, &polRoutes, &polDNS, &polBypassDHCP, &polInherited, &polSource,
 		&certID, &certSerial, &certState, &certNotAfter, &certConfigReady,
-		&credID, &credDeviceID, &credUsername, &credMode, &credEnabled, &credMustReset, &credInitialSource, &credPasswordStatus, &credPasswordChangedAt, &credFailed, &credLockedUntil, &credLastSuccess, &credCreatedAt, &credUpdatedAt); err != nil {
-		return domain.Device{}, err
+		&credID, &credCertificateID, &credUsername, &credMode, &credEnabled, &credMustReset, &credInitialSource, &credPasswordStatus, &credPasswordChangedAt, &credFailed, &credLockedUntil, &credLastSuccess, &credCreatedAt, &credUpdatedAt); err != nil {
+		return domain.CertificateAsset{}, err
 	}
-	d.State = domain.DeviceState(state)
+	d.State = domain.CertificateAssetState(state)
 	if certID.Valid {
-		brief := domain.DeviceCertificateBrief{ConfigReady: certConfigReady.Bool}
+		brief := domain.CertificateVersionBrief{ConfigReady: certConfigReady.Bool}
 		if id, err := uuid.Parse(certID.String); err == nil {
 			brief.ID = id
 		}
@@ -346,21 +346,21 @@ func scanDeviceWithExtras(rows *sql.Rows) (domain.Device, error) {
 		if certNotAfter.Valid {
 			brief.NotAfter = &certNotAfter.Time
 		}
-		d.Certificate = &brief
+		d.CertificateVersion = &brief
 	}
 	if polMode.Valid {
-		policy := domain.DevicePolicyBrief{Mode: domain.PolicyMode(polMode.String), Source: domain.PolicySource(polSource.String), BypassDHCP: polBypassDHCP.Bool, Inherited: polInherited.Bool}
+		policy := domain.CertificatePolicyBrief{Mode: domain.PolicyMode(polMode.String), Source: domain.PolicySource(polSource.String), BypassDHCP: polBypassDHCP.Bool, Inherited: polInherited.Bool}
 		_ = json.Unmarshal(polRoutes, &policy.RouteCIDRs)
 		_ = json.Unmarshal(polDNS, &policy.DNSServers)
 		d.Policy = &policy
 	}
 	if credID.Valid {
-		cred := domain.DeviceVpnCredential{Mode: credMode.String, Enabled: credEnabled.Bool, MustReset: credMustReset.Bool, InitialPasswordSource: credInitialSource.String, PasswordStatus: credPasswordStatus.String}
+		cred := domain.CertificateVpnCredential{Mode: credMode.String, Enabled: credEnabled.Bool, MustReset: credMustReset.Bool, InitialPasswordSource: credInitialSource.String, PasswordStatus: credPasswordStatus.String}
 		if id, err := uuid.Parse(credID.String); err == nil {
 			cred.ID = id
 		}
-		if deviceID, err := uuid.Parse(credDeviceID.String); err == nil {
-			cred.DeviceID = deviceID
+		if certificateID, err := uuid.Parse(credCertificateID.String); err == nil {
+			cred.CertificateID = certificateID
 		}
 		cred.Username = credUsername.String
 		cred.FailedAttempts = int(credFailed.Int64)
@@ -385,50 +385,24 @@ func scanDeviceWithExtras(rows *sql.Rows) (domain.Device, error) {
 	return d, nil
 }
 
-func (s *Store) CreateDevice(ctx context.Context, d domain.Device) error {
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if d.UserID != nil {
-		if _, err := tx.ExecContext(ctx, "SELECT id FROM users WHERE id = $1 FOR UPDATE", *d.UserID); err != nil {
-			return err
-		}
-		var count int
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM devices WHERE user_id = $1 AND deleted_at IS NULL", *d.UserID).Scan(&count); err != nil {
-			return err
-		}
-		limit := s.SystemSettingsValue().DeviceLimitPerUser
-		if count >= limit {
-			return fmt.Errorf("device quota exceeded")
-		}
-	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO devices(id, user_id, name, platform, current_cn, state, note, config_ready) VALUES ($1,$2,$3,$4,NULLIF($5,''),$6,$7,$8)", d.ID, d.UserID, d.Name, d.Platform, d.CurrentCN, d.State, d.Note, d.ConfigReady); err != nil {
-		return err
-	}
-	err = tx.Commit()
-	return err
-}
-
-func (s *Store) FindDevice(ctx context.Context, id uuid.UUID) (domain.Device, error) {
-	var d domain.Device
+func (s *Store) FindCertificateAsset(ctx context.Context, id uuid.UUID) (domain.CertificateAsset, error) {
+	var d domain.CertificateAsset
 	var state string
-	err := s.DB.QueryRowContext(ctx, "SELECT id, user_id, name, platform, COALESCE(current_cn,''), state, note, config_ready, last_seen_at, created_at, active_routing_policy_revision_id FROM devices WHERE id = $1 AND deleted_at IS NULL", id).Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.CurrentCN, &state, &d.Note, &d.ConfigReady, &d.LastSeenAt, &d.CreatedAt, &d.PolicyRevision)
+	err := s.DB.QueryRowContext(ctx, "SELECT id, user_id, name, platform, COALESCE(current_cn,''), state, device_description, note, config_ready, last_seen_at, created_at, active_routing_policy_revision_id FROM certificates WHERE id = $1 AND deleted_at IS NULL", id).Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.CurrentCN, &state, &d.DeviceDescription, &d.Note, &d.ConfigReady, &d.LastSeenAt, &d.CreatedAt, &d.PolicyRevision)
 	if err != nil {
-		return domain.Device{}, err
+		return domain.CertificateAsset{}, err
 	}
-	d.State = domain.DeviceState(state)
+	d.State = domain.CertificateAssetState(state)
 	if err := s.attachLatestCertificateBrief(ctx, &d); err != nil {
-		return domain.Device{}, err
+		return domain.CertificateAsset{}, err
 	}
 	return d, nil
 }
 
-// attachLatestCertificateBrief fills Device.Certificate with the newest
-// certificate projection (same selection as the device list lateral join),
-// so single-device fetches carry the same certificate state the list rows do.
-func (s *Store) attachLatestCertificateBrief(ctx context.Context, d *domain.Device) error {
+// attachLatestCertificateBrief fills CertificateAsset.CertificateVersion with the newest
+// certificate projection (same selection as the certificate list lateral join),
+// so single-certificate fetches carry the same certificate state the list rows do.
+func (s *Store) attachLatestCertificateBrief(ctx context.Context, d *domain.CertificateAsset) error {
 	var (
 		certID          string
 		certSerial      string
@@ -438,7 +412,7 @@ func (s *Store) attachLatestCertificateBrief(ctx context.Context, d *domain.Devi
 	)
 	err := s.DB.QueryRowContext(ctx, `
 		SELECT id, serial, state, not_after, config_ready
-		FROM certificates WHERE device_id = $1
+		FROM certificate_versions WHERE certificate_id = $1
 		ORDER BY issued_at DESC, id DESC LIMIT 1`,
 		d.ID).
 		Scan(&certID, &certSerial, &certState, &certNotAfter, &certConfigReady)
@@ -448,24 +422,24 @@ func (s *Store) attachLatestCertificateBrief(ctx context.Context, d *domain.Devi
 	if err != nil {
 		return err
 	}
-	brief := domain.DeviceCertificateBrief{ConfigReady: certConfigReady.Bool, Serial: certSerial, State: domain.CertificateState(certState)}
+	brief := domain.CertificateVersionBrief{ConfigReady: certConfigReady.Bool, Serial: certSerial, State: domain.CertificateState(certState)}
 	if id, err := uuid.Parse(certID); err == nil {
 		brief.ID = id
 	}
 	if certNotAfter.Valid {
 		brief.NotAfter = &certNotAfter.Time
 	}
-	d.Certificate = &brief
+	d.CertificateVersion = &brief
 	return nil
 }
 
-func (s *Store) SetDeviceState(ctx context.Context, id uuid.UUID, state domain.DeviceState) error {
-	_, err := s.DB.ExecContext(ctx, "UPDATE devices SET state = $2, disabled_at = CASE WHEN $2 = 'disabled' THEN now() ELSE NULL END WHERE id = $1 AND deleted_at IS NULL", id, state)
+func (s *Store) SetCertificateAssetState(ctx context.Context, id uuid.UUID, state domain.CertificateAssetState) error {
+	_, err := s.DB.ExecContext(ctx, "UPDATE certificates SET state = $2, disabled_at = CASE WHEN $2 = 'disabled' THEN now() ELSE NULL END WHERE id = $1 AND deleted_at IS NULL", id, state)
 	if err != nil {
 		return err
 	}
-	if state == domain.DeviceDisabled {
-		return s.DisableVpnCredentialsForDevice(ctx, id)
+	if state == domain.CertificateAssetDisabled {
+		return s.DisableVpnCredentialsForCertificateAsset(ctx, id)
 	}
 	return nil
 }
@@ -511,6 +485,22 @@ func (s *Store) FindOperationByIdempotencyKey(ctx context.Context, key string) (
 	if len(result) > 0 {
 		_ = json.Unmarshal(result, &o.Result)
 	}
+	return o, nil
+}
+
+func (s *Store) FindOperation(ctx context.Context, id uuid.UUID) (domain.Operation, error) {
+	var o domain.Operation
+	var result []byte
+	err := s.DB.QueryRowContext(ctx, `SELECT id,type,target_type,target_id,state,request_id,current_step,attempts,
+  COALESCE(error_code,''),COALESCE(error_message,''),result,created_at,updated_at FROM operations WHERE id=$1`, id).Scan(
+		&o.ID, &o.Type, &o.TargetType, &o.TargetID, &o.State, &o.RequestID, &o.CurrentStep, &o.Attempts, &o.ErrorCode, &o.ErrorMessage, &result, &o.CreatedAt, &o.UpdatedAt)
+	if err != nil {
+		return domain.Operation{}, err
+	}
+	if len(result) > 0 {
+		_ = json.Unmarshal(result, &o.Result)
+	}
+	o.Steps, _ = s.listOperationSteps(ctx, id)
 	return o, nil
 }
 
@@ -607,28 +597,28 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit int) ([]AuditEvent, e
 	return result, rows.Err()
 }
 
-// ActiveDeviceOperation is the minimal projection needed to reject a device
+// ActiveCertificateAssetOperation is the minimal projection needed to reject a certificate
 // action while certificate lifecycle work or a delete is already queued.
-type ActiveDeviceOperation struct {
+type ActiveCertificateAssetOperation struct {
 	ID    uuid.UUID `json:"id"`
 	Type  string    `json:"type"`
 	State string    `json:"state"`
 }
 
-// LatestDeviceIssueOperationState returns the state of the newest
-// certificate_issue operation targeting the device (or carrying device_id in
-// its frozen input), or an empty string when the device was never submitted
-// for issuance. Failed issuance tasks are terminal: the device keeps no
+// LatestCertificateAssetIssueOperationState returns the state of the newest
+// certificate_issue operation targeting the certificate (or carrying certificate_id in
+// its frozen input), or an empty string when the certificate was never submitted
+// for issuance. Failed issuance tasks are terminal: the certificate keeps no
 // certificate row in that case, so callers need this to tell "issuance
 // failed" apart from "never issued".
-func (s *Store) LatestDeviceIssueOperationState(ctx context.Context, deviceID uuid.UUID) (string, error) {
+func (s *Store) LatestCertificateAssetIssueOperationState(ctx context.Context, certificateID uuid.UUID) (string, error) {
 	var state string
 	err := s.DB.QueryRowContext(ctx, `
 		SELECT state
 		FROM operations
 		WHERE type = 'certificate_issue'
-		  AND (target_id = $1 OR input->>'device_id' = $1::text)
-		ORDER BY created_at DESC, id DESC LIMIT 1`, deviceID).Scan(&state)
+		  AND (target_id = $1 OR input->>'certificate_id' = $1::text)
+		ORDER BY created_at DESC, id DESC LIMIT 1`, certificateID).Scan(&state)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return "", nil
@@ -638,26 +628,26 @@ func (s *Store) LatestDeviceIssueOperationState(ctx context.Context, deviceID uu
 	return state, nil
 }
 
-// ListActiveDeviceOperations returns unfinished certificate and device-delete
-// operations whose target is the device (or whose input carries device_id).
-func (s *Store) ListActiveDeviceOperations(ctx context.Context, deviceID uuid.UUID, limit int) ([]ActiveDeviceOperation, error) {
+// ListActiveCertificateAssetOperations returns unfinished certificate and certificate-delete
+// operations whose target is the certificate (or whose input carries certificate_id).
+func (s *Store) ListActiveCertificateAssetOperations(ctx context.Context, certificateID uuid.UUID, limit int) ([]ActiveCertificateAssetOperation, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, type, state
 		FROM operations
-		WHERE type IN ('certificate_issue','certificate_renew','certificate_rotate','certificate_revoke','device_delete','user_delete')
+		WHERE type IN ('certificate_issue','certificate_renew','certificate_rotate','certificate_revoke','certificate_delete','user_delete')
 		  AND NOT (state = ANY($2::text[]))
-		  AND (target_id = $1 OR input->>'device_id' = $1::text OR (type = 'user_delete' AND input->>'user_id' = (SELECT user_id::text FROM devices WHERE id=$1)))
-		ORDER BY created_at DESC, id DESC LIMIT $3`, deviceID, domain.OperationTerminalStates, limit)
+		  AND (target_id = $1 OR input->>'certificate_id' = $1::text OR (type = 'user_delete' AND input->>'user_id' = (SELECT user_id::text FROM certificates WHERE id=$1)))
+		ORDER BY created_at DESC, id DESC LIMIT $3`, certificateID, domain.OperationTerminalStates, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := make([]ActiveDeviceOperation, 0)
+	result := make([]ActiveCertificateAssetOperation, 0)
 	for rows.Next() {
-		var op ActiveDeviceOperation
+		var op ActiveCertificateAssetOperation
 		if err := rows.Scan(&op.ID, &op.Type, &op.State); err != nil {
 			return nil, err
 		}
@@ -719,28 +709,28 @@ func (s *Store) ExpiringAccounts(ctx context.Context) ([]uuid.UUID, error) {
 	return result, rows.Err()
 }
 
-// DeviceCertificates returns every certificate owned by a user whose device is
-// not deleted, oldest first. The portal needs the revoked rows too: a device
+// CertificateAssetCertificates returns every certificate owned by a user whose certificate is
+// not deleted, oldest first. The portal needs the revoked rows too: a certificate
 // whose latest certificate was revoked must never fall back to an "issuing"
 // label, and the portal shows the full certificate history.
-func (s *Store) DeviceCertificates(ctx context.Context, userID uuid.UUID) ([]domain.Certificate, error) {
+func (s *Store) CertificateAssetCertificates(ctx context.Context, userID uuid.UUID) ([]domain.CertificateVersion, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT c.id, c.device_id, c.common_name, c.serial, c.fingerprint, c.state,
+		SELECT c.id, c.certificate_id, c.common_name, c.serial, c.fingerprint, c.state,
 			c.not_before, c.not_after, c.issued_at, c.renewed_from_id, c.revoked_at,
 			c.issued_policy_revision_id, c.config_ready, c.operation_id, c.metadata
-		FROM certificates c JOIN devices d ON d.id = c.device_id
+		FROM certificate_versions c JOIN certificates d ON d.id = c.certificate_id
 		WHERE d.user_id = $1 AND d.deleted_at IS NULL
 		ORDER BY c.issued_at, c.id`, userID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := make([]domain.Certificate, 0)
+	result := make([]domain.CertificateVersion, 0)
 	for rows.Next() {
-		var cert domain.Certificate
+		var cert domain.CertificateVersion
 		var state string
 		var metadata []byte
-		if err := rows.Scan(&cert.ID, &cert.DeviceID, &cert.CommonName, &cert.Serial,
+		if err := rows.Scan(&cert.ID, &cert.CertificateID, &cert.CommonName, &cert.Serial,
 			&cert.Fingerprint, &state, &cert.NotBefore, &cert.NotAfter, &cert.IssuedAt,
 			&cert.RenewedFromID, &cert.RevokedAt, &cert.IssuedPolicyRevisionID,
 			&cert.ConfigReady, &cert.OperationID, &metadata); err != nil {
@@ -753,26 +743,26 @@ func (s *Store) DeviceCertificates(ctx context.Context, userID uuid.UUID) ([]dom
 	return result, rows.Err()
 }
 
-// DeviceCertificatesForDevice returns every certificate row for one device,
+// CertificateAssetCertificatesForCertificateAsset returns every certificate row for one certificate,
 // newest first, including revoked history. The portal uses it to explain a
-// revoked device instead of falling back to an "issuing" label.
-func (s *Store) DeviceCertificatesForDevice(ctx context.Context, deviceID uuid.UUID) ([]domain.Certificate, error) {
+// revoked certificate instead of falling back to an "issuing" label.
+func (s *Store) CertificateAssetCertificatesForCertificateAsset(ctx context.Context, certificateID uuid.UUID) ([]domain.CertificateVersion, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT id, device_id, common_name, serial, fingerprint, state,
+		SELECT id, certificate_id, common_name, serial, fingerprint, state,
 			not_before, not_after, issued_at, renewed_from_id, revoked_at,
 			issued_policy_revision_id, config_ready, operation_id, metadata
-		FROM certificates WHERE device_id = $1
-		ORDER BY issued_at DESC, id DESC`, deviceID)
+		FROM certificate_versions WHERE certificate_id = $1
+		ORDER BY issued_at DESC, id DESC`, certificateID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	result := make([]domain.Certificate, 0)
+	result := make([]domain.CertificateVersion, 0)
 	for rows.Next() {
-		var cert domain.Certificate
+		var cert domain.CertificateVersion
 		var state string
 		var metadata []byte
-		if err := rows.Scan(&cert.ID, &cert.DeviceID, &cert.CommonName, &cert.Serial,
+		if err := rows.Scan(&cert.ID, &cert.CertificateID, &cert.CommonName, &cert.Serial,
 			&cert.Fingerprint, &state, &cert.NotBefore, &cert.NotAfter, &cert.IssuedAt,
 			&cert.RenewedFromID, &cert.RevokedAt, &cert.IssuedPolicyRevisionID,
 			&cert.ConfigReady, &cert.OperationID, &metadata); err != nil {
@@ -784,22 +774,22 @@ func (s *Store) DeviceCertificatesForDevice(ctx context.Context, deviceID uuid.U
 	return result, rows.Err()
 }
 
-// ActiveSessionsForUser returns open sessions belonging to a user's devices.
+// ActiveSessionsForUser returns open sessions belonging to a user's certificates.
 func (s *Store) ActiveSessionsForUser(ctx context.Context, userID uuid.UUID) ([]VPNSession, error) {
 	return s.ListUserSessions(ctx, userID, 100)
 }
 
-// SetDeviceStateForUser disables all non-deleted devices owned by a user. It is
+// SetCertificateAssetStateForUser disables all non-deleted certificates owned by a user. It is
 // used when an account's validity period has ended.
-func (s *Store) SetDeviceStateForUser(ctx context.Context, userID uuid.UUID, state domain.DeviceState) error {
+func (s *Store) SetCertificateAssetStateForUser(ctx context.Context, userID uuid.UUID, state domain.CertificateAssetState) error {
 	_, err := s.DB.ExecContext(ctx, `
-		UPDATE devices SET state = $2, disabled_at = CASE WHEN $2 = 'disabled' THEN now() ELSE NULL END,
+		UPDATE certificates SET state = $2, disabled_at = CASE WHEN $2 = 'disabled' THEN now() ELSE NULL END,
 			config_ready = CASE WHEN $2 = 'disabled' THEN false ELSE config_ready END
 		WHERE user_id = $1 AND deleted_at IS NULL`, userID, state)
 	if err != nil {
 		return err
 	}
-	if state == domain.DeviceDisabled {
+	if state == domain.CertificateAssetDisabled {
 		return s.DisableVpnCredentialsForUser(ctx, userID)
 	}
 	return nil

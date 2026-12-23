@@ -70,7 +70,7 @@ describe("SessionProvider", () => {
     await waitFor(() => expect(screen.getByTestId("status")).toHaveTextContent("authenticated"));
 
     await act(async () => {
-      await apiFetch("/devices").catch(() => undefined);
+      await apiFetch("/certificates").catch(() => undefined);
     });
     await waitFor(() => expect(screen.getByTestId("status")).toHaveTextContent("anonymous"));
     expect(screen.getByTestId("user")).toHaveTextContent("none");

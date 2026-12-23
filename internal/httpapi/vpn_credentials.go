@@ -12,14 +12,14 @@ import (
 	"ovpn-admin/internal/operations"
 )
 
-// deviceVpnCredentialAction routes administrative device VPN credential
+// certificateVpnCredentialAction routes administrative certificate VPN credential
 // actions:
 //
-//	GET  /api/v1/devices/{id}/vpn-credential
-//	GET  /api/v1/devices/{id}/vpn-credential/initial-password
-//	POST /api/v1/devices/{id}/vpn-credential/password
-//	POST /api/v1/devices/{id}/vpn-credential/unlock
-func (s *Server) deviceVpnCredentialAction(w http.ResponseWriter, r *http.Request) {
+//	GET  /api/v1/certificates/{id}/vpn-credential
+//	GET  /api/v1/certificates/{id}/vpn-credential/initial-password
+//	POST /api/v1/certificates/{id}/vpn-credential/password
+//	POST /api/v1/certificates/{id}/vpn-credential/unlock
+func (s *Server) certificateVpnCredentialAction(w http.ResponseWriter, r *http.Request) {
 	id, sub, ok := vpnCredentialRoute(w, r)
 	if !ok {
 		return
@@ -36,9 +36,9 @@ func (s *Server) deviceVpnCredentialAction(w http.ResponseWriter, r *http.Reques
 		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
 		return
 	}
-	device, err := s.Store.FindDevice(r.Context(), id)
+	certificate, err := s.Store.FindCertificateAsset(r.Context(), id)
 	if err != nil {
-		writeError(w, r, http.StatusNotFound, "DEVICE_NOT_FOUND", "设备不存在", nil)
+		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
 		return
 	}
 	session, ok := sessionFromContext(r.Context())
@@ -48,36 +48,36 @@ func (s *Server) deviceVpnCredentialAction(w http.ResponseWriter, r *http.Reques
 	}
 	switch sub {
 	case "password":
-		s.adminSetVpnPassword(w, r, device, session.User.ID)
+		s.adminSetVpnPassword(w, r, certificate, session.User.ID)
 	case "unlock":
 		if err := s.Store.UnlockVpnCredential(r.Context(), id); err != nil {
 			writeError(w, r, http.StatusNotFound, "VPN_CREDENTIAL_NOT_FOUND", "凭据不存在", nil)
 			return
 		}
-		_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "device.vpn_credential_unlocked", "device", &id, requestIDFromContext(r.Context()), "api", "succeeded", nil)
+		_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.vpn_credential_unlocked", "certificate", &id, requestIDFromContext(r.Context()), "api", "succeeded", nil)
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	default:
 		writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
 	}
 }
 
-// myDeviceVpnCredential exposes the safe state and accepts password changes
-// for one device owned by the current portal user.
-func (s *Server) myDeviceVpnCredential(w http.ResponseWriter, r *http.Request) {
+// myCertificateVpnCredential exposes the safe state and accepts password changes
+// for one certificate owned by the current portal user.
+func (s *Server) myCertificateVpnCredential(w http.ResponseWriter, r *http.Request) {
 	session, ok := sessionFromContext(r.Context())
 	if !ok {
 		writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
 		return
 	}
-	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/me/devices/"), "/"), "/")
+	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/me/certificates/"), "/"), "/")
 	id, err := uuid.Parse(parts[0])
 	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "设备标识无效", nil)
+		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "证书标识无效", nil)
 		return
 	}
-	device, err := s.Store.FindOwnedDevice(r.Context(), session.User.ID, id)
+	certificate, err := s.Store.FindOwnedCertificateAsset(r.Context(), session.User.ID, id)
 	if err != nil {
-		writeError(w, r, http.StatusNotFound, "DEVICE_NOT_FOUND", "设备不存在或不属于当前账号", nil)
+		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在或不属于当前账号", nil)
 		return
 	}
 	if len(parts) >= 3 && parts[2] == "password" {
@@ -85,15 +85,15 @@ func (s *Server) myDeviceVpnCredential(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
 			return
 		}
-		s.userChangeVpnPassword(w, r, device, session.User.ID)
+		s.userChangeVpnPassword(w, r, certificate, session.User.ID)
 		return
 	}
 	if r.Method != http.MethodGet || len(parts) != 2 {
 		writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
 		return
 	}
-	state := domain.VpnCredentialState{Exists: false, DeviceID: device.ID}
-	if cred, err := s.Store.FindVpnCredentialByDevice(r.Context(), id); err == nil {
+	state := domain.VpnCredentialState{Exists: false, CertificateID: certificate.ID}
+	if cred, err := s.Store.FindVpnCredentialByCertificateAsset(r.Context(), id); err == nil {
 		state = cred.StateOf()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"credential": state})
@@ -101,9 +101,9 @@ func (s *Server) myDeviceVpnCredential(w http.ResponseWriter, r *http.Request) {
 
 // vpnCredentialRevealInitial returns the encrypted initial password only while
 // it is still in its initial state. Each reveal is audited without the secret.
-func (s *Server) vpnCredentialRevealInitial(w http.ResponseWriter, r *http.Request, deviceID uuid.UUID) {
-	if _, err := s.Store.FindDevice(r.Context(), deviceID); err != nil {
-		writeError(w, r, http.StatusNotFound, "DEVICE_NOT_FOUND", "设备不存在", nil)
+func (s *Server) vpnCredentialRevealInitial(w http.ResponseWriter, r *http.Request, certificateID uuid.UUID) {
+	if _, err := s.Store.FindCertificateAsset(r.Context(), certificateID); err != nil {
+		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
 		return
 	}
 	session, ok := sessionFromContext(r.Context())
@@ -111,7 +111,7 @@ func (s *Server) vpnCredentialRevealInitial(w http.ResponseWriter, r *http.Reque
 		writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
 		return
 	}
-	ciphertext, err := s.Store.FindInitialVpnPassword(r.Context(), deviceID)
+	ciphertext, err := s.Store.FindInitialVpnPassword(r.Context(), certificateID)
 	if err != nil {
 		writeError(w, r, http.StatusConflict, "INITIAL_PASSWORD_UNAVAILABLE", "初始密码已被修改或尚未初始化", nil)
 		return
@@ -121,8 +121,8 @@ func (s *Server) vpnCredentialRevealInitial(w http.ResponseWriter, r *http.Reque
 		writeError(w, r, http.StatusInternalServerError, "INITIAL_PASSWORD_DECRYPT_FAILED", "初始密码读取失败", nil)
 		return
 	}
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "device.vpn_credential_initial_revealed", "device", &deviceID, requestIDFromContext(r.Context()), "api", "succeeded", nil)
-	username, err := s.Store.VpnUsernameForDevice(r.Context(), deviceID)
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.vpn_credential_initial_revealed", "certificate", &certificateID, requestIDFromContext(r.Context()), "api", "succeeded", nil)
+	username, err := s.Store.VpnUsernameForCertificateAsset(r.Context(), certificateID)
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, "VPN_USERNAME_DERIVE_FAILED", "用户名生成失败", nil)
 		return
@@ -137,7 +137,7 @@ func (s *Server) vpnCredentialRevealInitial(w http.ResponseWriter, r *http.Reque
 
 // adminSetVpnPassword stores a manual or generated replacement password and
 // marks the credential as changed. Generated passwords are returned once.
-func (s *Server) adminSetVpnPassword(w http.ResponseWriter, r *http.Request, device domain.Device, actorID uuid.UUID) {
+func (s *Server) adminSetVpnPassword(w http.ResponseWriter, r *http.Request, certificate domain.CertificateAsset, actorID uuid.UUID) {
 	var input struct {
 		Mode     string `json:"mode"`
 		Password string `json:"password"`
@@ -168,12 +168,12 @@ func (s *Server) adminSetVpnPassword(w http.ResponseWriter, r *http.Request, dev
 		writeError(w, r, http.StatusInternalServerError, "VPN_PASSWORD_HASH_FAILED", "密码处理失败", nil)
 		return
 	}
-	if _, err := s.Store.SetVpnCredentialChanged(r.Context(), device.ID, hash); err != nil {
+	if _, err := s.Store.SetVpnCredentialChanged(r.Context(), certificate.ID, hash); err != nil {
 		writeError(w, r, http.StatusNotFound, "VPN_CREDENTIAL_NOT_FOUND", "凭据不存在", nil)
 		return
 	}
-	_ = s.Store.InsertAudit(r.Context(), &actorID, "device.vpn_credential_password_changed", "device", &device.ID, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"mode": mode})
-	vpnUsername, err := s.Store.VpnUsernameForDevice(r.Context(), device.ID)
+	_ = s.Store.InsertAudit(r.Context(), &actorID, "certificate.vpn_credential_password_changed", "certificate", &certificate.ID, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"mode": mode})
+	vpnUsername, err := s.Store.VpnUsernameForCertificateAsset(r.Context(), certificate.ID)
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, "VPN_USERNAME_DERIVE_FAILED", "用户名生成失败", nil)
 		return
@@ -188,7 +188,7 @@ func (s *Server) adminSetVpnPassword(w http.ResponseWriter, r *http.Request, dev
 
 // userChangeVpnPassword verifies the current password before installing a new
 // one. Any password change discards the original initial password.
-func (s *Server) userChangeVpnPassword(w http.ResponseWriter, r *http.Request, device domain.Device, actorID uuid.UUID) {
+func (s *Server) userChangeVpnPassword(w http.ResponseWriter, r *http.Request, certificate domain.CertificateAsset, actorID uuid.UUID) {
 	var input struct {
 		CurrentPassword string `json:"current_password"`
 		NewPassword     string `json:"new_password"`
@@ -197,7 +197,7 @@ func (s *Server) userChangeVpnPassword(w http.ResponseWriter, r *http.Request, d
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	cred, err := s.Store.FindVpnCredentialByDevice(r.Context(), device.ID)
+	cred, err := s.Store.FindVpnCredentialByCertificateAsset(r.Context(), certificate.ID)
 	if err != nil {
 		writeError(w, r, http.StatusConflict, "VPN_CREDENTIAL_NOT_FOUND", "凭据尚未初始化", nil)
 		return
@@ -220,20 +220,20 @@ func (s *Server) userChangeVpnPassword(w http.ResponseWriter, r *http.Request, d
 		writeError(w, r, http.StatusInternalServerError, "VPN_PASSWORD_HASH_FAILED", "密码处理失败", nil)
 		return
 	}
-	if _, err := s.Store.SetVpnCredentialChanged(r.Context(), device.ID, hash); err != nil {
+	if _, err := s.Store.SetVpnCredentialChanged(r.Context(), certificate.ID, hash); err != nil {
 		writeError(w, r, http.StatusInternalServerError, "VPN_CREDENTIAL_UPDATE_FAILED", "密码修改失败", nil)
 		return
 	}
-	_ = s.Store.InsertAudit(r.Context(), &actorID, "device.vpn_credential_password_changed", "device", &device.ID, requestIDFromContext(r.Context()), "portal", "succeeded", nil)
+	_ = s.Store.InsertAudit(r.Context(), &actorID, "certificate.vpn_credential_password_changed", "certificate", &certificate.ID, requestIDFromContext(r.Context()), "portal", "succeeded", nil)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "username": cred.Username, "password_status": "changed"})
 }
 
 func vpnCredentialRoute(w http.ResponseWriter, r *http.Request) (id uuid.UUID, sub string, ok bool) {
-	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/devices/"), "/")
+	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/certificates/"), "/")
 	parts := strings.Split(path, "/")
 	id, err := uuid.Parse(parts[0])
 	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "设备标识无效", nil)
+		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "证书标识无效", nil)
 		return id, "", false
 	}
 	if len(parts) > 2 {
@@ -255,18 +255,18 @@ func (s *Server) vpnCredentialGet(w http.ResponseWriter, r *http.Request) {
 func (s *Server) vpnCredentialGetID(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
 	state, err := s.vpnCredentialState(r, id)
 	if err != nil {
-		writeError(w, r, http.StatusNotFound, "DEVICE_NOT_FOUND", "设备不存在", nil)
+		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"credential": state})
 }
 
-func (s *Server) vpnCredentialState(r *http.Request, deviceID uuid.UUID) (domain.VpnCredentialState, error) {
-	if _, err := s.Store.FindDevice(r.Context(), deviceID); err != nil {
+func (s *Server) vpnCredentialState(r *http.Request, certificateID uuid.UUID) (domain.VpnCredentialState, error) {
+	if _, err := s.Store.FindCertificateAsset(r.Context(), certificateID); err != nil {
 		return domain.VpnCredentialState{}, err
 	}
-	state := domain.VpnCredentialState{Exists: false, DeviceID: deviceID}
-	cred, err := s.Store.FindVpnCredentialByDevice(r.Context(), deviceID)
+	state := domain.VpnCredentialState{Exists: false, CertificateID: certificateID}
+	cred, err := s.Store.FindVpnCredentialByCertificateAsset(r.Context(), certificateID)
 	if err != nil {
 		return state, nil
 	}

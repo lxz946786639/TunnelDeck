@@ -7,7 +7,7 @@ import (
 )
 
 func (s *Store) MarkRequestCredentialReady(ctx context.Context, id uuid.UUID) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE device_requests SET credential_delivery_ready = true WHERE id = $1`, id)
+	_, err := s.DB.ExecContext(ctx, `UPDATE certificate_requests SET credential_delivery_ready = true WHERE id = $1`, id)
 	return err
 }
 
@@ -16,7 +16,7 @@ func (s *Store) MarkRequestCredentialReady(ctx context.Context, id uuid.UUID) er
 // still use the original credential configuration.
 func (s *Store) ClearRequestCredentialDelivery(ctx context.Context, id uuid.UUID) error {
 	_, err := s.DB.ExecContext(ctx, `
-		UPDATE device_requests
+		UPDATE certificate_requests
 		SET vpn_username = '', credential_delivery_encrypted = '',
 			credential_delivery_ready = false, password_revealed_at = NULL
 		WHERE id = $1`, id)

@@ -6,13 +6,13 @@ import (
 	"github.com/google/uuid"
 )
 
-// DeviceVpnCredential is the device-level second authentication factor for
+// CertificateVpnCredential is the certificate-level second authentication factor for
 // OpenVPN connections. The client certificate remains mandatory and the
 // credential only supplements it; it is never written into client profiles.
-// One device owns at most one credential row.
-type DeviceVpnCredential struct {
+// One certificate owns at most one credential row.
+type CertificateVpnCredential struct {
 	ID                       uuid.UUID  `json:"id"`
-	DeviceID                 uuid.UUID  `json:"device_id"`
+	CertificateID                 uuid.UUID  `json:"certificate_id"`
 	Username                 string     `json:"username"`
 	PasswordHash             string     `json:"-"`
 	InitialPasswordEncrypted string     `json:"-"`
@@ -29,12 +29,12 @@ type DeviceVpnCredential struct {
 	UpdatedAt                time.Time  `json:"updated_at"`
 }
 
-// VpnCredentialState summarizes the authentication posture of one device
+// VpnCredentialState summarizes the authentication posture of one certificate
 // credential for administrative and portal display. No hash or secret value
 // is ever included.
 type VpnCredentialState struct {
 	Exists                bool       `json:"exists"`
-	DeviceID              uuid.UUID  `json:"device_id"`
+	CertificateID              uuid.UUID  `json:"certificate_id"`
 	Username              string     `json:"username,omitempty"`
 	Mode                  string     `json:"mode,omitempty"`
 	Enabled               bool       `json:"enabled"`
@@ -52,10 +52,10 @@ type VpnCredentialState struct {
 
 // StateOf projects a credential row into its safe display representation.
 // Missing credentials project to an empty non-existent state.
-func (c DeviceVpnCredential) StateOf() VpnCredentialState {
+func (c CertificateVpnCredential) StateOf() VpnCredentialState {
 	return VpnCredentialState{
 		Exists:                true,
-		DeviceID:              c.DeviceID,
+		CertificateID:              c.CertificateID,
 		Username:              c.Username,
 		Mode:                  c.Mode,
 		Enabled:               c.Enabled,

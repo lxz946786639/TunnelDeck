@@ -6,13 +6,15 @@ import (
 	"testing"
 )
 
-func TestLifecycleTargetIDUsesActiveCertificate(t *testing.T) {
-	stale := uuid.New()
-	active := uuid.New()
-	if got := lifecycleTargetID(stale, domain.Certificate{ID: active}); got != active {
-		t.Fatalf("expected active id %s, got %s", active, got)
+func TestLifecycleRequiresExpectedCurrentVersion(t *testing.T) {
+	old, current := uuid.New(), uuid.New()
+	if certificateVersionIsCurrent(old, domain.CertificateVersion{ID: current}) {
+		t.Fatal("stale version must conflict")
 	}
-	if got := lifecycleTargetID(stale, domain.Certificate{}); got != stale {
-		t.Fatalf("expected requested id when active id is empty, got %s", got)
+	if !certificateVersionIsCurrent(current, domain.CertificateVersion{ID: current}) {
+		t.Fatal("current version should pass")
+	}
+	if certificateVersionIsCurrent(uuid.Nil, domain.CertificateVersion{ID: current}) {
+		t.Fatal("missing version must not pass")
 	}
 }

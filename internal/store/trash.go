@@ -21,7 +21,7 @@ type TrashItem struct {
 	DeletedAt        time.Time `json:"deleted_at"`
 	State            string    `json:"state"`
 	CertificateState string    `json:"certificate_state,omitempty"`
-	DeviceCount      int       `json:"device_count,omitempty"`
+	CertificateAssetCount      int       `json:"certificate_count,omitempty"`
 }
 
 func (s *Store) FindUserAny(ctx context.Context, id uuid.UUID) (domain.User, error) {
@@ -56,10 +56,10 @@ func (s *Store) BeginUserDeletion(ctx context.Context, id uuid.UUID) error {
 	if _, err = tx.ExecContext(ctx, "UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,now()) WHERE user_id=$1 AND revoked_at IS NULL", id); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "UPDATE devices SET state='disabled', disabled_at=COALESCE(disabled_at,now()), config_ready=false, current_cn=NULL WHERE user_id=$1 AND deleted_at IS NULL", id); err != nil {
+	if _, err = tx.ExecContext(ctx, "UPDATE certificates SET state='disabled', disabled_at=COALESCE(disabled_at,now()), config_ready=false, current_cn=NULL WHERE user_id=$1 AND deleted_at IS NULL", id); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "UPDATE device_vpn_credentials SET enabled=false, updated_at=now() WHERE device_id IN (SELECT id FROM devices WHERE user_id=$1 AND deleted_at IS NULL)", id); err != nil {
+	if _, err = tx.ExecContext(ctx, "UPDATE certificate_vpn_credentials SET enabled=false, updated_at=now() WHERE certificate_id IN (SELECT id FROM certificates WHERE user_id=$1 AND deleted_at IS NULL)", id); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -84,13 +84,13 @@ func (s *Store) ListTrash(ctx context.Context, limit int) ([]TrashItem, error) {
 	out := make([]TrashItem, 0)
 	query := `SELECT 'user'::text AS type,u.id,u.display_name AS name,u.username,''::text AS owner,
 		u.deleted_at,u.state,
-		(SELECT COUNT(*) FROM devices d WHERE d.user_id=u.id AND d.deleted_at IS NOT NULL AND d.purged_at IS NULL),
-		COALESCE((SELECT string_agg(DISTINCT c.state, ',') FROM devices d JOIN certificates c ON c.device_id=d.id WHERE d.user_id=u.id AND d.deleted_at IS NOT NULL), '') AS certificate_state
+		(SELECT COUNT(*) FROM certificates d WHERE d.user_id=u.id AND d.deleted_at IS NOT NULL AND d.purged_at IS NULL),
+		COALESCE((SELECT string_agg(DISTINCT c.state, ',') FROM certificates d JOIN certificate_versions c ON c.certificate_id=d.id WHERE d.user_id=u.id AND d.deleted_at IS NOT NULL), '') AS certificate_state
 	FROM users u WHERE u.deleted_at IS NOT NULL AND u.purged_at IS NULL
 	UNION ALL
-	SELECT 'device'::text,d.id,d.name,''::text,COALESCE(u.username,''),d.deleted_at,d.state,0,COALESCE(c.state,'')
-	FROM devices d LEFT JOIN users u ON u.id=d.user_id
-	LEFT JOIN LATERAL (SELECT state FROM certificates WHERE device_id=d.id ORDER BY issued_at DESC,id DESC LIMIT 1)c ON true
+	SELECT 'certificate'::text,d.id,d.name,''::text,COALESCE(u.username,''),d.deleted_at,d.state,0,COALESCE(c.state,'')
+	FROM certificates d LEFT JOIN users u ON u.id=d.user_id
+	LEFT JOIN LATERAL (SELECT state FROM certificate_versions WHERE certificate_id=d.id ORDER BY issued_at DESC,id DESC LIMIT 1)c ON true
 	WHERE d.deleted_at IS NOT NULL AND d.purged_at IS NULL AND (u.id IS NULL OR u.deleted_at IS NULL)
 	ORDER BY 6 DESC,2 LIMIT $1`
 	rows, err := s.DB.QueryContext(ctx, query, limit)
@@ -101,7 +101,7 @@ func (s *Store) ListTrash(ctx context.Context, limit int) ([]TrashItem, error) {
 	for rows.Next() {
 		var x TrashItem
 		var typ string
-		if err := rows.Scan(&typ, &x.ID, &x.Name, &x.Username, &x.Owner, &x.DeletedAt, &x.State, &x.DeviceCount, &x.CertificateState); err != nil {
+		if err := rows.Scan(&typ, &x.ID, &x.Name, &x.Username, &x.Owner, &x.DeletedAt, &x.State, &x.CertificateAssetCount, &x.CertificateState); err != nil {
 			return nil, err
 		}
 		x.Type = typ
@@ -117,8 +117,8 @@ func (s *Store) RestoreTrash(ctx context.Context, typ string, id uuid.UUID) erro
 	}
 	defer tx.Rollback()
 	switch strings.ToLower(typ) {
-	case "device":
-		res, e := tx.ExecContext(ctx, "UPDATE devices SET deleted_at=NULL, state='disabled', disabled_at=COALESCE(disabled_at,now()), config_ready=false, current_cn=NULL WHERE id=$1 AND deleted_at IS NOT NULL AND purged_at IS NULL AND (user_id IS NULL OR user_id IN (SELECT id FROM users WHERE deleted_at IS NULL AND purged_at IS NULL))", id)
+	case "certificate":
+		res, e := tx.ExecContext(ctx, "UPDATE certificates SET deleted_at=NULL, state='disabled', disabled_at=COALESCE(disabled_at,now()), config_ready=false, current_cn=NULL WHERE id=$1 AND deleted_at IS NOT NULL AND purged_at IS NULL AND (user_id IS NULL OR user_id IN (SELECT id FROM users WHERE deleted_at IS NULL AND purged_at IS NULL))", id)
 		if e != nil {
 			return e
 		}
@@ -126,7 +126,7 @@ func (s *Store) RestoreTrash(ctx context.Context, typ string, id uuid.UUID) erro
 		if n == 0 {
 			return sql.ErrNoRows
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE device_vpn_credentials SET enabled=false,updated_at=now() WHERE device_id=$1", id); err != nil {
+		if _, err = tx.ExecContext(ctx, "UPDATE certificate_vpn_credentials SET enabled=false,updated_at=now() WHERE certificate_id=$1", id); err != nil {
 			return err
 		}
 	case "user":
@@ -138,10 +138,10 @@ func (s *Store) RestoreTrash(ctx context.Context, typ string, id uuid.UUID) erro
 		if n == 0 {
 			return sql.ErrNoRows
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE devices SET deleted_at=NULL,state='disabled',disabled_at=COALESCE(disabled_at,now()),config_ready=false,current_cn=NULL WHERE user_id=$1 AND deleted_at IS NOT NULL AND purged_at IS NULL", id); err != nil {
+		if _, err = tx.ExecContext(ctx, "UPDATE certificates SET deleted_at=NULL,state='disabled',disabled_at=COALESCE(disabled_at,now()),config_ready=false,current_cn=NULL WHERE user_id=$1 AND deleted_at IS NOT NULL AND purged_at IS NULL", id); err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE device_vpn_credentials SET enabled=false,updated_at=now() WHERE device_id IN (SELECT id FROM devices WHERE user_id=$1)", id); err != nil {
+		if _, err = tx.ExecContext(ctx, "UPDATE certificate_vpn_credentials SET enabled=false,updated_at=now() WHERE certificate_id IN (SELECT id FROM certificates WHERE user_id=$1)", id); err != nil {
 			return err
 		}
 	default:
@@ -165,7 +165,7 @@ func (s *Store) PurgeTrash(ctx context.Context, typ string, id uuid.UUID) error 
 		if n == 0 {
 			return sql.ErrNoRows
 		}
-		if _, err = tx.ExecContext(ctx, "DELETE FROM device_requests WHERE user_id=$1", id); err != nil {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM certificate_requests WHERE user_id=$1", id); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, "DELETE FROM client_package_events WHERE user_id=$1", id); err != nil {
@@ -179,7 +179,7 @@ func (s *Store) PurgeTrash(ctx context.Context, typ string, id uuid.UUID) error 
 			"DELETE FROM notification_reads WHERE user_id=$1",
 			"UPDATE alerts SET acknowledged_by=NULL WHERE acknowledged_by=$1",
 			"UPDATE alerts SET resolved_by=NULL WHERE resolved_by=$1",
-			"UPDATE device_requests SET reviewed_by=NULL WHERE reviewed_by=$1",
+			"UPDATE certificate_requests SET reviewed_by=NULL WHERE reviewed_by=$1",
 			"UPDATE routing_policy_revisions SET created_by=NULL WHERE created_by=$1",
 			"UPDATE server_config_revisions SET created_by=NULL WHERE created_by=$1",
 			"UPDATE network_config_revisions SET created_by=NULL WHERE created_by=$1",
@@ -190,36 +190,36 @@ func (s *Store) PurgeTrash(ctx context.Context, typ string, id uuid.UUID) error 
 				return err
 			}
 		}
-		rows, e := tx.QueryContext(ctx, "SELECT id FROM devices WHERE user_id=$1", id)
+		rows, e := tx.QueryContext(ctx, "SELECT id FROM certificates WHERE user_id=$1", id)
 		if e != nil {
 			return e
 		}
-		var devices []uuid.UUID
+		var certificates []uuid.UUID
 		for rows.Next() {
 			var did uuid.UUID
 			if e = rows.Scan(&did); e != nil {
 				rows.Close()
 				return e
 			}
-			devices = append(devices, did)
+			certificates = append(certificates, did)
 		}
 		if e = rows.Err(); e != nil {
 			rows.Close()
 			return e
 		}
 		rows.Close()
-		for _, did := range devices {
-			if err = purgeDeviceTx(ctx, tx, did); err != nil {
+		for _, did := range certificates {
+			if err = purgeCertificateAssetTx(ctx, tx, did); err != nil {
 				return err
 			}
 		}
 		return tx.Commit()
 	}
-	if typ != "device" {
+	if typ != "certificate" {
 		return errors.New("invalid trash type")
 	}
 	var lockedID uuid.UUID
-	if err = tx.QueryRowContext(ctx, "SELECT id FROM devices WHERE id=$1 AND deleted_at IS NOT NULL AND purged_at IS NULL AND (user_id IS NULL OR user_id IN (SELECT id FROM users WHERE deleted_at IS NULL AND purged_at IS NULL)) FOR UPDATE", id).Scan(&lockedID); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT id FROM certificates WHERE id=$1 AND deleted_at IS NOT NULL AND purged_at IS NULL AND (user_id IS NULL OR user_id IN (SELECT id FROM users WHERE deleted_at IS NULL AND purged_at IS NULL)) FOR UPDATE", id).Scan(&lockedID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return sql.ErrNoRows
 		}
@@ -228,26 +228,26 @@ func (s *Store) PurgeTrash(ctx context.Context, typ string, id uuid.UUID) error 
 	if lockedID != id {
 		return sql.ErrNoRows
 	}
-	if err = purgeDeviceTx(ctx, tx, id); err != nil {
+	if err = purgeCertificateAssetTx(ctx, tx, id); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func purgeDeviceTx(ctx context.Context, tx *sql.Tx, id uuid.UUID) error {
+func purgeCertificateAssetTx(ctx context.Context, tx *sql.Tx, id uuid.UUID) error {
 	queries := []string{
-		"DELETE FROM alerts WHERE target_type='device' AND target_id=$1",
-		"DELETE FROM device_requests WHERE device_id=$1",
-		"DELETE FROM ip_allocations WHERE device_id=$1",
-		"UPDATE certificates SET issued_policy_revision_id=NULL WHERE issued_policy_revision_id IN (SELECT id FROM routing_policy_revisions WHERE device_id=$1)",
-		"UPDATE certificates SET issued_policy_revision_id=NULL, common_name='deleted-'||id::text, fingerprint='', metadata='{}'::jsonb WHERE device_id=$1",
-		"UPDATE devices SET active_routing_policy_revision_id=NULL WHERE id=$1",
-		"DELETE FROM routing_policy_revisions WHERE device_id=$1",
-		"DELETE FROM device_vpn_credentials WHERE device_id=$1",
-		"DELETE FROM traffic_samples WHERE session_id IN (SELECT id FROM vpn_sessions WHERE device_id=$1)",
-		"DELETE FROM connection_events WHERE session_id IN (SELECT id FROM vpn_sessions WHERE device_id=$1)",
-		"DELETE FROM vpn_sessions WHERE device_id=$1",
-		"UPDATE devices SET user_id=NULL,name='',platform='other',note='',current_cn=NULL,state='deleted',config_ready=false,purged_at=now() WHERE id=$1",
+		"DELETE FROM alerts WHERE target_type='certificate' AND target_id=$1",
+		"DELETE FROM certificate_requests WHERE certificate_id=$1",
+		"DELETE FROM ip_allocations WHERE certificate_id=$1",
+		"UPDATE certificate_versions SET issued_policy_revision_id=NULL WHERE issued_policy_revision_id IN (SELECT id FROM routing_policy_revisions WHERE certificate_id=$1)",
+		"UPDATE certificate_versions SET issued_policy_revision_id=NULL, common_name='deleted-'||id::text, fingerprint='', metadata='{}'::jsonb WHERE certificate_id=$1",
+		"UPDATE certificates SET active_routing_policy_revision_id=NULL WHERE id=$1",
+		"DELETE FROM routing_policy_revisions WHERE certificate_id=$1",
+		"DELETE FROM certificate_vpn_credentials WHERE certificate_id=$1",
+		"DELETE FROM traffic_samples WHERE session_id IN (SELECT id FROM vpn_sessions WHERE certificate_id=$1)",
+		"DELETE FROM connection_events WHERE session_id IN (SELECT id FROM vpn_sessions WHERE certificate_id=$1)",
+		"DELETE FROM vpn_sessions WHERE certificate_id=$1",
+		"UPDATE certificates SET user_id=NULL,name='',platform='other',note='',current_cn=NULL,state='deleted',config_ready=false,purged_at=now() WHERE id=$1",
 	}
 	for _, q := range queries {
 		if _, err := tx.ExecContext(ctx, q, id); err != nil {
@@ -257,8 +257,8 @@ func purgeDeviceTx(ctx context.Context, tx *sql.Tx, id uuid.UUID) error {
 	return nil
 }
 
-func (s *Store) ListUserDeviceIDs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT id FROM devices WHERE user_id=$1 AND deleted_at IS NULL ORDER BY id", userID)
+func (s *Store) ListUserCertificateIDs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := s.DB.QueryContext(ctx, "SELECT id FROM certificates WHERE user_id=$1 AND deleted_at IS NULL ORDER BY id", userID)
 	if err != nil {
 		return nil, err
 	}
@@ -274,18 +274,18 @@ func (s *Store) ListUserDeviceIDs(ctx context.Context, userID uuid.UUID) ([]uuid
 	return ids, rows.Err()
 }
 
-func (s *Store) ListDeviceCertificatesForDeletion(ctx context.Context, deviceID uuid.UUID) ([]domain.Certificate, error) {
-	rows, err := s.DB.QueryContext(ctx, "SELECT id,device_id,common_name,serial,fingerprint,state,not_before,not_after,issued_at,renewed_from_id,revoked_at,issued_policy_revision_id,config_ready,operation_id,metadata FROM certificates WHERE device_id=$1 ORDER BY issued_at,id", deviceID)
+func (s *Store) ListCertificateAssetCertificatesForDeletion(ctx context.Context, certificateID uuid.UUID) ([]domain.CertificateVersion, error) {
+	rows, err := s.DB.QueryContext(ctx, "SELECT id,certificate_id,common_name,serial,fingerprint,state,not_before,not_after,issued_at,renewed_from_id,revoked_at,issued_policy_revision_id,config_ready,operation_id,metadata FROM certificate_versions WHERE certificate_id=$1 ORDER BY issued_at,id", certificateID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var result []domain.Certificate
+	var result []domain.CertificateVersion
 	for rows.Next() {
-		var c domain.Certificate
+		var c domain.CertificateVersion
 		var state string
 		var metadata []byte
-		if err := rows.Scan(&c.ID, &c.DeviceID, &c.CommonName, &c.Serial, &c.Fingerprint, &state, &c.NotBefore, &c.NotAfter, &c.IssuedAt, &c.RenewedFromID, &c.RevokedAt, &c.IssuedPolicyRevisionID, &c.ConfigReady, &c.OperationID, &metadata); err != nil {
+		if err := rows.Scan(&c.ID, &c.CertificateID, &c.CommonName, &c.Serial, &c.Fingerprint, &state, &c.NotBefore, &c.NotAfter, &c.IssuedAt, &c.RenewedFromID, &c.RevokedAt, &c.IssuedPolicyRevisionID, &c.ConfigReady, &c.OperationID, &metadata); err != nil {
 			return nil, err
 		}
 		c.State = domain.CertificateState(state)
@@ -295,28 +295,28 @@ func (s *Store) ListDeviceCertificatesForDeletion(ctx context.Context, deviceID 
 }
 
 func (s *Store) MarkCertificateRevokedByID(ctx context.Context, id uuid.UUID) error {
-	_, err := s.DB.ExecContext(ctx, "UPDATE certificates SET state='revoked',revoked_at=COALESCE(revoked_at,now()),config_ready=false WHERE id=$1", id)
+	_, err := s.DB.ExecContext(ctx, "UPDATE certificate_versions SET state='revoked',revoked_at=COALESCE(revoked_at,now()),config_ready=false WHERE id=$1", id)
 	return err
 }
 
-func (s *Store) MarkCertificatesRevokedByCN(ctx context.Context, cn string, actorID *uuid.UUID, deviceID uuid.UUID, requestID string) error {
+func (s *Store) MarkCertificatesRevokedByCN(ctx context.Context, cn string, actorID *uuid.UUID, certificateID uuid.UUID, requestID string) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, "UPDATE certificates SET state='revoked',revoked_at=COALESCE(revoked_at,now()),config_ready=false WHERE common_name=$1 AND state IN ('valid','expiring','revoking')", cn); err != nil {
+	if _, err = tx.ExecContext(ctx, "UPDATE certificate_versions SET state='revoked',revoked_at=COALESCE(revoked_at,now()),config_ready=false WHERE common_name=$1 AND state IN ('valid','expiring','revoking')", cn); err != nil {
 		return err
 	}
 	diff, _ := json.Marshal(map[string]any{"common_name": cn, "reason": "delete"})
-	if _, err = tx.ExecContext(ctx, "INSERT INTO audit_events(id,actor_id,action,target_type,target_id,request_id,source,result,diff) VALUES($1,$2,'certificate.revoked','device',$3,$4,'orchestrator','succeeded',$5)", uuid.New(), actorID, deviceID, requestID, diff); err != nil {
+	if _, err = tx.ExecContext(ctx, "INSERT INTO audit_events(id,actor_id,action,target_type,target_id,request_id,source,result,diff) VALUES($1,$2,'certificate.revoked','certificate',$3,$4,'orchestrator','succeeded',$5)", uuid.New(), actorID, certificateID, requestID, diff); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func (s *Store) FinishDeviceDeletion(ctx context.Context, id uuid.UUID) error {
-	return s.SoftDeleteDevice(ctx, id)
+func (s *Store) FinishCertificateAssetDeletion(ctx context.Context, id uuid.UUID) error {
+	return s.SoftDeleteCertificateAsset(ctx, id)
 }
 
 func (s *Store) FinishUserDeletion(ctx context.Context, id uuid.UUID) error {
@@ -333,7 +333,7 @@ func (s *Store) FinishUserDeletion(ctx context.Context, id uuid.UUID) error {
 	if n == 0 {
 		return sql.ErrNoRows
 	}
-	if _, err = tx.ExecContext(ctx, "UPDATE devices SET deleted_at=COALESCE(deleted_at,now()),state='disabled',disabled_at=COALESCE(disabled_at,now()),config_ready=false,current_cn=NULL WHERE user_id=$1 AND purged_at IS NULL", id); err != nil {
+	if _, err = tx.ExecContext(ctx, "UPDATE certificates SET deleted_at=COALESCE(deleted_at,now()),state='disabled',disabled_at=COALESCE(disabled_at,now()),config_ready=false,current_cn=NULL WHERE user_id=$1 AND purged_at IS NULL", id); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -11,7 +11,7 @@ func TestParseStatusLines(t *testing.T) {
 		"TITLE,OpenVPN 2.7.10\r",
 		"HEADER,CLIENT_LIST,Common Name,Real Address,Virtual Address,Virtual IPv6 Address,Bytes Received,Bytes Sent,Connected Since,Connected Since (time_t),Username,Client ID,Peer ID,Data Channel Cipher",
 		// status 3 layout with the 2.7 Virtual IPv6 column: CN,RealAddr,VPNIP,VPN6,Rx,Tx,Since,SinceT,User,ClientID,PeerID,Cipher
-		"CLIENT_LIST,device-a,192.0.2.10:50000,10.8.0.6,,1234,5678,2026-12-18 08:00:00,1797595308,UNDEF,128,0,AES-256-GCM",
+		"CLIENT_LIST,certificate-a,192.0.2.10:50000,10.8.0.6,,1234,5678,2026-12-18 08:00:00,1797595308,UNDEF,128,0,AES-256-GCM",
 		"END",
 	}
 	captured := time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC)
@@ -46,7 +46,7 @@ func TestParseStatusLinesLegacy12Column(t *testing.T) {
 	lines := []string{
 		"TITLE,OpenVPN 2.6\r",
 		"HEADER,CLIENT_LIST,Common Name,Real Address,Virtual Address,Bytes Received,Bytes Sent,Connected Since,Connected Since (time_t),Username,Client ID,Peer ID,Data Channel Cipher",
-		"CLIENT_LIST,device-b,192.0.2.11:50001,10.8.0.7,2222,3333,2026-12-18 09:00:00,1797596000,UNDEF,129,0,AES-256-GCM",
+		"CLIENT_LIST,certificate-b,192.0.2.11:50001,10.8.0.7,2222,3333,2026-12-18 09:00:00,1797596000,UNDEF,129,0,AES-256-GCM",
 	}
 	captured := time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC)
 	result := Snapshot{CapturedAt: captured}
@@ -76,7 +76,7 @@ func TestParseStatusEpochStableAcrossPolls(t *testing.T) {
 	lines := []string{
 		"TITLE,OpenVPN 2.7.10\r",
 		"HEADER,CLIENT_LIST,Common Name,Real Address,Virtual Address,Virtual IPv6 Address,Bytes Received,Bytes Sent,Connected Since,Connected Since (time_t),Username,Client ID,Peer ID,Data Channel Cipher",
-		"CLIENT_LIST,device-a,192.0.2.10:50000,10.8.0.6,,1234,5678,2026-12-18 08:00:00,1797595308,UNDEF,128,0,AES-256-GCM",
+		"CLIENT_LIST,certificate-a,192.0.2.10:50000,10.8.0.6,,1234,5678,2026-12-18 08:00:00,1797595308,UNDEF,128,0,AES-256-GCM",
 		"END",
 	}
 	var first, second *Snapshot

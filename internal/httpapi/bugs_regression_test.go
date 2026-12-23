@@ -24,19 +24,19 @@ func withRequestContext(session auth.Session) context.Context {
 	return context.WithValue(ctx, requestIDKey, "req-test")
 }
 
-// TestBuildRequestPolicySnapshotFromDefaults verifies that a device request
+// TestBuildRequestPolicySnapshotFromDefaults verifies that a certificate request
 // always receives a server-default policy snapshot, never the user-submitted
 // policy. Routing policy is admin-only: the snapshot is inherited, sourced as
-// server_default, and carries the current defaults' mode/routes/DNS.
+// server_default, and carries the current defaults' mode/DNS plus the
+// authoritative route table's routes.
 func TestBuildRequestPolicySnapshotFromDefaults(t *testing.T) {
 	defaults := store.NetworkDefaults{
 		Mode:          "split_tunnel",
-		RouteCIDRs:    []string{"172.16.30.0/24"},
 		DNSServers:    []string{"114.114.114.114"},
 		AllowedRoutes: []string{"172.16.30.0/24"},
 		AllowedDNS:    []string{},
 	}
-	policy, err := buildRequestPolicySnapshot(defaults)
+	policy, err := buildRequestPolicySnapshot(defaults, []string{"172.16.30.0/24"})
 	if err != nil {
 		t.Fatalf("buildRequestPolicySnapshot: %v", err)
 	}
@@ -57,7 +57,7 @@ func TestBuildRequestPolicySnapshotFromDefaults(t *testing.T) {
 	}
 
 	// Invalid or empty mode falls back to split_tunnel.
-	policy, err = buildRequestPolicySnapshot(store.NetworkDefaults{Mode: ""})
+	policy, err = buildRequestPolicySnapshot(store.NetworkDefaults{Mode: ""}, []string{"172.16.30.0/24"})
 	if err != nil {
 		t.Fatalf("buildRequestPolicySnapshot empty mode: %v", err)
 	}
@@ -66,23 +66,23 @@ func TestBuildRequestPolicySnapshotFromDefaults(t *testing.T) {
 	}
 }
 
-// TestMyDeviceRequestIgnoresUserPolicy verifies the portal submit endpoint no
+// TestMyCertificateRequestIgnoresUserPolicy verifies the portal submit endpoint no
 // longer trusts a client-submitted policy. The request body may still carry a
 // policy field (legacy clients) without being rejected; the stored policy is
 // always rebuilt from server defaults. With the dead-DB test server the handler
 // reaches LatestNetworkDefaults and fails downstream, proving decode accepted
 // the payload and the policy field did not trigger INVALID_JSON.
-func TestMyDeviceRequestIgnoresUserPolicy(t *testing.T) {
+func TestMyCertificateRequestIgnoresUserPolicy(t *testing.T) {
 	s := newTestServer(t)
 	user := domain.User{ID: uuid.New(), Username: "linxiuzi", Role: domain.RoleUser}
 	session := auth.Session{ID: uuid.New(), User: user, Token: "session-token", CSRFToken: "csrf"}
 
-	body := `{"kind":"new_device","device_name":"test","platform":"Windows","validity_days":365,"vpn_credential_mode":"auto","policy":{"mode":"full_tunnel","route_cidrs":["0.0.0.0/0"]}}`
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/me/device-requests", strings.NewReader(body))
+	body := `{"kind":"new_certificate","certificate_name":"test","platform":"Windows","validity_days":365,"vpn_credential_mode":"auto","policy":{"mode":"full_tunnel","route_cidrs":["0.0.0.0/0"]}}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/me/certificate-requests", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req = req.WithContext(withRequestContext(session))
 	rec := httptest.NewRecorder()
-	s.myDeviceRequests(rec, req)
+	s.myCertificateRequests(rec, req)
 	if rec.Code == http.StatusBadRequest {
 		t.Fatalf("user policy must not be rejected as INVALID_JSON: %s", rec.Body.String())
 	}
@@ -97,7 +97,9 @@ func TestMyDeviceRequestIgnoresUserPolicy(t *testing.T) {
 // otherwise-valid save is rejected as INVALID_JSON (400).
 func TestNetworkDefaultsSaveAcceptsRoundTrippedUpdatedAt(t *testing.T) {
 	s := newTestServer(t)
-	body := `{"mode":"split_tunnel","route_cidrs":["172.16.30.0/24"],"dns_servers":["114.114.114.114"],"allowed_routes":[],"allowed_dns":[],"nat_enabled":false,"nat_chain":"TunnelDeck","forward_enabled":false,"updated_at":"2026-12-19T01:00:00Z"}`
+	// route_cidrs is retired server-side; a legacy client may still echo it back
+	// without breaking the save (decode ignores retired keys it no longer reads).
+	body := `{"mode":"split_tunnel","dns_servers":["114.114.114.114"],"allowed_routes":[],"allowed_dns":[],"nat_enabled":false,"nat_chain":"TunnelDeck","forward_enabled":false,"updated_at":"2026-12-19T01:00:00Z"}`
 	rec := callHandler(t, s, s.networkDefaults, http.MethodPost, "/api/v1/network/defaults", body)
 	if rec.Code == http.StatusBadRequest {
 		t.Fatalf("save with round-tripped updated_at must not be rejected as invalid JSON: %s", rec.Body.String())
@@ -157,12 +159,12 @@ func TestCSRFMatchesAcceptsDerivedToken(t *testing.T) {
 	}
 }
 
-// TestNormalizeDevicePlatform verifies the platform normalization used by
-// device-request submission and approval: canonical values pass through,
+// TestNormalizeCertificateAssetPlatform verifies the platform normalization used by
+// certificate-request submission and approval: canonical values pass through,
 // case/spacing variants are mapped, empty becomes "other", and unknown
 // values are rejected so the API can return a clear 400 instead of letting
-// the devices.platform check constraint fail with a 500.
-func TestNormalizeDevicePlatform(t *testing.T) {
+// the certificates.platform check constraint fail with a 500.
+func TestNormalizeCertificateAssetPlatform(t *testing.T) {
 	cases := []struct {
 		input string
 		want  string
@@ -191,9 +193,9 @@ func TestNormalizeDevicePlatform(t *testing.T) {
 		{"window", "", false},
 	}
 	for _, tc := range cases {
-		got, ok := normalizeDevicePlatform(tc.input)
+		got, ok := normalizeCertificateAssetPlatform(tc.input)
 		if ok != tc.ok || got != tc.want {
-			t.Fatalf("normalizeDevicePlatform(%q) = (%q, %v), want (%q, %v)", tc.input, got, ok, tc.want, tc.ok)
+			t.Fatalf("normalizeCertificateAssetPlatform(%q) = (%q, %v), want (%q, %v)", tc.input, got, ok, tc.want, tc.ok)
 		}
 	}
 }

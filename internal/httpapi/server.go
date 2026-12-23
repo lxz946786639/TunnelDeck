@@ -54,15 +54,15 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("POST /api/v1/auth/logout", s.logout)
 	protected.HandleFunc("GET /api/v1/me", s.me)
 	protected.HandleFunc("POST /api/v1/me/password", s.changePassword)
-	protected.HandleFunc("GET /api/v1/me/devices", s.myDevices)
+	protected.HandleFunc("GET /api/v1/me/certificates", s.myCertificateAssets)
 	protected.Handle("GET /api/v1/audit-events", requireRole(domain.RoleAdmin, http.HandlerFunc(s.auditEvents)))
 	protected.Handle("GET /api/v1/operations", requireRole(domain.RoleAdmin, http.HandlerFunc(s.operationList)))
 	protected.HandleFunc("GET /api/v1/operations/", s.getOperation)
 	protected.Handle("POST /api/v1/operations", requireRole(domain.RoleAdmin, http.HandlerFunc(s.createOperation)))
 	protected.Handle("/api/v1/users", requireRole(domain.RoleAdmin, http.HandlerFunc(s.users)))
 	protected.Handle("/api/v1/users/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.userAction)))
-	protected.Handle("/api/v1/devices", requireRole(domain.RoleAdmin, http.HandlerFunc(s.devices)))
-	protected.Handle("/api/v1/devices/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.deviceAction)))
+	protected.Handle("/api/v1/certificates", requireRole(domain.RoleAdmin, http.HandlerFunc(s.certificates)))
+	protected.Handle("/api/v1/certificates/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.certificateAssetAction)))
 	protected.Handle("/api/v1/trash", requireRole(domain.RoleAdmin, http.HandlerFunc(s.trash)))
 	protected.Handle("/api/v1/trash/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.trashAction)))
 	protected.Handle("/api/v1/certificates/issuance-preview", requireRole(domain.RoleAdmin, http.HandlerFunc(s.issuancePreview)))
@@ -85,19 +85,24 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/backups", requireRole(domain.RoleAdmin, http.HandlerFunc(s.backups)))
 	protected.Handle("POST /api/v1/backups", requireRole(domain.RoleAdmin, http.HandlerFunc(s.backupCreate)))
 	protected.Handle("/api/v1/backups/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.backupSub)))
-	protected.Handle("/api/v1/device-requests", requireRole(domain.RoleAdmin, http.HandlerFunc(s.deviceRequestList)))
-	protected.Handle("/api/v1/device-requests/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.deviceRequestAction)))
-	protected.Handle("/api/v1/certificates/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.certificateAction)))
+	protected.Handle("/api/v1/certificate-requests", requireRole(domain.RoleAdmin, http.HandlerFunc(s.certificateRequestList)))
+	protected.Handle("/api/v1/certificate-requests/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.certificateRequestAction)))
 	protected.Handle("/api/v1/server/restart", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverRestart)))
+	protected.Handle("GET /api/v1/server/status", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverStatus)))
+	protected.Handle("GET /api/v1/server/routes", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverRoutes)))
+	protected.Handle("POST /api/v1/server/routes", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverRouteCreate)))
+	protected.Handle("POST /api/v1/server/routes/import", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverRouteImport)))
+	protected.Handle("/api/v1/server/routes/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverRouteDelete)))
+	protected.Handle("GET /api/v1/server/config/detail", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigDetail)))
 
 	// Phase 9 endpoints
 	protected.Handle("GET /api/v1/me/system-settings", http.HandlerFunc(s.mySystemSettings))
 	protected.HandleFunc("GET /api/v1/me/sessions", s.mySessions)
 	protected.HandleFunc("GET /api/v1/me/traffic", s.myTraffic)
-	protected.Handle("/api/v1/me/device-requests", requireRole(domain.RoleUser, http.HandlerFunc(s.myDeviceRequests)))
-	protected.Handle("/api/v1/me/device-requests/", requireRole(domain.RoleUser, http.HandlerFunc(s.myDeviceRequestAction)))
-	protected.Handle("/api/v1/me/devices", requireRole(domain.RoleUser, http.HandlerFunc(s.myDevices)))
-	protected.Handle("/api/v1/me/devices/", requireRole(domain.RoleUser, http.HandlerFunc(s.myDevicePortalSub)))
+	protected.Handle("/api/v1/me/certificate-requests", requireRole(domain.RoleUser, http.HandlerFunc(s.myCertificateRequests)))
+	protected.Handle("/api/v1/me/certificate-requests/", requireRole(domain.RoleUser, http.HandlerFunc(s.myCertificateRequestAction)))
+	protected.Handle("/api/v1/me/certificates", requireRole(domain.RoleUser, http.HandlerFunc(s.myCertificateAssets)))
+	protected.Handle("/api/v1/me/certificates/", requireRole(domain.RoleUser, http.HandlerFunc(s.myCertificateAssetPortalSub)))
 	protected.Handle("/api/v1/sessions/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.sessionDisconnect)))
 	protected.Handle("/api/v1/server/config/revisions", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigRevisions)))
 	protected.Handle("GET /api/v1/client-endpoint", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientEndpointGet)))
@@ -297,28 +302,28 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "csrf_token": rotated.CSRFToken})
 }
 
-func (s *Server) myDevices(w http.ResponseWriter, r *http.Request) {
+func (s *Server) myCertificateAssets(w http.ResponseWriter, r *http.Request) {
 	session, _ := sessionFromContext(r.Context())
-	devices, err := s.Store.ListDevices(r.Context(), &session.User.ID, queryLimit(r))
+	certificates, err := s.Store.ListCertificateAssets(r.Context(), &session.User.ID, queryLimit(r))
 	if err != nil {
-		writeError(w, r, http.StatusInternalServerError, "DEVICE_LIST_FAILED", "设备列表读取失败", nil)
+		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_LIST_FAILED", "证书列表读取失败", nil)
 		return
 	}
-	// The portal needs one authoritative status per device: the latest
+	// The portal needs one authoritative status per certificate: the latest
 	// certificate row plus any live certificate operation. Deriving it here
 	// keeps the frontend from having to guess "issuing" from stale flags.
-	statuses, err := s.Store.ListDeviceCertStatuses(r.Context(), devices)
+	statuses, err := s.Store.ListCertificateAssetCertStatuses(r.Context(), certificates)
 	if err != nil {
-		writeError(w, r, http.StatusInternalServerError, "DEVICE_STATUS_FAILED", "设备状态读取失败", nil)
+		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_STATUS_FAILED", "证书状态读取失败", nil)
 		return
 	}
-	for index := range devices {
-		if status, ok := statuses[devices[index].ID]; ok {
+	for index := range certificates {
+		if status, ok := statuses[certificates[index].ID]; ok {
 			derived := status
-			devices[index].PortalStatus = &derived
+			certificates[index].PortalStatus = &derived
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": devices, "next_cursor": nil})
+	writeJSON(w, http.StatusOK, map[string]any{"items": certificates, "next_cursor": nil})
 }
 
 func (s *Server) users(w http.ResponseWriter, r *http.Request) {
@@ -524,19 +529,19 @@ func (s *Server) audit(r *http.Request, actorID *uuid.UUID, action, targetType s
 	_ = s.Store.InsertAudit(r.Context(), actorID, action, targetType, targetID, requestIDFromContext(r.Context()), "api", result, diff)
 }
 
-func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
+func (s *Server) certificates(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		items, err := s.Store.ListDevices(r.Context(), nil, queryLimit(r))
+		items, err := s.Store.ListCertificateAssets(r.Context(), nil, queryLimit(r))
 		if err != nil {
-			writeError(w, r, 500, "DEVICE_LIST_FAILED", "设备列表读取失败", nil)
+			writeError(w, r, 500, "CERTIFICATE_LIST_FAILED", "证书列表读取失败", nil)
 			return
 		}
 		// The admin list uses the same authoritative derivation as the portal:
-		// a device whose latest issuance task failed and has no certificate row
+		// a certificate whose latest issuance task failed and has no certificate row
 		// shows "failed" instead of the misleading "unissued".
-		statuses, err := s.Store.ListDeviceCertStatuses(r.Context(), items)
+		statuses, err := s.Store.ListCertificateAssetCertStatuses(r.Context(), items)
 		if err != nil {
-			writeError(w, r, 500, "DEVICE_STATUS_FAILED", "设备状态读取失败", nil)
+			writeError(w, r, 500, "CERTIFICATE_STATUS_FAILED", "证书状态读取失败", nil)
 			return
 		}
 		for index := range items {
@@ -548,36 +553,11 @@ func (s *Server) devices(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"items": items, "next_cursor": nil})
 		return
 	}
-	if r.Method != http.MethodPost {
-		writeError(w, r, 405, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
-		return
-	}
-	var input struct {
-		UserID   *uuid.UUID `json:"user_id"`
-		Name     string     `json:"name"`
-		Platform string     `json:"platform"`
-		Note     string     `json:"note"`
-	}
-	if !decodeJSON(w, r, &input) {
-		return
-	}
-	if input.Name == "" {
-		writeError(w, r, 400, "DEVICE_INVALID", "设备名称不能为空", nil)
-		return
-	}
-	if input.Platform == "" {
-		input.Platform = "other"
-	}
-	d := domain.Device{ID: uuid.New(), UserID: input.UserID, Name: input.Name, Platform: input.Platform, State: domain.DevicePending, Note: input.Note, ConfigReady: false, CreatedAt: time.Now().UTC()}
-	if err := s.Store.CreateDevice(r.Context(), d); err != nil {
-		writeError(w, r, 409, "DEVICE_CREATE_FAILED", err.Error(), nil)
-		return
-	}
-	writeJSON(w, 201, map[string]any{"device": d})
+	writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请通过证书签发流程创建证书", nil)
 }
 
-func (s *Server) deviceAction(w http.ResponseWriter, r *http.Request) {
-	path := strings.TrimPrefix(r.URL.Path, "/api/v1/devices/")
+func (s *Server) certificateAssetAction(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimPrefix(r.URL.Path, "/api/v1/certificates/")
 	parts := strings.Split(strings.Trim(path, "/"), "/")
 	if len(parts) == 0 || parts[0] == "" {
 		writeError(w, r, 404, "NOT_FOUND", "接口不存在", nil)
@@ -587,26 +567,29 @@ func (s *Server) deviceAction(w http.ResponseWriter, r *http.Request) {
 	if len(parts) >= 2 {
 		switch parts[1] {
 		case "routing-policy", "ip-allocation", "profile-download", "vpn-credential":
-			s.deviceSub(w, r)
+			s.certificateSub(w, r)
+			return
+		case "renew", "rotate", "revoke":
+			s.certificateAction(w, r)
 			return
 		}
 	}
 	id, err := uuid.Parse(parts[0])
 	if err != nil {
-		writeError(w, r, 400, "INVALID_ID", "设备标识无效", nil)
+		writeError(w, r, 400, "INVALID_ID", "证书标识无效", nil)
 		return
 	}
 	if len(parts) == 1 && r.Method == http.MethodGet {
-		d, err := s.Store.FindDevice(r.Context(), id)
+		d, err := s.Store.FindCertificateAsset(r.Context(), id)
 		if err != nil {
-			writeError(w, r, 404, "DEVICE_NOT_FOUND", "设备不存在", nil)
+			writeError(w, r, 404, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"device": d})
+		writeJSON(w, 200, map[string]any{"certificate": d})
 		return
 	}
 	if len(parts) == 1 && r.Method == http.MethodDelete {
-		s.deleteDevice(w, r, id)
+		s.deleteCertificateAsset(w, r, id)
 		return
 	}
 	if len(parts) == 2 && parts[1] == "policy-revisions" {
@@ -624,16 +607,16 @@ func (s *Server) deviceAction(w http.ResponseWriter, r *http.Request) {
 				if writeActiveOperationConflictFromError(w, r, err) {
 					return
 				}
-				writeError(w, r, http.StatusInternalServerError, "DEVICE_OPERATION_CHECK_FAILED", "设备任务状态读取失败", nil)
+				writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_OPERATION_CHECK_FAILED", "证书任务状态读取失败", nil)
 				return
 			}
 		}
-		state := domain.DeviceDisabled
+		state := domain.CertificateAssetDisabled
 		if parts[1] == "restore" {
-			state = domain.DeviceActive
+			state = domain.CertificateAssetActive
 		}
-		if err := s.Store.SetDeviceState(r.Context(), id, state); err != nil {
-			writeError(w, r, 404, "DEVICE_NOT_FOUND", "设备不存在", nil)
+		if err := s.Store.SetCertificateAssetState(r.Context(), id, state); err != nil {
+			writeError(w, r, 404, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
 			return
 		}
 		writeJSON(w, 202, map[string]any{"ok": true, "state": state})
@@ -642,13 +625,13 @@ func (s *Server) deviceAction(w http.ResponseWriter, r *http.Request) {
 	writeError(w, r, 404, "NOT_FOUND", "接口不存在", nil)
 }
 
-// deleteDevice immediately disables the device and queues PKI cleanup.
-func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
-	if _, err := s.Store.FindDevice(r.Context(), id); err != nil {
-		writeError(w, r, http.StatusNotFound, "DEVICE_NOT_FOUND", "设备不存在", nil)
+// deleteCertificateAsset immediately disables the certificate and queues PKI cleanup.
+func (s *Server) deleteCertificateAsset(w http.ResponseWriter, r *http.Request, id uuid.UUID) {
+	if _, err := s.Store.FindCertificateAsset(r.Context(), id); err != nil {
+		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
 		return
 	}
-	if !s.verifyDeviceDeleteQueueable(w, r, id) {
+	if !s.verifyCertificateAssetDeleteQueueable(w, r, id) {
 		return
 	}
 	session, ok := sessionFromContext(r.Context())
@@ -657,25 +640,25 @@ func (s *Server) deleteDevice(w http.ResponseWriter, r *http.Request, id uuid.UU
 		return
 	}
 	now := time.Now().UTC()
-	op := domain.Operation{ID: uuid.New(), Type: "device_delete", TargetType: "device", TargetID: &id, State: "queued", RequestID: requestIDFromContext(r.Context()), CreatedAt: now, UpdatedAt: now}
+	op := domain.Operation{ID: uuid.New(), Type: "certificate_delete", TargetType: "certificate", TargetID: &id, State: "queued", RequestID: requestIDFromContext(r.Context()), CreatedAt: now, UpdatedAt: now}
 	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
 	if key == "" {
-		key = "device-delete:" + id.String() + ":" + op.RequestID
+		key = "certificate-delete:" + id.String() + ":" + op.RequestID
 	}
 	if existing, err := s.Store.FindOperationByIdempotencyKey(r.Context(), key); err == nil {
 		writeJSON(w, http.StatusOK, map[string]any{"operation_id": existing.ID, "operation": existing, "replayed": true})
 		return
 	}
-	if err := s.Store.BeginDeviceDeletion(r.Context(), id); err != nil {
-		writeError(w, r, http.StatusInternalServerError, "DEVICE_DELETE_PREPARE_FAILED", "设备停用失败", nil)
+	if err := s.Store.BeginCertificateAssetDeletion(r.Context(), id); err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_DELETE_PREPARE_FAILED", "证书停用失败", nil)
 		return
 	}
-	input := map[string]any{"device_id": id, "actor_id": session.User.ID}
+	input := map[string]any{"certificate_id": id, "actor_id": session.User.ID}
 	if err := s.Store.CreateOperationWithInput(r.Context(), op, key, &session.User.ID, input); err != nil {
 		writeError(w, r, http.StatusConflict, "OPERATION_CREATE_FAILED", "设备删除任务创建失败", nil)
 		return
 	}
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "device.delete_requested", "device", &id, op.RequestID, "api", "accepted", map[string]any{"device_id": id})
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.delete_requested", "certificate", &id, op.RequestID, "api", "accepted", map[string]any{"certificate_id": id})
 	writeJSON(w, http.StatusAccepted, map[string]any{"operation_id": op.ID, "operation": op})
 }
 func (s *Server) getOperation(w http.ResponseWriter, r *http.Request) {
@@ -771,7 +754,7 @@ func (s *Server) issuancePreview(w http.ResponseWriter, r *http.Request) {
 	}
 	var input struct {
 		UserID            *uuid.UUID           `json:"user_id"`
-		DeviceID          *uuid.UUID           `json:"device_id"`
+		CertificateID     *uuid.UUID           `json:"certificate_id"`
 		Name              string               `json:"name"`
 		Platform          string               `json:"platform"`
 		Policy            domain.RoutingPolicy `json:"policy"`
@@ -788,15 +771,25 @@ func (s *Server) issuancePreview(w http.ResponseWriter, r *http.Request) {
 	if !s.Auth.VpnCredentialConfigured() {
 		blockers = append(blockers, "VPN 密码加密密钥未配置")
 	}
-	if input.UserID != nil {
-		count, err := s.Store.CountOwnedDevices(r.Context(), *input.UserID)
+	if input.CertificateID == nil && (len(strings.TrimSpace(input.Name)) < 2 || len(strings.TrimSpace(input.Name)) > 64) {
+		blockers = append(blockers, "证书名称长度必须为 2–64 位")
+	}
+	if input.CertificateID == nil && input.UserID != nil {
+		count, err := s.Store.CountOwnedCertificateAssets(r.Context(), *input.UserID)
 		if err != nil {
 			writeError(w, r, http.StatusInternalServerError, "QUOTA_CHECK_FAILED", "设备额度检查失败", nil)
 			return
 		}
-		limit := s.Store.SystemSettingsValue().DeviceLimitPerUser
+		limit := s.Store.SystemSettingsValue().CertificateAssetLimitPerUser
 		if count >= limit {
-			blockers = append(blockers, fmt.Sprintf("该用户已有 %d/%d 台设备，达到上限", count, limit))
+			blockers = append(blockers, fmt.Sprintf("该用户已有 %d/%d 张证书，达到上限", count, limit))
+		}
+	} else if input.CertificateID != nil {
+		asset, err := s.Store.FindCertificateAsset(r.Context(), *input.CertificateID)
+		if err != nil {
+			blockers = append(blockers, "证书不存在")
+		} else if input.UserID != nil && (asset.UserID == nil || *asset.UserID != *input.UserID) {
+			blockers = append(blockers, "证书不属于所选用户")
 		}
 	}
 	if input.FixedIP != "" {
@@ -820,8 +813,8 @@ func (s *Server) issuancePreview(w http.ResponseWriter, r *http.Request) {
 		revision, err := s.Store.FindPolicyRevisionByID(r.Context(), *input.PolicyRevisionID)
 		if err != nil {
 			blockers = append(blockers, "路由策略版本不存在")
-		} else if input.DeviceID == nil || revision.DeviceID != *input.DeviceID {
-			blockers = append(blockers, "路由策略版本不属于该设备")
+		} else if input.CertificateID == nil || revision.CertificateID != *input.CertificateID {
+			blockers = append(blockers, "路由策略版本不属于该证书")
 		} else if revision.Result == "failed" || revision.Result == "manual_recovery_required" {
 			blockers = append(blockers, "路由策略版本需人工恢复，不能用于签发")
 		} else {
@@ -844,12 +837,12 @@ func (s *Server) issuancePreview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"blockers": blockers,
 		"policy":   normalized,
-		"quota":    map[string]any{"limit": s.Store.SystemSettingsValue().DeviceLimitPerUser},
+		"quota":    map[string]any{"limit": s.Store.SystemSettingsValue().CertificateAssetLimitPerUser},
 	})
 }
 
 // certificateIssue creates a certificate_issue operation with the frozen
-// policy and device target. The orchestrator executes the full flow.
+// policy and certificate target. The orchestrator executes the full flow.
 func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
@@ -857,9 +850,11 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 	}
 	var input struct {
 		UserID                *uuid.UUID           `json:"user_id"`
-		DeviceID              *uuid.UUID           `json:"device_id"`
+		CertificateID         *uuid.UUID           `json:"certificate_id"`
 		Name                  string               `json:"name"`
 		Platform              string               `json:"platform"`
+		Note                  string               `json:"note"`
+		DeviceDescription     string               `json:"device_description"`
 		Policy                domain.RoutingPolicy `json:"policy"`
 		FixedIP               string               `json:"fixed_ip"`
 		Purpose               string               `json:"purpose"`
@@ -878,7 +873,7 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusServiceUnavailable, "VPN_CREDENTIAL_SECRET_MISSING", "VPN 密码加密密钥未配置，无法签发证书", nil)
 		return
 	}
-	if s.rejectDeleteInProgress(w, r, input.DeviceID) {
+	if s.rejectDeleteInProgress(w, r, input.CertificateID) {
 		return
 	}
 	days, err := operations.NormalizeValidityDays(input.ValidityDays)
@@ -918,26 +913,30 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 	if purpose == "" {
 		purpose = string(domain.PurposeIssue)
 	}
-	// request_id 仅用于把一次性密码投递到对应的设备申请行；必须是
+	// request_id 仅用于把一次性密码投递到对应的证书申请行；必须是
 	// 已通过且未揭示密码的申请，否则忽略（不影响签发本身）。
 	var requestID *uuid.UUID
 	if input.RequestID != nil {
-		if request, err := s.Store.FindDeviceRequest(r.Context(), *input.RequestID); err == nil && request.State == "approved" && request.PasswordRevealedAt == nil && request.VpnUsername == "" {
+		if request, err := s.Store.FindCertificateRequest(r.Context(), *input.RequestID); err == nil && request.State == "approved" && request.PasswordRevealedAt == nil && request.VpnUsername == "" {
 			requestID = input.RequestID
 		}
 	}
 	// 未显式指定时，若该设备存在已通过且未投递密码的申请，自动关联，
 	// 使签发产生的密码能投递到用户的申请界面。
-	if requestID == nil && input.DeviceID != nil {
-		if pending, err := s.Store.FindPendingRevealRequest(r.Context(), *input.DeviceID); err == nil {
+	if requestID == nil && input.CertificateID != nil {
+		if pending, err := s.Store.FindPendingRevealRequest(r.Context(), *input.CertificateID); err == nil {
 			requestID = &pending.ID
 		}
 	}
 	commonName := "td-dev-" + uuid.NewString()[:8]
-	target := operations.IssueTarget{New: input.DeviceID == nil, UserID: input.UserID, Name: input.Name, Platform: input.Platform}
-	if input.DeviceID != nil {
-		target.ID = input.DeviceID
+	assetID := input.CertificateID
+	var newAsset *domain.CertificateAsset
+	if assetID == nil {
+		id := uuid.New()
+		assetID = &id
+		newAsset = &domain.CertificateAsset{ID: id, UserID: input.UserID, Name: input.Name, Platform: input.Platform, Note: input.Note, DeviceDescription: input.DeviceDescription, State: domain.CertificateAssetPending}
 	}
+	target := operations.IssueTarget{New: false, ID: assetID, UserID: input.UserID, Name: input.Name, Platform: input.Platform, Note: input.Note, DeviceDescription: input.DeviceDescription}
 	issueInput := operations.IssueInput{
 		CommonName:            commonName,
 		Purpose:               purpose,
@@ -947,7 +946,7 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 		CoverageExceptionNote: input.CoverageExceptionNote,
 		FixedIP:               input.FixedIP,
 		ActorID:               &session.User.ID,
-		Device:                target,
+		CertificateAsset:      target,
 		RequestID:             requestID,
 		ValidityDays:          days,
 		VpnCredentialMode:     mode,
@@ -959,18 +958,19 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 	if idempotencyKey == "" || len(idempotencyKey) > 200 {
 		idempotencyKey = requestIDFromContext(r.Context())
 	}
-	if existing, err := s.Store.FindOperationByIdempotencyKey(r.Context(), idempotencyKey); err == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"operation_id": existing.ID, "operation": existing, "replayed": true})
-		return
-	}
 	now := time.Now().UTC()
-	op := domain.Operation{ID: uuid.New(), Type: "certificate_issue", TargetType: "device", TargetID: input.DeviceID, State: "queued", RequestID: requestIDFromContext(r.Context()), CreatedAt: now, UpdatedAt: now}
-	if err := s.Store.CreateOperationWithInput(r.Context(), op, idempotencyKey, &session.User.ID, issueInput); err != nil {
+	op := domain.Operation{ID: uuid.New(), Type: "certificate_issue", TargetType: "certificate", TargetID: assetID, State: "queued", RequestID: requestIDFromContext(r.Context()), CreatedAt: now, UpdatedAt: now}
+	queued, err := s.Store.QueueCertificateIssuance(r.Context(), op, idempotencyKey, &session.User.ID, issueInput, newAsset, nil)
+	if err != nil {
 		writeError(w, r, http.StatusConflict, "OPERATION_CREATE_FAILED", "签发任务创建失败，可能存在重复提交", nil)
 		return
 	}
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.issue_requested", "device", input.DeviceID, op.RequestID, "api", "accepted", map[string]any{"common_name": commonName, "purpose": purpose, "operation_id": op.ID, "validity_days": days, "vpn_credential_mode": mode})
-	writeJSON(w, http.StatusAccepted, map[string]any{"operation_id": op.ID, "operation": op})
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.issue_requested", "certificate", assetID, queued.RequestID, "api", "accepted", map[string]any{"common_name": commonName, "purpose": purpose, "operation_id": queued.ID, "validity_days": days, "vpn_credential_mode": mode})
+	certificateID := queued.TargetID
+	if certificateID == nil {
+		certificateID = assetID
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"operation_id": queued.ID, "certificate_id": certificateID, "operation": queued})
 }
 
 // networkDefaults returns or saves the global routing and DNS defaults.
@@ -990,7 +990,6 @@ func (s *Server) networkDefaults(w http.ResponseWriter, r *http.Request) {
 	}
 	var input struct {
 		Mode           string   `json:"mode"`
-		RouteCIDRs     []string `json:"route_cidrs"`
 		DNSServers     []string `json:"dns_servers"`
 		AllowedRoutes  []string `json:"allowed_routes"`
 		AllowedDNS     []string `json:"allowed_dns"`
@@ -1013,13 +1012,11 @@ func (s *Server) networkDefaults(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_ROUTE_MODE", "默认路由模式必须为 full_tunnel 或 split_tunnel", nil)
 		return
 	}
-	routeCIDRs := input.RouteCIDRs
-	if mode == string(domain.PolicyFullTunnel) {
-		routeCIDRs = []string{}
-	}
 	session, _ := sessionFromContext(r.Context())
 	defaults := store.NetworkDefaults{
-		Mode: mode, RouteCIDRs: routeCIDRs, DNSServers: input.DNSServers,
+		// RouteCIDRs retired: the authoritative default-route source is the
+		// server_routes table (see /api/v1/server/routes).
+		Mode: mode, DNSServers: input.DNSServers,
 		AllowedRoutes: input.AllowedRoutes, AllowedDNS: input.AllowedDNS,
 		NATEnabled: input.NATEnabled, NATChain: input.NATChain, ForwardEnabled: input.ForwardEnabled,
 	}

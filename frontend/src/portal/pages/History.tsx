@@ -8,7 +8,7 @@ import { usePortal } from "../store";
 import type { PortalConnection } from "../store";
 
 export default function History() {
-  const { devices, sessions, stale, sample: at, error, refresh } = usePortal();
+  const { certificates, sessions, stale, sample: at, error, refresh } = usePortal();
   const sample = Date.parse(at);
   const dur = (c: PortalConnection) =>
     Math.round(
@@ -23,11 +23,11 @@ export default function History() {
   const rows = useMemo(() => {
     const cutoff = Date.now() - parseInt(range) * 86400000;
     return sessions
-      .filter((c) => new Date(c.startedAt).getTime() >= cutoff && (!dev || c.deviceId === dev))
+      .filter((c) => new Date(c.startedAt).getTime() >= cutoff && (!dev || c.certificateId === dev))
       .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1));
   }, [sessions, range, dev]);
 
-  const name = (id: string) => devices.find((d) => d.id === id)?.name ?? "—";
+  const name = (id: string) => certificates.find((d) => d.id === id)?.name ?? "—";
   const sumIn = rows.reduce((s, c) => s + c.bytesIn, 0);
   const sumOut = rows.reduce((s, c) => s + c.bytesOut, 0);
   const sumDur = rows.reduce((s, c) => s + dur(c), 0);
@@ -73,9 +73,9 @@ export default function History() {
             { key: "90d", label: "近 90 天" },
           ]}
         />
-        <Select className="w-40" value={dev} onChange={(e) => setDev(e.target.value)} aria-label="设备">
-          <option value="">全部设备</option>
-          {devices.map((d) => (
+        <Select className="w-40" value={dev} onChange={(e) => setDev(e.target.value)} aria-label="证书">
+          <option value="">全部证书</option>
+          {certificates.map((d) => (
             <option key={d.id} value={d.id}>
               {d.name}
             </option>
@@ -154,10 +154,10 @@ export default function History() {
                 pageSize={10}
                 columns={[
                   {
-                    key: "device",
-                    title: "设备",
-                    render: (c) => name(c.deviceId),
-                    sortValue: (c) => name(c.deviceId),
+                    key: "certificate",
+                    title: "证书",
+                    render: (c) => name(c.certificateId),
+                    sortValue: (c) => name(c.certificateId),
                   },
                   {
                     key: "started",

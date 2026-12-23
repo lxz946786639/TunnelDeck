@@ -32,47 +32,48 @@ type IssueInput struct {
 	Policy               domain.RoutingPolicy `json:"policy"`
 	FixedIP              string               `json:"fixed_ip,omitempty"`
 	ActorID              *uuid.UUID           `json:"actor_id,omitempty"`
-	Device               IssueTarget          `json:"device"`
+	CertificateAsset     IssueTarget          `json:"certificate"`
 	RenewedFrom          *string              `json:"renewed_from_cn,omitempty"`
 	Rotation             *string              `json:"rotation_from_cn,omitempty"`
-	// RequestID links the issuance to an approved device request so the
+	// RequestID links the issuance to an approved certificate request so the
 	// generated one-time password can be delivered to the applicant.
 	RequestID *uuid.UUID `json:"request_id,omitempty"`
 	// PolicyRevisionID freezes an existing routing policy revision instead of
-	// creating another policy snapshot for the same device.
+	// creating another policy snapshot for the same certificate.
 	PolicyRevisionID      *uuid.UUID `json:"policy_revision_id,omitempty"`
 	RequestedRouteCIDRs   []string   `json:"requested_route_cidrs,omitempty"`
 	CoverageExceptionNote string     `json:"coverage_exception_note,omitempty"`
 }
 
-// IssueTarget selects device ownership at orchestration time.
+// IssueTarget selects certificate ownership at orchestration time.
 type IssueTarget struct {
-	New      bool       `json:"new"`
-	ID       *uuid.UUID `json:"id,omitempty"`
-	UserID   *uuid.UUID `json:"user_id,omitempty"`
-	Name     string     `json:"name,omitempty"`
-	Platform string     `json:"platform,omitempty"`
-	Note     string     `json:"note,omitempty"`
+	New               bool       `json:"new"`
+	ID                *uuid.UUID `json:"id,omitempty"`
+	UserID            *uuid.UUID `json:"user_id,omitempty"`
+	Name              string     `json:"name,omitempty"`
+	Platform          string     `json:"platform,omitempty"`
+	Note              string     `json:"note,omitempty"`
+	DeviceDescription string     `json:"device_description,omitempty"`
 }
 
 const (
-	StepValidate      = "validate"
-	StepDevice        = "device"
-	StepQuota         = "quota"
-	StepPolicy        = "policy"
-	StepIP            = "ip"
-	StepIssue         = "issue"
-	StepVerify        = "verify"
-	StepCCDWrite      = "ccd_write"
-	StepCCDRead       = "ccd_read"
-	StepCRL           = "crl"
-	StepEnable        = "enable"
-	StepVpnCredential = "vpn_credential"
-	StepAudit         = "audit"
+	StepValidate         = "validate"
+	StepCertificateAsset = "certificate"
+	StepQuota            = "quota"
+	StepPolicy           = "policy"
+	StepIP               = "ip"
+	StepIssue            = "issue"
+	StepVerify           = "verify"
+	StepCCDWrite         = "ccd_write"
+	StepCCDRead          = "ccd_read"
+	StepCRL              = "crl"
+	StepEnable           = "enable"
+	StepVpnCredential    = "vpn_credential"
+	StepAudit            = "audit"
 )
 
 var issueSteps = []string{
-	StepValidate, StepDevice, StepQuota, StepPolicy, StepIP,
+	StepValidate, StepCertificateAsset, StepQuota, StepPolicy, StepIP,
 	StepIssue, StepVerify, StepCCDWrite, StepCCDRead, StepCRL,
 	StepEnable, StepVpnCredential, StepAudit,
 }
@@ -138,13 +139,13 @@ func (c *CertificateIssuer) Execute(ctx context.Context, op domain.Operation, in
 }
 
 type issueState struct {
-	issuer *CertificateIssuer
-	op     domain.Operation
-	in     IssueInput
-	device domain.Device
-	policy domain.PolicyRevision
-	cert   domain.Certificate
-	ip     string
+	issuer      *CertificateIssuer
+	op          domain.Operation
+	in          IssueInput
+	certificate domain.CertificateAsset
+	policy      domain.PolicyRevision
+	cert        domain.CertificateVersion
+	ip          string
 	// The password plaintext is prepared before any PKI mutation, then
 	// discarded after hashing. It never enters the operation input, result,
 	// logs or audits.
@@ -166,8 +167,8 @@ func validateIssueInput(in IssueInput) error {
 	if in.Purpose == string(domain.PurposeRotate) && in.Rotation == nil {
 		return errors.New("rotation requires rotation_from_cn")
 	}
-	if in.Purpose == string(domain.PurposeRecovery) && in.Device.New {
-		return errors.New("recovery cannot create a new device")
+	if in.Purpose == string(domain.PurposeRecovery) && in.CertificateAsset.New {
+		return errors.New("recovery cannot create a new certificate")
 	}
 	return nil
 }
@@ -194,7 +195,7 @@ func NormalizeIssueInput(in IssueInput) (IssueInput, error) {
 
 // prepareVpnCredential produces the password hash and safe ciphertext before
 // the certificate is issued. This makes a missing encryption key or an
-// undecryptable manual password fail early, leaving the device unchanged.
+// undecryptable manual password fail early, leaving the certificate unchanged.
 func (st *issueState) prepareVpnCredential() error {
 	if st.issuer.Auth == nil {
 		return errors.New("vpn credential service is not configured")
@@ -249,13 +250,13 @@ func (st *issueState) run(ctx context.Context) (any, error) {
 		return nil, err
 	}
 
-	device, err := st.step(ctx, StepDevice, func() (any, error) {
-		return st.resolveDevice(ctx)
+	certificate, err := st.step(ctx, StepCertificateAsset, func() (any, error) {
+		return st.resolveCertificateAsset(ctx)
 	})
 	if err != nil {
 		return nil, err
 	}
-	st.device = device.(domain.Device)
+	st.certificate = certificate.(domain.CertificateAsset)
 
 	if _, err := st.step(ctx, StepQuota, func() (any, error) {
 		return st.checkQuota(ctx)
@@ -295,16 +296,16 @@ func (st *issueState) run(ctx context.Context) (any, error) {
 		st.cert = record
 	}
 	result := map[string]any{
-		"device_id":    st.device.ID,
-		"common_name":  st.cert.CommonName,
-		"serial":       st.cert.Serial,
-		"policy_id":    st.policy.ID,
-		"config_ready": configReady,
-		"fixed_ip":     st.ip,
+		"certificate_id": st.certificate.ID,
+		"common_name":    st.cert.CommonName,
+		"serial":         st.cert.Serial,
+		"policy_id":      st.policy.ID,
+		"config_ready":   configReady,
+		"fixed_ip":       st.ip,
 	}
 	if st.vpnUsername != "" {
 		// Only the username is reported here. The plaintext password is
-		// delivered exclusively through the approved device request row and
+		// delivered exclusively through the approved certificate request row and
 		// never enters the operation result, logs or audits.
 		result["vpn_username"] = st.vpnUsername
 		result["vpn_credential_generated"] = true
@@ -321,7 +322,7 @@ func (st *issueState) runIssueSteps(ctx context.Context) error {
 	defer func() {
 		// Only roll back when the certificate was issued but the operation
 		// did not complete successfully. On the happy path the enable step
-		// has already marked the policy applied and the device config ready.
+		// has already marked the policy applied and the certificate config ready.
 		if issued && !succeeded {
 			st.rollback(ctx)
 		}
@@ -346,7 +347,7 @@ func (st *issueState) runIssueSteps(ctx context.Context) error {
 	if _, err := st.step(ctx, StepCCDWrite, func() (any, error) {
 		return st.writeCCD(ctx)
 	}); err != nil {
-		_ = st.issuer.Store.InsertAudit(ctx, st.in.ActorID, "certificate.config_not_ready", "device", &st.device.ID, st.op.RequestID, "orchestrator", "failed", map[string]any{
+		_ = st.issuer.Store.InsertAudit(ctx, st.in.ActorID, "certificate.config_not_ready", "certificate", &st.certificate.ID, st.op.RequestID, "orchestrator", "failed", map[string]any{
 			"common_name": st.in.CommonName,
 			"stage":       "ccd_write",
 		})
@@ -356,7 +357,7 @@ func (st *issueState) runIssueSteps(ctx context.Context) error {
 	if _, err := st.step(ctx, StepCCDRead, func() (any, error) {
 		return st.readBackCCD(ctx)
 	}); err != nil {
-		_ = st.issuer.Store.InsertAudit(ctx, st.in.ActorID, "certificate.config_not_ready", "device", &st.device.ID, st.op.RequestID, "orchestrator", "failed", map[string]any{
+		_ = st.issuer.Store.InsertAudit(ctx, st.in.ActorID, "certificate.config_not_ready", "certificate", &st.certificate.ID, st.op.RequestID, "orchestrator", "failed", map[string]any{
 			"common_name": st.in.CommonName,
 			"stage":       "ccd_readback",
 		})
@@ -390,57 +391,59 @@ func (st *issueState) runIssueSteps(ctx context.Context) error {
 	return nil
 }
 
-func (st *issueState) resolveDevice(ctx context.Context) (domain.Device, error) {
-	target := st.in.Device
+func (st *issueState) resolveCertificateAsset(ctx context.Context) (domain.CertificateAsset, error) {
+	target := st.in.CertificateAsset
 	if target.ID != nil {
-		device, err := st.issuer.Store.FindDevice(ctx, *target.ID)
+		certificate, err := st.issuer.Store.FindCertificateAsset(ctx, *target.ID)
 		if err != nil {
-			return domain.Device{}, fmt.Errorf("device not found: %w", err)
+			return domain.CertificateAsset{}, fmt.Errorf("certificate not found: %w", err)
 		}
-		if target.UserID != nil && (device.UserID == nil || *device.UserID != *target.UserID) {
-			return domain.Device{}, errors.New("device does not belong to the selected user")
+		if target.UserID != nil && (certificate.UserID == nil || *certificate.UserID != *target.UserID) {
+			return domain.CertificateAsset{}, errors.New("certificate does not belong to the selected user")
 		}
 		if target.New {
-			return domain.Device{}, errors.New("existing device cannot be marked as new")
+			return domain.CertificateAsset{}, errors.New("existing certificate cannot be marked as new")
 		}
-		return device, nil
+		return certificate, nil
 	}
 	if !target.New {
-		return domain.Device{}, errors.New("device target is incomplete")
+		return domain.CertificateAsset{}, errors.New("certificate target is incomplete")
 	}
 	name := strings.TrimSpace(target.Name)
 	if len(name) < 2 || len(name) > 64 {
-		return domain.Device{}, errors.New("device name must be 2-64 characters")
+		return domain.CertificateAsset{}, errors.New("certificate name must be 2-64 characters")
 	}
 	platform := target.Platform
 	if platform == "" {
 		platform = "other"
 	}
-	device := domain.Device{
-		ID:       uuid.New(),
-		UserID:   target.UserID,
-		Name:     name,
-		Platform: platform,
-		State:    domain.DevicePending,
-		Note:     target.Note,
+	certificate := domain.CertificateAsset{
+		ID:                uuid.New(),
+		UserID:            target.UserID,
+		Name:              name,
+		Platform:          platform,
+		State:             domain.CertificateAssetPending,
+		DeviceDescription: target.DeviceDescription,
+		Note:              target.Note,
 	}
-	if err := st.issuer.Store.CreateDevice(ctx, device); err != nil {
-		return domain.Device{}, fmt.Errorf("device creation failed: %w", err)
+	created, err := st.issuer.Store.CreateCertificateAssetForOperation(ctx, certificate, st.op.ID, st.in.RequestID)
+	if err != nil {
+		return domain.CertificateAsset{}, fmt.Errorf("certificate creation failed: %w", err)
 	}
-	return device, nil
+	return created, nil
 }
 
 func (st *issueState) checkQuota(ctx context.Context) (any, error) {
-	if st.device.UserID == nil {
+	if st.certificate.UserID == nil {
 		return map[string]any{"standalone": true}, nil
 	}
-	count, err := st.issuer.Store.CountOwnedDevices(ctx, *st.device.UserID)
+	count, err := st.issuer.Store.CountOwnedCertificateAssets(ctx, *st.certificate.UserID)
 	if err != nil {
 		return nil, err
 	}
-	limit := st.issuer.Store.SystemSettingsValue().DeviceLimitPerUser
-	if count > limit && !(st.in.RequestID != nil && count == limit+1) {
-		return nil, fmt.Errorf("device quota exceeded: %d/%d", count, limit)
+	limit := st.issuer.Store.SystemSettingsValue().CertificateAssetLimitPerUser
+	if st.in.CertificateAsset.New && count > limit {
+		return nil, fmt.Errorf("certificate quota exceeded: %d/%d", count, limit)
 	}
 	return map[string]any{"owned": count, "limit": limit}, nil
 }
@@ -452,8 +455,8 @@ func (st *issueState) freezePolicy(ctx context.Context) (domain.PolicyRevision, 
 		if err != nil {
 			return domain.PolicyRevision{}, fmt.Errorf("policy revision lookup failed: %w", err)
 		}
-		if found.DeviceID != st.device.ID {
-			return domain.PolicyRevision{}, errors.New("policy revision does not belong to the device")
+		if found.CertificateID != st.certificate.ID {
+			return domain.PolicyRevision{}, errors.New("policy revision does not belong to the certificate")
 		}
 		switch found.Result {
 		case "pending", "applied", "":
@@ -461,7 +464,7 @@ func (st *issueState) freezePolicy(ctx context.Context) (domain.PolicyRevision, 
 			return domain.PolicyRevision{}, fmt.Errorf("policy revision is %s: %w", found.Result, errPolicyRevisionUnhealthy)
 		}
 		// A frozen revision is authoritative. Any policy payload in the request
-		// is ignored so the UI cannot bypass the device's active policy.
+		// is ignored so the UI cannot bypass the certificate's active policy.
 		revision = found
 	} else {
 		policy := st.in.Policy
@@ -482,20 +485,20 @@ func (st *issueState) freezePolicy(ctx context.Context) (domain.PolicyRevision, 
 			return domain.PolicyRevision{}, err
 		}
 		// Reuse an existing revision when the same policy is submitted again.
-		// The UNIQUE(device_id, canonical_digest) index makes this safe.
-		if existing, err := st.issuer.Store.FindPolicyRevisionByDigest(ctx, st.device.ID, normalized.CanonicalID); err == nil {
+		// The UNIQUE(certificate_id, canonical_digest) index makes this safe.
+		if existing, err := st.issuer.Store.FindPolicyRevisionByDigest(ctx, st.certificate.ID, normalized.CanonicalID); err == nil {
 			revision = existing
 		} else {
 			created, err := st.issuer.Store.CreatePolicyRevision(ctx, store.IssuePolicyRevisionInput{
-				DeviceID:    st.device.ID,
-				Mode:        normalized.Mode,
-				RouteCIDRs:  normalized.RouteCIDRs,
-				DNSServers:  normalized.DNSServers,
-				BypassDHCP:  normalized.BypassDHCP,
-				Inherited:   normalized.Inherited,
-				Source:      source,
-				CanonicalID: normalized.CanonicalID,
-				CreatedBy:   st.in.ActorID,
+				CertificateID: st.certificate.ID,
+				Mode:          normalized.Mode,
+				RouteCIDRs:    normalized.RouteCIDRs,
+				DNSServers:    normalized.DNSServers,
+				BypassDHCP:    normalized.BypassDHCP,
+				Inherited:     normalized.Inherited,
+				Source:        source,
+				CanonicalID:   normalized.CanonicalID,
+				CreatedBy:     st.in.ActorID,
 			})
 			if err != nil {
 				return domain.PolicyRevision{}, fmt.Errorf("policy revision failed: %w", err)
@@ -519,14 +522,14 @@ func (st *issueState) freezePolicy(ctx context.Context) (domain.PolicyRevision, 
 }
 func (st *issueState) reserveIP(ctx context.Context) (any, error) {
 	if st.in.FixedIP == "" {
-		if existing, ok, err := st.issuer.Store.FindActiveIPAllocation(ctx, st.device.ID); err != nil {
+		if existing, ok, err := st.issuer.Store.FindActiveIPAllocation(ctx, st.certificate.ID); err != nil {
 			return nil, err
 		} else if ok {
 			return map[string]any{"address": existing, "kind": "existing"}, nil
 		}
 		return map[string]any{"address": nil, "kind": "dynamic"}, nil
 	}
-	address, err := st.issuer.Store.ReserveIPAllocation(ctx, st.device.ID, st.in.FixedIP)
+	address, err := st.issuer.Store.ReserveIPAllocation(ctx, st.certificate.ID, st.in.FixedIP)
 	if err != nil {
 		return nil, fmt.Errorf("fixed ip reservation failed: %w", err)
 	}
@@ -573,7 +576,7 @@ func (st *issueState) issueCertificate(ctx context.Context) (any, error) {
 	if notAfter.IsZero() {
 		notAfter = issuedAt.Add(time.Duration(st.in.ValidityDays) * 24 * time.Hour)
 	}
-	record, err := st.issuer.Store.CreateCertificateRecord(ctx, store.IssueCertificateInput{DeviceID: st.device.ID,
+	record, err := st.issuer.Store.CreateCertificateRecord(ctx, store.IssueCertificateInput{CertificateID: st.certificate.ID,
 		CommonName:     parsed.CommonName,
 		Serial:         parsed.Serial,
 		Fingerprint:    parsed.Fingerprint,
@@ -714,10 +717,10 @@ func (st *issueState) enableDownload(ctx context.Context) (any, error) {
 	if err := st.issuer.Store.MarkCertificateConfigReady(ctx, st.cert.ID); err != nil {
 		return nil, err
 	}
-	if err := st.issuer.Store.SetDeviceConfigReady(ctx, st.device.ID, true, st.in.CommonName); err != nil {
+	if err := st.issuer.Store.SetCertificateAssetConfigReady(ctx, st.certificate.ID, true, st.in.CommonName); err != nil {
 		return nil, err
 	}
-	if err := st.issuer.Store.SetDeviceActivePolicy(ctx, st.device.ID, st.policy.ID); err != nil {
+	if err := st.issuer.Store.SetCertificateAssetActivePolicy(ctx, st.certificate.ID, st.policy.ID); err != nil {
 		return nil, err
 	}
 	if err := st.issuer.Store.MarkPolicyRevisionApplied(ctx, st.policy.ID); err != nil {
@@ -734,14 +737,14 @@ func (st *issueState) storeVpnCredential(ctx context.Context) (any, error) {
 	if st.vpnPasswordHash == "" || st.vpnPasswordEncrypted == "" {
 		return nil, errors.New("prepared VPN credential is missing")
 	}
-	cred, err := st.issuer.Store.SetVpnCredentialInitial(ctx, st.device.ID, "", st.vpnPasswordHash, st.vpnPasswordEncrypted, st.vpnPasswordSource)
+	cred, err := st.issuer.Store.SetVpnCredentialInitial(ctx, st.certificate.ID, "", st.vpnPasswordHash, st.vpnPasswordEncrypted, st.vpnPasswordSource)
 	if err != nil {
 		return nil, fmt.Errorf("vpn credential update failed: %w", err)
 	}
 	st.vpnUsername = cred.Username
 	if st.in.RequestID != nil {
 		if err := st.issuer.Store.SetRequestVpnCredential(ctx, *st.in.RequestID, cred.Username, st.vpnPasswordEncrypted); err != nil {
-			return nil, fmt.Errorf("device request credential delivery failed: %w", err)
+			return nil, fmt.Errorf("certificate request credential delivery failed: %w", err)
 		}
 	}
 	return map[string]any{"credential_id": cred.ID, "username": cred.Username, "password_status": cred.PasswordStatus, "request_delivery": st.in.RequestID != nil}, nil
@@ -755,18 +758,18 @@ func (st *issueState) rollback(ctx context.Context) {
 	rollbackCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if _, err := st.issuer.Agent.RevokeCertificate(rollbackCtx, st.op.RequestID, st.in.CommonName); err != nil {
-		_ = st.issuer.Store.InsertAudit(ctx, st.in.ActorID, "certificate.rollback_revocation_failed", "device", &st.device.ID, st.op.RequestID, "orchestrator", "failed", map[string]any{"common_name": st.in.CommonName})
+		_ = st.issuer.Store.InsertAudit(ctx, st.in.ActorID, "certificate.rollback_revocation_failed", "certificate", &st.certificate.ID, st.op.RequestID, "orchestrator", "failed", map[string]any{"common_name": st.in.CommonName})
 	}
 	if _, err := st.issuer.Agent.GenerateAndPublishCRL(rollbackCtx, st.op.RequestID); err != nil {
-		_ = st.issuer.Store.InsertAudit(ctx, st.in.ActorID, "certificate.rollback_crl_failed", "device", &st.device.ID, st.op.RequestID, "orchestrator", "failed", nil)
+		_ = st.issuer.Store.InsertAudit(ctx, st.in.ActorID, "certificate.rollback_crl_failed", "certificate", &st.certificate.ID, st.op.RequestID, "orchestrator", "failed", nil)
 	}
 	_ = st.issuer.Store.MarkCertificateRevoked(ctx, st.in.CommonName)
-	_ = st.issuer.Store.SetDeviceConfigReady(ctx, st.device.ID, false, "")
-	_ = st.issuer.Store.DisableVpnCredentialsForDevice(ctx, st.device.ID)
+	_ = st.issuer.Store.SetCertificateAssetConfigReady(ctx, st.certificate.ID, false, "")
+	_ = st.issuer.Store.DisableVpnCredentialsForCertificateAsset(ctx, st.certificate.ID)
 	_ = st.issuer.Store.MarkPolicyRevisionFailed(ctx, st.policy.ID)
 }
 func (st *issueState) writeAudit(ctx context.Context) (any, error) {
-	err := st.issuer.Store.InsertAudit(ctx, st.in.ActorID, "certificate.issued", "device", &st.device.ID, st.op.RequestID, "orchestrator", "succeeded", map[string]any{
+	err := st.issuer.Store.InsertAudit(ctx, st.in.ActorID, "certificate.issued", "certificate", &st.certificate.ID, st.op.RequestID, "orchestrator", "succeeded", map[string]any{
 		"common_name": st.in.CommonName,
 		"serial":      st.cert.Serial,
 		"policy_id":   st.policy.ID,

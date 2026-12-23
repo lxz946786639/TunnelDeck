@@ -98,10 +98,10 @@ func TestCertificateActionRejectsConfigBeforeDatabase(t *testing.T) {
 
 func TestIssuancePreviewPolicyRevisionFreezesPayload(t *testing.T) {
 	s := newTestServer(t)
-	deviceID := uuid.New()
+	certificateID := uuid.New()
 	revisionID := uuid.New()
 	body := string(mustJSON(t, map[string]any{
-		"device_id": deviceID.String(),
+		"certificate_id": certificateID.String(),
 		"name": "pc",
 		"validity_days": 365,
 		"vpn_credential_mode": "auto",
@@ -123,7 +123,7 @@ func TestIssuancePreviewPolicyRevisionFreezesPayload(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(response.Blockers, "\n")
-	if !strings.Contains(joined, "路由策略版本不存在") && !strings.Contains(joined, "路由策略版本不属于该设备") {
+	if !strings.Contains(joined, "路由策略版本不存在") && !strings.Contains(joined, "路由策略版本不属于该证书") {
 		t.Fatalf("expected revision mismatch blocker, got %v", response.Blockers)
 	}
 	if response.Policy.Mode == "split_tunnel" && len(response.Policy.RouteCIDRs) == 1 && response.Policy.RouteCIDRs[0] == "203.0.113.0/24" && response.Policy.CanonicalID == "" {

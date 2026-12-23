@@ -246,7 +246,7 @@ function NotificationBell() {
                         {item.title}
                       </span>
                       <span className="shrink-0 rounded bg-unk-soft px-1 text-[10.5px] leading-4 text-ink-3">
-                        {kind === "device_request" ? "申请" : kind === "alert" ? "告警" : "任务"}
+                        {kind === "certificate_request" ? "申请" : kind === "alert" ? "告警" : "任务"}
                       </span>
                     </span>
                     <span className="mt-0.5 block truncate text-xs text-ink-3">{item.summary}</span>

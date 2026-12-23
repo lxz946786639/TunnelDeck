@@ -11,7 +11,7 @@ func validSettings() SystemSettings {
 	return SystemSettings{
 		DefaultAccountType:      "long",
 		TempAccountDefaultDays:  7,
-		DeviceLimitPerUser:      3,
+		CertificateAssetLimitPerUser:      3,
 		PasswordMinLength:       6,
 		CertExpiryWarnDays:      []int{30, 14, 7, 1},
 		SessionIdleMinutes:      30,
@@ -42,8 +42,8 @@ func TestSystemSettingsValidateRanges(t *testing.T) {
 		{"account type", func(s *SystemSettings) { s.DefaultAccountType = "forever" }},
 		{"temp days low", func(s *SystemSettings) { s.TempAccountDefaultDays = 0 }},
 		{"temp days high", func(s *SystemSettings) { s.TempAccountDefaultDays = 3651 }},
-		{"device limit low", func(s *SystemSettings) { s.DeviceLimitPerUser = 0 }},
-		{"device limit high", func(s *SystemSettings) { s.DeviceLimitPerUser = 101 }},
+		{"certificate limit low", func(s *SystemSettings) { s.CertificateAssetLimitPerUser = 0 }},
+		{"certificate limit high", func(s *SystemSettings) { s.CertificateAssetLimitPerUser = 101 }},
 		{"password low", func(s *SystemSettings) { s.PasswordMinLength = 5 }},
 		{"password high", func(s *SystemSettings) { s.PasswordMinLength = 129 }},
 		{"warn days empty", func(s *SystemSettings) { s.CertExpiryWarnDays = nil }},
@@ -125,12 +125,12 @@ func TestSystemSettingsSaveRejectsInvalid(t *testing.T) {
 	s := &Store{}
 	actor := uuid.New()
 	invalid := validSettings()
-	invalid.DeviceLimitPerUser = 0
+	invalid.CertificateAssetLimitPerUser = 0
 	if _, err := s.SaveSystemSettings(context.Background(), invalid, &actor); err == nil {
 		t.Fatal("invalid save must fail")
 	}
 	// The cache must not have been touched by the failed save.
-	if value := s.SystemSettingsValue(); value.DeviceLimitPerUser != 3 {
+	if value := s.SystemSettingsValue(); value.CertificateAssetLimitPerUser != 3 {
 		t.Fatalf("failed save must not modify the cache, got %+v", value)
 	}
 }
@@ -138,19 +138,19 @@ func TestSystemSettingsSaveRejectsInvalid(t *testing.T) {
 func TestSystemSettingsDiff(t *testing.T) {
 	oldValue := validSettings()
 	newValue := validSettings()
-	newValue.DeviceLimitPerUser = 5
+	newValue.CertificateAssetLimitPerUser = 5
 	newValue.CertExpiryWarnDays = []int{14, 7}
 	diff := SystemSettingsDiff(oldValue, newValue)
 	if len(diff) != 2 {
 		t.Fatalf("diff = %+v, want exactly 2 changed fields", diff)
 	}
-	device, ok := diff["device_limit_per_user"]
+	certificate, ok := diff["certificate_limit_per_user"]
 	if !ok {
-		t.Fatal("diff must contain device_limit_per_user")
+		t.Fatal("diff must contain certificate_limit_per_user")
 	}
-	changes, ok := device.(map[string]any)
+	changes, ok := certificate.(map[string]any)
 	if !ok || changes["old"] != float64(3) || changes["new"] != float64(5) {
-		t.Fatalf("device diff = %+v", device)
+		t.Fatalf("certificate diff = %+v", certificate)
 	}
 	if _, ok := diff["password_min_length"]; ok {
 		t.Fatal("unchanged fields must not appear in the diff")

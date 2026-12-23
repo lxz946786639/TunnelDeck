@@ -88,6 +88,11 @@ while :; do
     set +e
     openvpn --config /etc/openvpn/server.conf "$@" &
     openvpn_pid=$!
+    # Publish the OpenVPN PID on the shared control volume so the low-privilege
+    # agent can report the server process id (and derive uptime from this file
+    # mtime, which is refreshed on every controlled restart). The agent only
+    # ever reads this fixed file; no command, path or PID is accepted from it.
+    printf '%s\n' "$openvpn_pid" > "$CONTROL_DIR/openvpn.pid" 2>/dev/null || true
     wait "$openvpn_pid"
     openvpn_status=$?
     set -e

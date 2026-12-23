@@ -177,7 +177,7 @@ export default function DesignSystem() {
 
       <Section id="form" title="表单控件" desc="标签在上，必填用 * 标记；错误信息紧随字段，并在提交时统一校验。">
         <div className="grid grid-cols-3 gap-4">
-          <Field label="设备名称" required error={nameErr} hint="2–20 个字符，仅本人可见">
+          <Field label="证书名称" required error={nameErr} hint="2–20 个字符，仅本人可见">
             <Input value={name} invalid={!!nameErr} onChange={(e) => setName(e.target.value)} placeholder="例如：办公笔记本" />
           </Field>
           <Field label="账号类型" hint="临时账号默认 7 天后到期">
@@ -201,7 +201,7 @@ export default function DesignSystem() {
             <Button
               size="sm"
               className="self-start"
-              onClick={() => setNameErr(name.trim().length < 2 ? '设备名称至少 2 个字符' : null)}
+              onClick={() => setNameErr(name.trim().length < 2 ? '证书名称至少 2 个字符' : null)}
             >
               校验示例
             </Button>
@@ -274,7 +274,7 @@ export default function DesignSystem() {
                 setConfirm({
                   title: `批量停用 ${sel.length} 个账号`,
                   target: demoUsers.filter((u) => sel.includes(u.id)).map((u) => u.login).join('、'),
-                  impact: ['撤销这些账号的 TunnelDeck 登录会话', '吊销其全部设备证书并发布新 CRL', '断开其当前 VPN 连接'],
+                  impact: ['撤销这些账号的 TunnelDeck 登录会话', '吊销其全部证书并发布新 CRL', '断开其当前 VPN 连接'],
                   interruption: '相关用户的 VPN 连接将被断开，且无法重新连接，直至账号恢复并重新签发证书。',
                   confirmLabel: '提交停用任务',
                   danger: true,
@@ -322,12 +322,12 @@ export default function DesignSystem() {
               icon={<Trash2 className="size-3.5" />}
               onClick={() =>
                 setConfirm({
-                  title: '吊销设备证书',
+                  title: '吊销证书',
                   target: (
-                    <DescList cols={2} items={[{ label: '设备', value: '办公笔记本（li.wei）' }, { label: '证书 CN', value: <Mono>td-dev-8f3c21a7</Mono> }]} />
+                    <DescList cols={2} items={[{ label: '证书', value: '办公笔记本（li.wei）' }, { label: '证书 CN', value: <Mono>td-dev-8f3c21a7</Mono> }]} />
                   ),
-                  impact: ['证书将列入 CRL，设备无法再建立新连接', '设备当前连接将被断开'],
-                  interruption: '该设备上的 VPN 连接会立即中断。',
+                  impact: ['证书将列入 CRL，证书无法再建立新连接', '证书当前连接将被断开'],
+                  interruption: '该证书上的 VPN 连接会立即中断。',
                   confirmLabel: '提交吊销任务',
                   danger: true,
                   requireText: 'td-dev-8f3c21a7',
@@ -337,7 +337,7 @@ export default function DesignSystem() {
               危险确认
             </Button>
             <Button onClick={() => setDrawer(true)}>详情抽屉</Button>
-            <Button onClick={() => toast({ tone: 'ok', title: '设备名称已保存' })}>成功通知</Button>
+            <Button onClick={() => toast({ tone: 'ok', title: '证书名称已保存' })}>成功通知</Button>
             <Button onClick={() => toast({ tone: 'bad', title: '保存失败', desc: '服务暂时不可用（请求编号 req-7f3a91c2）。' })}>失败通知</Button>
           </div>
         </Section>
@@ -384,11 +384,11 @@ export default function DesignSystem() {
       <Modal
         open={modal}
         onClose={() => setModal(false)}
-        title="修改设备名称"
-        desc="设备名称仅用于识别，不会改变证书 CN。"
+        title="修改证书名称"
+        desc="证书名称仅用于识别，不会改变证书 CN。"
         footer={<><Button onClick={() => setModal(false)}>取消</Button><Button variant="primary" onClick={() => { setModal(false); toast({ tone: 'ok', title: '已保存' }) }}>保存</Button></>}
       >
-        <Field label="设备名称" required>
+        <Field label="证书名称" required>
           <Input defaultValue="办公笔记本" />
         </Field>
       </Modal>

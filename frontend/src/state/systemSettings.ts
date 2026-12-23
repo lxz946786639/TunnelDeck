@@ -9,7 +9,7 @@ import type { ApiSystemSettings } from "../api/admin";
 export const SYSTEM_SETTINGS_DEFAULTS: ApiSystemSettings = {
   default_account_type: "long",
   temp_account_default_days: 7,
-  device_limit_per_user: 3,
+  certificate_limit_per_user: 3,
   password_min_length: 6,
   cert_expiry_warn_days: [30, 14, 7, 1],
   session_idle_minutes: 30,

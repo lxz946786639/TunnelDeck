@@ -44,7 +44,7 @@ func TestAlertsEndpointReadableFieldsWithDB(t *testing.T) {
 	cidr := "10.1." + strconv.Itoa(1+int(uuid.New().ID()%250)) + ".0/24"
 	certCN := "td-" + seed
 	userID := uuid.New()
-	deviceID := uuid.New()
+	certificateID := uuid.New()
 	revID := uuid.New()
 	if _, err := db.ExecContext(ctx, `
 		INSERT INTO address_pools(id, name, cidr, server_address, state)
@@ -57,22 +57,22 @@ func TestAlertsEndpointReadableFieldsWithDB(t *testing.T) {
 		t.Fatalf("seed user: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO devices(id, user_id, name, platform, current_cn, state, config_ready)
-		VALUES ($1, $2, $3, 'other', $4, 'active', true)`, deviceID, userID, "dev-"+seed, certCN); err != nil {
-		t.Fatalf("seed device: %v", err)
-	}
-	if _, err := db.ExecContext(ctx, `
-		INSERT INTO certificates(id, device_id, common_name, serial, state, not_after)
-		VALUES (gen_random_uuid(), $1, $2, $3, 'valid', now() + interval '10 days')`, deviceID, certCN, "SN-"+seed); err != nil {
+		INSERT INTO certificates(id, user_id, name, platform, current_cn, state, config_ready)
+		VALUES ($1, $2, $3, 'other', $4, 'active', true)`, certificateID, userID, "dev-"+seed, certCN); err != nil {
 		t.Fatalf("seed certificate: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO routing_policy_revisions(id, device_id, version, mode, route_cidrs, dns_servers, source, canonical_digest, result)
-		VALUES ($1, $2, 1, 'split_tunnel', '["0.0.0.0/0"]'::jsonb, '["223.5.5.5"]'::jsonb, 'admin_custom', $3, 'applied')`, revID, deviceID, "digest-"+seed); err != nil {
+		INSERT INTO certificate_versions(id, certificate_id, common_name, serial, state, not_after)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'valid', now() + interval '10 days')`, certificateID, certCN, "SN-"+seed); err != nil {
+		t.Fatalf("seed certificate: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO routing_policy_revisions(id, certificate_id, version, mode, route_cidrs, dns_servers, source, canonical_digest, result)
+		VALUES ($1, $2, 1, 'split_tunnel', '["0.0.0.0/0"]'::jsonb, '["223.5.5.5"]'::jsonb, 'admin_custom', $3, 'applied')`, revID, certificateID, "digest-"+seed); err != nil {
 		t.Fatalf("seed policy revision: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `
-		UPDATE devices SET active_routing_policy_revision_id = $1 WHERE id = $2`, revID, deviceID); err != nil {
+		UPDATE certificates SET active_routing_policy_revision_id = $1 WHERE id = $2`, revID, certificateID); err != nil {
 		t.Fatalf("link policy revision: %v", err)
 	}
 	t.Cleanup(func() {
@@ -85,19 +85,19 @@ func TestAlertsEndpointReadableFieldsWithDB(t *testing.T) {
 		if _, err := db.ExecContext(ctx, `DELETE FROM users WHERE username = 'alerts-api-test'`); err != nil {
 			t.Logf("cleanup admin user: %v", err)
 		}
-		// routing_policy_revisions references devices, so detach the device
-		// from its revision and delete the revision before the device.
-		if _, err := db.ExecContext(ctx, `UPDATE devices SET active_routing_policy_revision_id = NULL WHERE id = $1`, deviceID); err != nil {
+		// routing_policy_revisions references certificates, so detach the certificate
+		// from its revision and delete the revision before the certificate.
+		if _, err := db.ExecContext(ctx, `UPDATE certificates SET active_routing_policy_revision_id = NULL WHERE id = $1`, certificateID); err != nil {
 			t.Logf("unlink policy revision: %v", err)
 		}
-		if _, err := db.ExecContext(ctx, `DELETE FROM certificates WHERE device_id = $1`, deviceID); err != nil {
+		if _, err := db.ExecContext(ctx, `DELETE FROM certificate_versions WHERE certificate_id = $1`, certificateID); err != nil {
 			t.Logf("cleanup certificates: %v", err)
 		}
 		if _, err := db.ExecContext(ctx, `DELETE FROM routing_policy_revisions WHERE id = $1`, revID); err != nil {
 			t.Logf("cleanup policy revision: %v", err)
 		}
-		if _, err := db.ExecContext(ctx, `DELETE FROM devices WHERE id = $1`, deviceID); err != nil {
-			t.Logf("cleanup device: %v", err)
+		if _, err := db.ExecContext(ctx, `DELETE FROM certificates WHERE id = $1`, certificateID); err != nil {
+			t.Logf("cleanup certificate: %v", err)
 		}
 		if _, err := db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, userID); err != nil {
 			t.Logf("cleanup user: %v", err)
@@ -121,8 +121,8 @@ func TestAlertsEndpointReadableFieldsWithDB(t *testing.T) {
 		t.Fatalf("upsert pool alert: %v", err)
 	}
 	if _, _, err := st.UpsertAlert(ctx, "global_push_conflict", "info", "global-push", "system", nil,
-		"分流策略与全局默认可能不一致", "检测到 1 台设备使用分流（split tunnel），全局默认路由变更后可能产生偏差，请核对。",
-		map[string]any{"label": "前往设备与证书", "to": "/admin/devices"},
+		"分流策略与全局默认可能不一致", "检测到 1 张证书使用分流（split tunnel），全局默认路由变更后可能产生偏差，请核对。",
+		map[string]any{"label": "前往证书管理", "to": "/admin/certificates"},
 		map[string]any{"count": 1},
 	); err != nil {
 		t.Fatalf("upsert conflict alert: %v", err)
@@ -203,8 +203,8 @@ func TestAlertsEndpointReadableFieldsWithDB(t *testing.T) {
 		wantTo    string
 	}{
 		{"pool:" + poolID.String(), "地址池可用 IP 不足", "前往网络管理", "/admin/network"},
-		{"global-push", "分流策略与全局默认可能不一致", "前往设备与证书", "/admin/devices"},
-		{"cert-expiring:" + certCN, "证书即将到期", "前往设备与证书", "/admin/devices?cert=1"},
+		{"global-push", "分流策略与全局默认可能不一致", "前往证书管理", "/admin/certificates"},
+		{"cert-expiring:" + certCN, "证书即将到期", "前往证书管理", "/admin/certificates?cert=1"},
 	}
 	for _, tc := range cases {
 		got, ok := byFP[tc.fp]

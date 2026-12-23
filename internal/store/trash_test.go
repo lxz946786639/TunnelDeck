@@ -25,31 +25,31 @@ func TestTrashRestoreAndPurgeWithDB(t *testing.T) {
 	if err := s.Migrate(ctx, "../../migrations"); err != nil {
 		t.Fatal(err)
 	}
-	userID, deviceID, certID, credentialID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
+	userID, certificateID, certID, credentialID := uuid.New(), uuid.New(), uuid.New(), uuid.New()
 	username := "trash-" + userID.String()
 	replacementID := uuid.New()
 	t.Cleanup(func() {
-		_, _ = db.ExecContext(ctx, "DELETE FROM traffic_samples WHERE session_id IN (SELECT id FROM vpn_sessions WHERE device_id=$1)", deviceID)
-		_, _ = db.ExecContext(ctx, "DELETE FROM connection_events WHERE session_id IN (SELECT id FROM vpn_sessions WHERE device_id=$1)", deviceID)
-		_, _ = db.ExecContext(ctx, "DELETE FROM vpn_sessions WHERE device_id=$1", deviceID)
-		_, _ = db.ExecContext(ctx, "DELETE FROM certificates WHERE device_id=$1", deviceID)
-		_, _ = db.ExecContext(ctx, "DELETE FROM device_vpn_credentials WHERE device_id=$1", deviceID)
-		_, _ = db.ExecContext(ctx, "DELETE FROM device_requests WHERE user_id=$1 OR device_id=$2", userID, deviceID)
-		_, _ = db.ExecContext(ctx, "DELETE FROM ip_allocations WHERE device_id=$1", deviceID)
-		_, _ = db.ExecContext(ctx, "DELETE FROM devices WHERE id=$1", deviceID)
+		_, _ = db.ExecContext(ctx, "DELETE FROM traffic_samples WHERE session_id IN (SELECT id FROM vpn_sessions WHERE certificate_id=$1)", certificateID)
+		_, _ = db.ExecContext(ctx, "DELETE FROM connection_events WHERE session_id IN (SELECT id FROM vpn_sessions WHERE certificate_id=$1)", certificateID)
+		_, _ = db.ExecContext(ctx, "DELETE FROM vpn_sessions WHERE certificate_id=$1", certificateID)
+		_, _ = db.ExecContext(ctx, "DELETE FROM certificate_versions WHERE certificate_id=$1", certificateID)
+		_, _ = db.ExecContext(ctx, "DELETE FROM certificate_vpn_credentials WHERE certificate_id=$1", certificateID)
+		_, _ = db.ExecContext(ctx, "DELETE FROM certificate_requests WHERE user_id=$1 OR certificate_id=$2", userID, certificateID)
+		_, _ = db.ExecContext(ctx, "DELETE FROM ip_allocations WHERE certificate_id=$1", certificateID)
+		_, _ = db.ExecContext(ctx, "DELETE FROM certificates WHERE id=$1", certificateID)
 		_, _ = db.ExecContext(ctx, "DELETE FROM users WHERE id=$1", userID)
 		_, _ = db.ExecContext(ctx, "DELETE FROM users WHERE id=$1", replacementID)
 	})
 	if _, err := db.ExecContext(ctx, "INSERT INTO users(id,username,display_name,password_hash,role,account_type,state) VALUES($1,$2,'Recycle test','hash','user','long','active')", userID, username); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, "INSERT INTO devices(id,user_id,name,platform,state,config_ready) VALUES($1,$2,'Recycle device','Windows','active',true)", deviceID, userID); err != nil {
+	if _, err := db.ExecContext(ctx, "INSERT INTO certificates(id,user_id,name,platform,state,config_ready) VALUES($1,$2,'Recycle certificate','Windows','active',true)", certificateID, userID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, "INSERT INTO certificates(id,device_id,common_name,serial,state,issued_at,config_ready) VALUES($1,$2,$3,$4,'revoked',now(),false)", certID, deviceID, "trash-cn-"+deviceID.String(), "trash-serial-"+deviceID.String()); err != nil {
+	if _, err := db.ExecContext(ctx, "INSERT INTO certificate_versions(id,certificate_id,common_name,serial,state,issued_at,config_ready) VALUES($1,$2,$3,$4,'revoked',now(),false)", certID, certificateID, "trash-cn-"+certificateID.String(), "trash-serial-"+certificateID.String()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, "INSERT INTO device_vpn_credentials(id,device_id,username,password_hash,mode,enabled,must_reset) VALUES($1,$2,$3,'hash','password',true,true)", credentialID, deviceID, "trash-vpn-"+deviceID.String()); err != nil {
+	if _, err := db.ExecContext(ctx, "INSERT INTO certificate_vpn_credentials(id,certificate_id,username,password_hash,mode,enabled,must_reset) VALUES($1,$2,$3,'hash','password',true,true)", credentialID, certificateID, "trash-vpn-"+certificateID.String()); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.BeginUserDeletion(ctx, userID); err != nil {
@@ -64,8 +64,8 @@ func TestTrashRestoreAndPurgeWithDB(t *testing.T) {
 	if _, _, err := s.FindUserByUsername(ctx, username); !IsNotFound(err) {
 		t.Fatalf("deleted account still authenticates: %v", err)
 	}
-	if _, err := s.FindDevice(ctx, deviceID); !IsNotFound(err) {
-		t.Fatalf("deleted device remains visible: %v", err)
+	if _, err := s.FindCertificateAsset(ctx, certificateID); !IsNotFound(err) {
+		t.Fatalf("deleted certificate remains visible: %v", err)
 	}
 	items, err := s.ListTrash(ctx, 20)
 	if err != nil {
@@ -77,18 +77,18 @@ func TestTrashRestoreAndPurgeWithDB(t *testing.T) {
 			found = &items[i]
 		}
 	}
-	if found == nil || found.DeviceCount != 1 {
-		t.Fatalf("user trash aggregation missing device: %#v", items)
+	if found == nil || found.CertificateAssetCount != 1 {
+		t.Fatalf("user trash aggregation missing certificate: %#v", items)
 	}
-	if err := s.RestoreTrash(ctx, "device", deviceID); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("child device restore should require restoring its user first, got %v", err)
+	if err := s.RestoreTrash(ctx, "certificate", certificateID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("child certificate restore should require restoring its user first, got %v", err)
 	}
-	if err := s.PurgeTrash(ctx, "device", deviceID); !errors.Is(err, sql.ErrNoRows) {
-		t.Fatalf("child device purge should require purging its user, got %v", err)
+	if err := s.PurgeTrash(ctx, "certificate", certificateID); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("child certificate purge should require purging its user, got %v", err)
 	}
 	for _, item := range items {
-		if item.Type == "device" && item.ID == deviceID {
-			t.Fatal("child device should be represented by its user")
+		if item.Type == "certificate" && item.ID == certificateID {
+			t.Fatal("child certificate should be represented by its user")
 		}
 	}
 	if err := s.RestoreTrash(ctx, "user", userID); err != nil {
@@ -98,13 +98,13 @@ func TestTrashRestoreAndPurgeWithDB(t *testing.T) {
 	if err != nil || user.State != "active" {
 		t.Fatalf("user state not restored: %#v %v", user, err)
 	}
-	device, err := s.FindDevice(ctx, deviceID)
-	if err != nil || device.State != "disabled" || device.ConfigReady {
-		t.Fatalf("device was not restored disabled: %#v %v", device, err)
+	certificate, err := s.FindCertificateAsset(ctx, certificateID)
+	if err != nil || certificate.State != "disabled" || certificate.ConfigReady {
+		t.Fatalf("certificate was not restored disabled: %#v %v", certificate, err)
 	}
 	var credentialEnabled bool
-	if err := db.QueryRowContext(ctx, "SELECT enabled FROM device_vpn_credentials WHERE id=$1", credentialID).Scan(&credentialEnabled); err != nil || credentialEnabled {
-		t.Fatalf("restored device VPN credential enabled=%v err=%v", credentialEnabled, err)
+	if err := db.QueryRowContext(ctx, "SELECT enabled FROM certificate_vpn_credentials WHERE id=$1", credentialID).Scan(&credentialEnabled); err != nil || credentialEnabled {
+		t.Fatalf("restored certificate VPN credential enabled=%v err=%v", credentialEnabled, err)
 	}
 	if err := s.BeginUserDeletion(ctx, userID); err != nil {
 		t.Fatal(err)
@@ -116,10 +116,10 @@ func TestTrashRestoreAndPurgeWithDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	var serial, commonName, userName string
-	if err := db.QueryRowContext(ctx, "SELECT serial,common_name FROM certificates WHERE id=$1", certID).Scan(&serial, &commonName); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT serial,common_name FROM certificate_versions WHERE id=$1", certID).Scan(&serial, &commonName); err != nil {
 		t.Fatal(err)
 	}
-	if serial != "trash-serial-"+deviceID.String() || commonName == "trash-cn-"+deviceID.String() {
+	if serial != "trash-serial-"+certificateID.String() || commonName == "trash-cn-"+certificateID.String() {
 		t.Fatalf("PKI history not anonymized/preserved: %q %q", serial, commonName)
 	}
 	if err := db.QueryRowContext(ctx, "SELECT username FROM users WHERE id=$1", userID).Scan(&userName); err != nil {
@@ -129,7 +129,7 @@ func TestTrashRestoreAndPurgeWithDB(t *testing.T) {
 		t.Fatal("permanent deletion did not release username")
 	}
 	var credentialCount int
-	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM device_vpn_credentials WHERE id=$1", credentialID).Scan(&credentialCount); err != nil || credentialCount != 0 {
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM certificate_vpn_credentials WHERE id=$1", credentialID).Scan(&credentialCount); err != nil || credentialCount != 0 {
 		t.Fatalf("permanent delete retained VPN credential count=%d err=%v", credentialCount, err)
 	}
 	if _, err := db.ExecContext(ctx, "INSERT INTO users(id,username,display_name,password_hash,role,account_type,state) VALUES($1,$2,'Replacement','hash','user','long','active')", replacementID, username); err != nil {

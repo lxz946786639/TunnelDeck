@@ -19,14 +19,14 @@ import (
 
 // VpnAuthResult carries the outcome of one VPN credential verification.
 type VpnAuthResult struct {
-	DeviceID string
+	CertificateID string
 	Username string
 	// Rejected marks a credential that exists but cannot be used.
 	Rejected bool
 	Reason   string
 }
 
-// EncryptVpnSecret encrypts a device VPN password with AES-GCM using the
+// EncryptVpnSecret encrypts a certificate VPN password with AES-GCM using the
 // dedicated credential secret. The output is self-contained and safe to store
 // in the database; it is never written to operation inputs or audit records.
 func (s *Service) EncryptVpnSecret(plaintext string) (string, error) {
@@ -116,15 +116,15 @@ func GenerateVpnPassword() (string, error) {
 	return "Tun-" + string(segments), nil
 }
 
-// ResetVpnPassword generates a new password for a device credential, stores
+// ResetVpnPassword generates a new password for a certificate credential, stores
 // only its hash and returns the plaintext once. The credential is marked
 // must_reset so the user is forced to change it on first use.
-func (s *Service) ResetVpnPassword(ctx context.Context, deviceID uuid.UUID) (string, error) {
+func (s *Service) ResetVpnPassword(ctx context.Context, certificateID uuid.UUID) (string, error) {
 	// Ensure the row exists even when an operation was interrupted after the
-	// device was enabled but before the credential backfill step completed.
+	// certificate was enabled but before the credential backfill step completed.
 	// Ensure never creates a usable password; it only establishes the safe
 	// placeholder/must-reset state before the real hash is written below.
-	if _, err := s.Store.EnsureVpnCredential(ctx, deviceID); err != nil {
+	if _, err := s.Store.EnsureVpnCredential(ctx, certificateID); err != nil {
 		return "", err
 	}
 	password, err := GenerateVpnPassword()
@@ -135,7 +135,7 @@ func (s *Service) ResetVpnPassword(ctx context.Context, deviceID uuid.UUID) (str
 	if err != nil {
 		return "", err
 	}
-	if _, err := s.Store.ResetVpnCredential(ctx, deviceID, hash); err != nil {
+	if _, err := s.Store.ResetVpnCredential(ctx, certificateID, hash); err != nil {
 		return "", err
 	}
 	return password, nil
@@ -143,12 +143,12 @@ func (s *Service) ResetVpnPassword(ctx context.Context, deviceID uuid.UUID) (str
 
 // SetVpnPasswordHash stores a pre-hashed administrator-supplied password.
 // It deliberately accepts no plaintext and returns no plaintext.
-func (s *Service) SetVpnPasswordHash(ctx context.Context, deviceID uuid.UUID, passwordHash string) (domain.DeviceVpnCredential, error) {
-	return s.Store.SetVpnCredentialHash(ctx, deviceID, passwordHash)
+func (s *Service) SetVpnPasswordHash(ctx context.Context, certificateID uuid.UUID, passwordHash string) (domain.CertificateVpnCredential, error) {
+	return s.Store.SetVpnCredentialHash(ctx, certificateID, passwordHash)
 }
 
 // VerifyVpnAuth performs the full second-factor check for an OpenVPN
-// connection: username lookup, device state, credential state, lock state,
+// connection: username lookup, certificate state, credential state, lock state,
 // certificate CN match and password verification. Failure reasons are
 // generic; the caller logs nothing sensitive.
 func (s *Service) VerifyVpnAuth(ctx context.Context, username, password, commonName string) (VpnAuthResult, error) {
@@ -161,34 +161,34 @@ func (s *Service) VerifyVpnAuth(ctx context.Context, username, password, commonN
 		return VpnAuthResult{Rejected: true, Reason: "credential_not_found"}, nil
 	}
 	if !cred.Enabled {
-		return VpnAuthResult{DeviceID: cred.DeviceID.String(), Username: cred.Username, Rejected: true, Reason: "credential_disabled"}, nil
+		return VpnAuthResult{CertificateID: cred.CertificateID.String(), Username: cred.Username, Rejected: true, Reason: "credential_disabled"}, nil
 	}
 	if cred.PasswordStatus == "uninitialized" || cred.PasswordHash == "" {
-		return VpnAuthResult{DeviceID: cred.DeviceID.String(), Username: cred.Username, Rejected: true, Reason: "credential_uninitialized"}, nil
+		return VpnAuthResult{CertificateID: cred.CertificateID.String(), Username: cred.Username, Rejected: true, Reason: "credential_uninitialized"}, nil
 	}
-	device, err := s.Store.FindDevice(ctx, cred.DeviceID)
+	certificate, err := s.Store.FindCertificateAsset(ctx, cred.CertificateID)
 	if err != nil {
-		return VpnAuthResult{Rejected: true, Reason: "device_not_found"}, nil
+		return VpnAuthResult{Rejected: true, Reason: "certificate_not_found"}, nil
 	}
-	if device.State == domain.DeviceDisabled || device.State == domain.DeviceDeleted {
-		return VpnAuthResult{DeviceID: cred.DeviceID.String(), Username: cred.Username, Rejected: true, Reason: "device_disabled"}, nil
+	if certificate.State == domain.CertificateAssetDisabled || certificate.State == domain.CertificateAssetDeleted {
+		return VpnAuthResult{CertificateID: cred.CertificateID.String(), Username: cred.Username, Rejected: true, Reason: "certificate_disabled"}, nil
 	}
-	if commonName == "" || device.CurrentCN == "" || device.CurrentCN != commonName {
-		return VpnAuthResult{DeviceID: cred.DeviceID.String(), Username: cred.Username, Rejected: true, Reason: "certificate_cn_mismatch"}, nil
+	if commonName == "" || certificate.CurrentCN == "" || certificate.CurrentCN != commonName {
+		return VpnAuthResult{CertificateID: cred.CertificateID.String(), Username: cred.Username, Rejected: true, Reason: "certificate_cn_mismatch"}, nil
 	}
 	cert, err := s.Store.FindCertificateByCN(ctx, commonName)
-	if err != nil || cert.DeviceID != cred.DeviceID || !cert.ConfigReady || (cert.State != domain.CertificateValid && cert.State != domain.CertificateExpiring) {
-		return VpnAuthResult{DeviceID: cred.DeviceID.String(), Username: cred.Username, Rejected: true, Reason: "certificate_not_ready"}, nil
+	if err != nil || cert.CertificateID != cred.CertificateID || !cert.ConfigReady || (cert.State != domain.CertificateValid && cert.State != domain.CertificateExpiring) {
+		return VpnAuthResult{CertificateID: cred.CertificateID.String(), Username: cred.Username, Rejected: true, Reason: "certificate_not_ready"}, nil
 	}
 	if cred.LockedUntil != nil && cred.LockedUntil.After(time.Now().UTC()) {
-		return VpnAuthResult{DeviceID: cred.DeviceID.String(), Username: cred.Username, Rejected: true, Reason: "credential_locked"}, nil
+		return VpnAuthResult{CertificateID: cred.CertificateID.String(), Username: cred.Username, Rejected: true, Reason: "credential_locked"}, nil
 	}
 	if !s.VerifyPassword(cred.PasswordHash, password) {
-		_ = s.Store.RecordVpnAuthFailure(ctx, cred.DeviceID, s.Config.VpnAuthFailLimit, s.Config.VpnAuthLock)
-		return VpnAuthResult{DeviceID: cred.DeviceID.String(), Username: cred.Username, Rejected: true, Reason: "password_mismatch"}, nil
+		_ = s.Store.RecordVpnAuthFailure(ctx, cred.CertificateID, s.Config.VpnAuthFailLimit, s.Config.VpnAuthLock)
+		return VpnAuthResult{CertificateID: cred.CertificateID.String(), Username: cred.Username, Rejected: true, Reason: "password_mismatch"}, nil
 	}
-	if err := s.Store.RecordVpnAuthSuccess(ctx, cred.DeviceID); err != nil {
+	if err := s.Store.RecordVpnAuthSuccess(ctx, cred.CertificateID); err != nil {
 		return VpnAuthResult{}, err
 	}
-	return VpnAuthResult{DeviceID: cred.DeviceID.String(), Username: cred.Username}, nil
+	return VpnAuthResult{CertificateID: cred.CertificateID.String(), Username: cred.Username}, nil
 }

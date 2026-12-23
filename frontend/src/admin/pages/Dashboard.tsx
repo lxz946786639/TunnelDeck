@@ -215,7 +215,7 @@ function Traffic({ refreshKey }: { refreshKey: number }) {
 export default function Dashboard() {
   const { navigate } = useRouter();
   const { ops, openOp } = useOps();
-  const { devices, users, online, stale, sample, refresh } = useInventory();
+  const { certificates, users, online, stale, sample, refresh } = useInventory();
   const [panel, setPanel] = useState("");
   const { alerts, alertsLoading, alertsError, refreshAlerts } = useConfig();
   const [ranks, setRanks] = useState<ApiTrafficRank[]>([]);
@@ -256,8 +256,8 @@ export default function Dashboard() {
       .catch(() => setMaintenance(""));
   }, [ops]);
 
-  const live = devices.filter((d) => online(d) === "在线");
-  const due = devices.filter(
+  const live = certificates.filter((d) => online(d) === "在线");
+  const due = certificates.filter(
     (d) => !d.unissued && d.notAfter && Date.parse(d.notAfter) <= Date.now() + 30 * 86400000,
   );
   const open = alerts
@@ -267,7 +267,7 @@ export default function Dashboard() {
     .filter((o) => ["failed", "partially_failed", "manual_recovery_required"].includes(o.status))
     .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   const cards = [
-    { label: "在线设备", n: stale ? "未知" : live.length, icon: MonitorSmartphone },
+    { label: "在线证书", n: stale ? "未知" : live.length, icon: MonitorSmartphone },
     { label: "在线用户", n: stale ? "未知" : new Set(live.map((d) => d.userId)).size, icon: Users },
     { label: "即将到期证书", n: due.length, icon: FileBadge },
     { label: "未处理告警", n: alertsLoading ? "—" : open.length, icon: Bell },
@@ -342,8 +342,8 @@ export default function Dashboard() {
                     ? setPanel(label)
                     : navigate(
                         i === 2
-                          ? "/admin/devices?due=1"
-                          : (i === 0 ? "/admin/devices" : "/admin/users") +
+                          ? "/admin/certificates?due=1"
+                          : (i === 0 ? "/admin/certificates" : "/admin/users") +
                               (stale ? "" : "?online=1"),
                       )
                 }
@@ -375,7 +375,7 @@ export default function Dashboard() {
                   onChange={setRankMode}
                   options={[
                     { key: "user", label: "用户" },
-                    { key: "certificate", label: "设备证书" },
+                    { key: "certificate", label: "证书" },
                   ]}
                 />
               }
@@ -466,7 +466,7 @@ export default function Dashboard() {
             due.map((d) => (
               <Link
                 key={d.id}
-                to={"/admin/devices?id=" + d.id + "&cert=1"}
+                to={"/admin/certificates?id=" + d.id + "&cert=1"}
                 className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3 text-sm hover:bg-subtle"
               >
                 <span>

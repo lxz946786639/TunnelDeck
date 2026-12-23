@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strings"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -16,7 +17,6 @@ import (
 // NetworkDefaults holds the server-wide routing and DNS defaults.
 type NetworkDefaults struct {
 	Mode           string    `json:"mode"`
-	RouteCIDRs     []string  `json:"route_cidrs"`
 	DNSServers     []string  `json:"dns_servers"`
 	AllowedRoutes  []string  `json:"allowed_routes"`
 	AllowedDNS     []string  `json:"allowed_dns"`
@@ -27,7 +27,7 @@ type NetworkDefaults struct {
 }
 
 // SaveNetworkDefaults stores the global defaults as a network config revision.
-// It never rewrites existing device policies.
+// It never rewrites existing certificate policies.
 func (s *Store) SaveNetworkDefaults(ctx context.Context, defaults NetworkDefaults, actorID *uuid.UUID) error {
 	values, _ := json.Marshal(defaults)
 	_, err := s.DB.ExecContext(ctx, `
@@ -54,19 +54,9 @@ func (s *Store) LatestNetworkDefaults(ctx context.Context) (NetworkDefaults, err
 		return NetworkDefaults{}, err
 	}
 	if defaults.Mode != string(domain.PolicyFullTunnel) && defaults.Mode != string(domain.PolicySplitTunnel) {
-		if len(defaults.RouteCIDRs) > 0 {
-			defaults.Mode = string(domain.PolicySplitTunnel)
-		} else {
-			defaults.Mode = string(domain.PolicyFullTunnel)
-		}
-	}
-	if defaults.Mode == string(domain.PolicyFullTunnel) {
-		defaults.RouteCIDRs = []string{}
+		defaults.Mode = string(domain.PolicyFullTunnel)
 	}
 	// Normalize legacy revisions where JSON fields were stored as null.
-	if defaults.RouteCIDRs == nil {
-		defaults.RouteCIDRs = []string{}
-	}
 	if defaults.DNSServers == nil {
 		defaults.DNSServers = []string{}
 	}
@@ -128,14 +118,14 @@ func (s *Store) PoolUsageStats(ctx context.Context) (PoolUsage, error) {
 	}, nil
 }
 
-// PolicyUsageSummary counts devices by routing policy mode.
+// PolicyUsageSummary counts certificates by routing policy mode.
 type PolicyUsageSummary struct {
 	FullTunnel  int `json:"full_tunnel"`
 	SplitTunnel int `json:"split_tunnel"`
 	NoPolicy    int `json:"no_policy"`
 }
 
-// PolicyUsageStats counts active devices by their active policy mode.
+// PolicyUsageStats counts active certificates by their active policy mode.
 func (s *Store) PolicyUsageStats(ctx context.Context) (PolicyUsageSummary, error) {
 	var summary PolicyUsageSummary
 	err := s.DB.QueryRowContext(ctx, `
@@ -143,7 +133,7 @@ func (s *Store) PolicyUsageStats(ctx context.Context) (PolicyUsageSummary, error
 			COUNT(*) FILTER (WHERE r.mode = 'full_tunnel'),
 			COUNT(*) FILTER (WHERE r.mode = 'split_tunnel'),
 			COUNT(*) FILTER (WHERE r.id IS NULL)
-		FROM devices d
+		FROM certificates d
 		LEFT JOIN routing_policy_revisions r ON r.id = d.active_routing_policy_revision_id
 		WHERE d.deleted_at IS NULL AND d.state <> 'deleted'`).
 		Scan(&summary.FullTunnel, &summary.SplitTunnel, &summary.NoPolicy)
@@ -195,21 +185,21 @@ func mustJSON(v any) []byte {
 	return body
 }
 
-// GlobalPushConflict checks whether a device policy conflicts with the global
-// defaults or other devices on the same server.
+// GlobalPushConflict checks whether a certificate policy conflicts with the global
+// defaults or other certificates on the same server.
 type GlobalPushConflict struct {
-	DeviceID   uuid.UUID `json:"device_id"`
-	DeviceName string    `json:"device_name"`
+	CertificateID   uuid.UUID `json:"certificate_id"`
+	CertificateName string    `json:"certificate_name"`
 	Conflict   string    `json:"conflict"`
 	Detail     string    `json:"detail"`
 }
 
-// CheckGlobalPushConflicts returns devices whose active policy conflicts with
+// CheckGlobalPushConflicts returns certificates whose active policy conflicts with
 // the global defaults. It is used before a global push to warn about drift.
 func (s *Store) CheckGlobalPushConflicts(ctx context.Context) ([]GlobalPushConflict, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT d.id, d.name, r.mode, r.route_cidrs, r.dns_servers
-		FROM devices d
+		FROM certificates d
 		JOIN routing_policy_revisions r ON r.id = d.active_routing_policy_revision_id
 		WHERE d.deleted_at IS NULL AND d.state <> 'deleted'
 		ORDER BY d.name`)
@@ -219,24 +209,206 @@ func (s *Store) CheckGlobalPushConflicts(ctx context.Context) ([]GlobalPushConfl
 	defer rows.Close()
 	conflicts := make([]GlobalPushConflict, 0)
 	for rows.Next() {
-		var deviceID uuid.UUID
+		var certificateID uuid.UUID
 		var name, mode string
 		var routes, dns []byte
-		if err := rows.Scan(&deviceID, &name, &mode, &routes, &dns); err != nil {
+		if err := rows.Scan(&certificateID, &name, &mode, &routes, &dns); err != nil {
 			return nil, err
 		}
-		// A split-tunnel device that relies on the global default full tunnel
+		// A split-tunnel certificate that relies on the global default full tunnel
 		// is a conflict when the global default changes.
 		if mode == "split_tunnel" {
 			conflicts = append(conflicts, GlobalPushConflict{
-				DeviceID:   deviceID,
-				DeviceName: name,
+				CertificateID:   certificateID,
+				CertificateName: name,
 				Conflict:   "split_tunnel_drift",
-				Detail:     "device uses split tunnel while global default may have changed",
+				Detail:     "certificate uses split tunnel while global default may have changed",
 			})
 		}
 	}
 	return conflicts, rows.Err()
 }
 
-var _ = fmt.Sprintf
+// ServerRoute 是服务端默认推送路由的一行（server_routes 表）。
+// network/mask 分列存储（如 172.16.20.0 / 255.255.255.0），展示与推送时拼回 CIDR。
+type ServerRoute struct {
+	ID        uuid.UUID  `json:"id"`
+	Network   string     `json:"network"`
+	Mask      string     `json:"mask"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	CreatedBy *uuid.UUID `json:"created_by,omitempty"`
+}
+
+// CIDR 把 network/mask 拼回 CIDR 表示（如 172.16.20.0/24）。
+// mask 存的是点分十进制掩码，这里转换为前缀长度。
+func (r ServerRoute) CIDR() string {
+	bits, ok := maskToBits(r.Mask)
+	if !ok {
+		return r.Network
+	}
+	return fmt.Sprintf("%s/%d", r.Network, bits)
+}
+
+// maskToBits 把点分十进制掩码转换为前缀长度。
+func maskToBits(mask string) (int, bool) {
+	addr, err := netip.ParseAddr(mask)
+	if err != nil || !addr.Is4() {
+		return 0, false
+	}
+	raw := addr.As4()
+	bits := 0
+	for _, b := range raw {
+		bits += bitsPerByte[b]
+	}
+	return bits, true
+}
+
+// bitsPerByte 是 0-255 每个字节值对应的 1 的个数，用于掩码转前缀长度。
+var bitsPerByte = [256]int{}
+
+func init() {
+	for i := 0; i < 256; i++ {
+		count := 0
+		v := i
+		for v > 0 {
+			count += v & 1
+			v >>= 1
+		}
+		bitsPerByte[i] = count
+	}
+}
+
+// cidrToNetworkMask 把 CIDR 拆成 network 地址与点分十进制掩码。
+func cidrToNetworkMask(cidr string) (network, mask string, ok bool) {
+	prefix, err := netip.ParsePrefix(strings.TrimSpace(cidr))
+	if err != nil || !prefix.Addr().Is4() || prefix.Bits() == 0 {
+		return "", "", false
+	}
+	prefix = prefix.Masked()
+	var maskBytes [4]byte
+	bits := prefix.Bits()
+	for i := 0; i < 4; i++ {
+		if bits >= (i+1)*8 {
+			maskBytes[i] = 0xFF
+		} else if bits > i*8 {
+			maskBytes[i] = byte(0xFF << uint(bits-i*8))
+		} else {
+			maskBytes[i] = 0x00
+		}
+	}
+	return prefix.Addr().String(), netip.AddrFrom4(maskBytes).String(), true
+}
+
+// ListServerRoutes 返回全部服务端路由，按创建时间排序。
+func (s *Store) ListServerRoutes(ctx context.Context) ([]ServerRoute, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT id, network, mask, created_at, updated_at, created_by
+		FROM server_routes ORDER BY created_at ASC, id ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]ServerRoute, 0)
+	for rows.Next() {
+		var route ServerRoute
+		if err := rows.Scan(&route.ID, &route.Network, &route.Mask, &route.CreatedAt, &route.UpdatedAt, &route.CreatedBy); err != nil {
+			return nil, err
+		}
+		result = append(result, route)
+	}
+	return result, rows.Err()
+}
+
+// ServerRouteCIDRs 返回全部服务端路由的 CIDR 列表，供签发与 NAT 使用。
+func (s *Store) ServerRouteCIDRs(ctx context.Context) ([]string, error) {
+	routes, err := s.ListServerRoutes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cidrs := make([]string, 0, len(routes))
+	for _, route := range routes {
+		cidrs = append(cidrs, route.CIDR())
+	}
+	return cidrs, nil
+}
+
+// CreateServerRoute 新增一条服务端路由。cidr 必须是合法 IPv4 CIDR，
+// 后端拆成 network/mask 存储；重复（network+mask 相同）静默跳过并返回现有行。
+func (s *Store) CreateServerRoute(ctx context.Context, cidr string, actorID *uuid.UUID) (ServerRoute, error) {
+	network, mask, ok := cidrToNetworkMask(cidr)
+	if !ok {
+		return ServerRoute{}, fmt.Errorf("invalid route CIDR: %s", cidr)
+	}
+	_, err := s.DB.ExecContext(ctx, `
+		INSERT INTO server_routes(id, network, mask, created_by)
+		VALUES ($1, $2, $3, $4)
+		ON CONFLICT (network, mask) DO NOTHING`,
+		uuid.New(), network, mask, actorID)
+	if err != nil {
+		return ServerRoute{}, err
+	}
+	var route ServerRoute
+	err = s.DB.QueryRowContext(ctx, `
+		SELECT id, network, mask, created_at, updated_at, created_by
+		FROM server_routes WHERE network = $1 AND mask = $2`,
+		network, mask).
+		Scan(&route.ID, &route.Network, &route.Mask, &route.CreatedAt, &route.UpdatedAt, &route.CreatedBy)
+	if err != nil {
+		return ServerRoute{}, err
+	}
+	return route, nil
+}
+
+// ImportServerRoutes 批量导入路由（原子性：全有或全无）。返回新增的路由列表，
+// 已存在的 CIDR 会被跳过（不报错）。cidrs 中任一非法则整批拒绝。
+func (s *Store) ImportServerRoutes(ctx context.Context, cidrs []string, actorID *uuid.UUID) ([]ServerRoute, error) {
+	type pending struct{ network, mask string }
+	items := make([]pending, 0, len(cidrs))
+	seen := map[string]bool{}
+	for _, raw := range cidrs {
+		network, mask, ok := cidrToNetworkMask(raw)
+		if !ok {
+			return nil, fmt.Errorf("invalid route CIDR: %s", raw)
+		}
+		key := network + "|" + mask
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		items = append(items, pending{network, mask})
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	imported := make([]ServerRoute, 0, len(items))
+	for _, item := range items {
+		var route ServerRoute
+		err := tx.QueryRowContext(ctx, `
+			INSERT INTO server_routes(id, network, mask, created_by)
+			VALUES ($1, $2, $3, $4)
+			ON CONFLICT (network, mask) DO NOTHING
+			RETURNING id, network, mask, created_at, updated_at, created_by`,
+			uuid.New(), item.network, item.mask, actorID).
+			Scan(&route.ID, &route.Network, &route.Mask, &route.CreatedAt, &route.UpdatedAt, &route.CreatedBy)
+		if err == nil {
+			imported = append(imported, route)
+			continue
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return imported, nil
+}
+
+// DeleteServerRoute 删除一条服务端路由。
+func (s *Store) DeleteServerRoute(ctx context.Context, id uuid.UUID) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM server_routes WHERE id = $1`, id)
+	return err
+}

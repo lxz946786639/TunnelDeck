@@ -1,17 +1,19 @@
-import { useEffect, useState } from "react";
-import { RotateCcw, Server, Undo2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { FileText, History, Plus, Radar, RotateCcw, Server, Trash2, Undo2 } from "lucide-react";
 import {
   Button,
   Card,
   CardHeader,
+  DescList,
   Field,
   FormActionBar,
   Input,
   PageHeader,
+  Checkbox,
   Select,
 } from "../../ds/primitives";
 import { Banner } from "../../ds/feedback";
-import { Modal, ConfirmDialog } from "../../ds/overlay";
+import { Modal, ConfirmDialog, useToast } from "../../ds/overlay";
 import { Tag } from "../../ds/status";
 import { DataTable } from "../../ds/table";
 import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
@@ -22,8 +24,17 @@ import {
   previewServerConfig,
   applyServerConfig,
   rollbackServerConfig,
+  getServiceStatus,
+  getServerConfigDetail,
+  listServerRoutes,
+  createServerRoute,
+  importServerRoutes,
+  deleteServerRoute,
+  discoverNetwork,
+  runNetworkDiscover,
   type ApiServerConfigRevision,
 } from "../../api/admin";
+import type { ApiServerStatus, ApiServerRoute, ApiHostProbeResult } from "../../api/types";
 
 type ServiceField = {
   key: string;
@@ -51,6 +62,7 @@ const serviceFields: ServiceField[] = [
 
 export default function ServiceConfig() {
   const { refresh } = useOps();
+  const toast = useToast();
   const [revisions, setRevisions] = useState<ApiServerConfigRevision[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -62,6 +74,79 @@ export default function ServiceConfig() {
   const [confirmRollback, setConfirmRollback] = useState(false);
   const [confirmRestore, setConfirmRestore] = useState(false);
   const [restoredDefaults, setRestoredDefaults] = useState<Record<string, string> | null>(null);
+
+  // Service information card.
+  const [status, setStatus] = useState<ApiServerStatus | null>(null);
+  const [statusError, setStatusError] = useState("");
+  const [statusBusy, setStatusBusy] = useState(false);
+  // Route table card.
+  const [routes, setRoutes] = useState<ApiServerRoute[]>([]);
+  const [routesLoading, setRoutesLoading] = useState(true);
+  const [routesError, setRoutesError] = useState("");
+  const [routeModal, setRouteModal] = useState(false);
+  const [routeCidr, setRouteCidr] = useState("");
+  const [routeBusy, setRouteBusy] = useState(false);
+  const [routeDelete, setRouteDelete] = useState<ApiServerRoute | null>(null);
+  // Discovery card (migrated from the network management page).
+  const [probe, setProbe] = useState<ApiHostProbeResult | null>(null);
+  const [probeBusy, setProbeBusy] = useState(false);
+  const [probeError, setProbeError] = useState("");
+  const [discoverOpen, setDiscoverOpen] = useState(false);
+  const [selectedImport, setSelectedImport] = useState<Set<string>>(new Set());
+  // Dialogs.
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailLines, setDetailLines] = useState<string[]>([]);
+  const [detailBusy, setDetailBusy] = useState(false);
+
+  // Discovery duplicate/overlap analysis: exact duplicates are pre-unchecked
+  // (import is idempotent); overlapping/contained segments are warned but allowed.
+  const discoveryMap = useMemo(() => {
+    const map = new Map<string, { exists: boolean; overlap: boolean }>();
+    for (const cidr of probe?.routes ?? []) {
+      const parsed = parseCidr(cidr);
+      let exists = false;
+      let overlap = false;
+      if (parsed) {
+        for (const route of routes) {
+          const routeBits = bitsOfMask(route.mask);
+          if (route.network === parsed.network && routeBits === parsed.bits) {
+            exists = true;
+            break;
+          }
+          if (overlapsCidr(parsed, { network: route.network, bits: routeBits })) overlap = true;
+        }
+      }
+      map.set(cidr, { exists, overlap });
+    }
+    return map;
+  }, [probe, routes]);
+  const analyzeDiscovered = (cidr: string) => discoveryMap.get(cidr) ?? { exists: false, overlap: false };
+  const overlapWarn = (probe?.routes ?? []).some((cidr) => {
+    const a = analyzeDiscovered(cidr);
+    return a.overlap && !a.exists;
+  });
+
+  // The dialog seeds its selection only once probe data is available for the
+  // open dialog: everything except exact duplicates. Depending on discoverOpen
+  // alone races with the async probe load — a click before the first discovery
+  // response arrives would seed an empty selection. Depending on probe/routes
+  // alone would re-seed (and clobber user edits) whenever a background refresh
+  // swaps the probe object identity, so guard with a ref: seed at most once per
+  // dialog open, after the first probe with data lands.
+  const seededRef = useRef(false);
+  const analyze = analyzeDiscovered;
+  useEffect(() => {
+    if (!discoverOpen || seededRef.current || !probe) return;
+    seededRef.current = true;
+    const next = new Set((probe.routes ?? []).filter((cidr) => !analyze(cidr).exists));
+      setSelectedImport(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [discoverOpen, probe]);
+  useEffect(() => {
+    if (discoverOpen) return;
+    seededRef.current = false;
+  }, [discoverOpen]);
 
   const latest = revisions.find((r) => r.state === "applied") ?? revisions[0];
 
@@ -77,9 +162,52 @@ export default function ServiceConfig() {
       setLoading(false);
     }
   };
-  useRefreshOnOpsComplete(() => load());
+
+  const loadStatus = async () => {
+    setStatusBusy(true);
+    setStatusError("");
+    try {
+      setStatus(await getServiceStatus());
+    } catch (cause) {
+      setStatusError(requestFailureMessage(cause, "服务状态读取失败"));
+    } finally {
+      setStatusBusy(false);
+    }
+  };
+
+  const loadRoutes = async () => {
+    setRoutesLoading(true);
+    setRoutesError("");
+    try {
+      const result = await listServerRoutes();
+      setRoutes(result.routes ?? []);
+    } catch (cause) {
+      setRoutesError(requestFailureMessage(cause, "路由表读取失败"));
+    } finally {
+      setRoutesLoading(false);
+    }
+  };
+
+  const loadProbe = async () => {
+    try {
+      const result = await discoverNetwork();
+      setProbe(result?.probe ?? null);
+    } catch (cause) {
+      setProbe(null);
+      setProbeError(requestFailureMessage(cause, "历史网络探测结果读取失败"));
+    }
+  };
+
+  useRefreshOnOpsComplete(() => {
+    void load();
+    void loadRoutes();
+    void loadStatus();
+  });
   useEffect(() => {
     void load();
+    void loadRoutes();
+    void loadStatus();
+    void loadProbe();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -181,164 +309,292 @@ export default function ServiceConfig() {
     }
   };
 
+  const doCreateRoute = async () => {
+    setRouteBusy(true);
+    try {
+      await createServerRoute(routeCidr.trim());
+      setRouteModal(false);
+      setRouteCidr("");
+      await loadRoutes();
+      toast({ tone: "ok", title: "路由已添加", desc: "新签发证书将默认推送该网段。" });
+    } catch (cause) {
+      setError(requestFailureMessage(cause, "路由新增失败"));
+    } finally {
+      setRouteBusy(false);
+    }
+  };
+
+  const doDeleteRoute = async () => {
+    if (!routeDelete) return;
+    setRouteBusy(true);
+    try {
+      await deleteServerRoute(routeDelete.id);
+      setRouteDelete(null);
+      await loadRoutes();
+      toast({ tone: "ok", title: "路由已删除", desc: "已签发证书不受影响，后续签发不再推送该网段。" });
+    } catch (cause) {
+      setError(requestFailureMessage(cause, "路由删除失败"));
+    } finally {
+      setRouteBusy(false);
+    }
+  };
+
+  const doImportRoutes = async (cidrs: string[]) => {
+    setBusy(true);
+    try {
+      const result = await importServerRoutes(cidrs);
+      setDiscoverOpen(false);
+      await loadRoutes();
+      toast({
+        tone: "ok",
+        title: "发现路由已导入",
+        desc: `新增 ${result.count} 条路由到路由表，新签发证书将默认推送。`,
+      });
+    } catch (cause) {
+      setError(requestFailureMessage(cause, "路由导入失败"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const doRunProbe = async () => {
+    setProbeBusy(true);
+    setProbeError("");
+    try {
+      const result = await runNetworkDiscover();
+      setProbe(result?.probe ?? null);
+    } catch (cause) {
+      setProbeError(requestFailureMessage(cause, "宿主网络探测执行失败"));
+    } finally {
+      setProbeBusy(false);
+    }
+  };
+
+  const openDetail = async () => {
+    setDetailOpen(true);
+    setDetailBusy(true);
+    try {
+      const result = await getServerConfigDetail();
+      setDetailLines(result.lines ?? []);
+    } catch (cause) {
+      setDetailLines([]);
+      setError(requestFailureMessage(cause, "服务器配置读取失败"));
+    } finally {
+      setDetailBusy(false);
+    }
+  };
+
   const effectiveValues = { ...currentValues, ...(restoredDefaults ?? {}), ...values };
   const changedKeys = serviceFields
     .map((f) => f.key)
     .filter((k) => effectiveValues[k] !== (currentValues[k] ?? ""));
+
+  const routeTableState = routesError ? "error" : routesLoading ? "loading" : "ready";
 
   return (
     <div className="space-y-4">
       <PageHeader
         title="服务配置"
         desc="OpenVPN 服务参数的版本化配置与变更流程"
+        actions={
+          <>
+            <Button size="sm" icon={<History size={14} />} onClick={() => setHistoryOpen(true)}>
+              配置版本历史
+            </Button>
+            <Button size="sm" icon={<FileText size={14} />} onClick={() => void openDetail()}>
+              服务器配置详情
+            </Button>
+          </>
+        }
       />
       {error && <Banner tone="bad">{error}</Banner>}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader
-            title="服务参数"
-            desc="结构化编辑，不提供原始指令或路径输入；修改需预检后应用"
-          />
-          <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
-            {serviceFields.map((f) => (
-              <Field key={f.key} label={f.label} hint={f.hint}>
-                {f.kind === "select" || f.kind === "bool" ? (
-                  <Select
-                    value={values[f.key] ?? currentValues[f.key] ?? ""}
-                    onChange={(e) => edit(f.key, e.target.value)}
-                  >
-                    <option value="">未设置</option>
-                    {f.kind === "bool" ? (
-                      <>
-                        <option value="true">开启</option>
-                        <option value="false">关闭</option>
-                      </>
-                    ) : (
-                      f.options?.map((o) => (
-                        <option key={o} value={o}>
-                          {o}
-                        </option>
-                      ))
-                    )}
-                  </Select>
-                ) : (
-                  <Input
-                    value={values[f.key] ?? currentValues[f.key] ?? ""}
-                    onChange={(e) => edit(f.key, e.target.value)}
-                  />
-                )}
-                {f.impact && (
-                  <p className={`mt-1 text-xs ${f.critical ? "text-bad" : "text-ink-3"}`}>
-                    {f.critical && "⚠️ "}{f.impact}
-                  </p>
-                )}
-              </Field>
-            ))}
-          </div>
-          {changedKeys.length > 0 && (
-            <div className="border-t border-line px-4 py-3 text-sm text-ink-2">
-              已修改 {changedKeys.length} 项：{changedKeys.join("、")}
-            </div>
-          )}
-          {preview && (
-            <div className="border-t border-line px-4 py-3">
-              <Banner tone="ok" title="预检通过，已生成配置版本">
-                新版本已登记（草稿），确认后将创建应用任务。
-                {serviceFields.some((f) => f.restart && changedKeys.includes(f.key))
-                  ? "本次修改包含需要重启服务的参数，应用后建议执行受控重启。"
-                  : ""}
-              </Banner>
-              {changedKeys.some((k) => serviceFields.find((f) => f.key === k)?.critical) && (
-                <Banner tone="warn" title="⚠️ 包含影响客户端连接的关键参数">
-                  <ul className="list-disc pl-5 mt-2 space-y-1">
-                    {changedKeys
-                      .map((k) => serviceFields.find((f) => f.key === k))
-                      .filter((f): f is ServiceField => Boolean(f?.critical))
-                      .map((f) => (
-                        <li key={f.key}>
-                          <strong>{f.label}</strong>：{f.impact}
-                        </li>
-                      ))}
-                  </ul>
-                  <p className="mt-2 text-sm">
-                    应用后需要重新签发或下载客户端配置才能恢复连接。
-                  </p>
-                </Banner>
-              )}
-              <div className="mt-3 flex gap-2">
-                <Button variant="primary" size="sm" loading={busy} onClick={() => setConfirmApply(true)}>
-                  确认应用
-                </Button>
-                <Button size="sm" onClick={() => setPreview(null)}>
-                  放弃
-                </Button>
-              </div>
-            </div>
-          )}
-        </Card>
-        <Card>
-          <CardHeader
-            title="配置版本历史"
-            extra={
-              <Button
-                size="sm"
-                icon={<RotateCcw size={14} />}
-                loading={busy}
-                onClick={() => setConfirmRollback(true)}
-              >
-                回滚到上一版本
-              </Button>
-            }
-          />
-          <DataTable
-            rows={revisions}
-            rowKey={(r) => r.id}
-            state={loading ? "loading" : "ready"}
-            onRetry={() => void load()}
-            pageSize={8}
-            columns={[
-              {
-                key: "version",
-                title: "版本",
-                sortValue: (r) => r.version,
-                render: (r) => "v" + r.version,
-              },
-              {
-                key: "state",
-                title: "状态",
-                render: (r) => (
-                  <Tag tone={r.state === "applied" ? "ok" : r.state === "draft" ? "brand" : "neutral"}>
-                    {r.state === "applied" ? "已应用" : r.state === "draft" ? "草稿" : r.state}
-                  </Tag>
-                ),
-              },
-              {
-                key: "at",
-                title: "创建时间",
-                sortValue: (r) => r.created_at,
-                render: (r) => fmtDateTime(r.created_at),
-              },
-              {
-                key: "applied",
-                title: "应用时间",
-                render: (r) => (r.applied_at ? fmtDateTime(r.applied_at) : "—"),
-              },
-              {
-                key: "actions",
-                title: "操作",
-                render: (r) =>
-                  r.state === "draft" ? (
-                    <Button size="sm" onClick={() => setApplyId(r.id)}>
-                      应用此版本
-                    </Button>
-                  ) : (
-                    "—"
+      <Card>
+        <CardHeader
+          title="服务信息"
+          desc="OpenVPN 服务实时状态"
+          extra={
+            <Button size="sm" icon={<RotateCcw size={14} />} loading={statusBusy} onClick={() => void loadStatus()}>
+              刷新
+            </Button>
+          }
+        />
+        <div className="px-4 py-4">
+          {statusError && <Banner tone="bad" className="mb-3">{statusError}</Banner>}
+          {status ? (
+            <DescList
+              items={[
+                {
+                  label: "服务状态",
+                  value: (
+                    <Tag tone={status.online ? "ok" : "bad"}>{status.online ? "在线" : "离线"}</Tag>
                   ),
-              },
-            ]}
-          />
-        </Card>
-      </div>
+                },
+                { label: "服务 PID", value: status.pid != null ? String(status.pid) : "—" },
+                { label: "设备名称", value: status.device ?? "—" },
+                {
+                  label: "端口/协议",
+                  value:
+                    currentValues.port || currentValues.protocol
+                      ? `${currentValues.port || "?"}/${currentValues.protocol || "?"}`
+                      : "—",
+                },
+                { label: "运行时间", value: status.uptime || "—" },
+                { label: "虚拟地址", value: status.virtual_address ?? "—" },
+                { label: "OpenVPN 版本", value: status.version || "—" },
+                { label: "在线会话", value: String(status.sessions) },
+              ]}
+            />
+          ) : (
+            <div className="text-sm text-ink-2">服务状态暂不可用。</div>
+          )}
+        </div>
+      </Card>
+      <Card>
+        <CardHeader
+          title="路由信息"
+          desc="服务端默认推送路由的唯一权威来源；新签发证书按此表继承默认路由，已签发证书不受影响。"
+          extra={
+            <>
+              <Button size="sm" icon={<Radar size={14} />} onClick={() => setDiscoverOpen(true)}>
+                自动发现
+              </Button>
+              <Button size="sm" icon={<Plus size={14} />} onClick={() => setRouteModal(true)}>
+                新增路由
+              </Button>
+            </>
+          }
+        />
+        <DataTable
+          rows={routes}
+          rowKey={(r) => r.id}
+          state={routeTableState}
+          onRetry={() => void loadRoutes()}
+          empty="路由表为空，可手动新增或点击右上角自动发现导入。"
+          pageSize={8}
+          columns={[
+            { key: "network", title: "网络", sortValue: (r) => r.network, render: (r) => r.network },
+            { key: "mask", title: "掩码", render: (r) => r.mask },
+            {
+              key: "cidr",
+              title: "CIDR",
+              sortValue: (r) => r.network,
+              render: (r) => (
+                <span className="font-mono text-[12.5px]">
+                  {r.network}/{r.mask === "255.255.255.255" ? 32 : bitsOfMask(r.mask)}
+                </span>
+              ),
+            },
+            {
+              key: "created",
+              title: "创建时间",
+              sortValue: (r) => r.created_at,
+              render: (r) => fmtDateTime(r.created_at),
+            },
+            {
+              key: "updated",
+              title: "更新时间",
+              sortValue: (r) => r.updated_at,
+              render: (r) => fmtDateTime(r.updated_at),
+            },
+            {
+              key: "actions",
+              title: "操作",
+              render: (r) => (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  icon={<Trash2 size={13} />}
+                  onClick={() => setRouteDelete(r)}
+                >
+                  删除
+                </Button>
+              ),
+            },
+          ]}
+        />
+      </Card>
+      <Card>
+        <CardHeader
+          title="服务参数"
+          desc="结构化编辑，不提供原始指令或路径输入；修改需预检后应用"
+        />
+        <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
+          {serviceFields.map((f) => (
+            <Field key={f.key} label={f.label} hint={f.hint}>
+              {f.kind === "select" || f.kind === "bool" ? (
+                <Select
+                  value={values[f.key] ?? currentValues[f.key] ?? ""}
+                  onChange={(e) => edit(f.key, e.target.value)}
+                >
+                  <option value="">未设置</option>
+                  {f.kind === "bool" ? (
+                    <>
+                      <option value="true">开启</option>
+                      <option value="false">关闭</option>
+                    </>
+                  ) : (
+                    f.options?.map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))
+                  )}
+                </Select>
+              ) : (
+                <Input
+                  value={values[f.key] ?? currentValues[f.key] ?? ""}
+                  onChange={(e) => edit(f.key, e.target.value)}
+                />
+              )}
+              {f.impact && (
+                <p className={`mt-1 text-xs ${f.critical ? "text-bad" : "text-ink-3"}`}>
+                  {f.critical && "⚠️ "}{f.impact}
+                </p>
+              )}
+            </Field>
+          ))}
+        </div>
+        {changedKeys.length > 0 && (
+          <div className="border-t border-line px-4 py-3 text-sm text-ink-2">
+            已修改 {changedKeys.length} 项：{changedKeys.join("、")}
+          </div>
+        )}
+        {preview && (
+          <div className="border-t border-line px-4 py-3">
+            <Banner tone="ok" title="预检通过，已生成配置版本">
+              新版本已登记（草稿），确认后将创建应用任务。
+              {serviceFields.some((f) => f.restart && changedKeys.includes(f.key))
+                ? "本次修改包含需要重启服务的参数，应用后建议执行受控重启。"
+                : ""}
+            </Banner>
+            {changedKeys.some((k) => serviceFields.find((f) => f.key === k)?.critical) && (
+              <Banner tone="warn" title="⚠️ 包含影响客户端连接的关键参数">
+                <ul className="list-disc pl-5 mt-2 space-y-1">
+                  {changedKeys
+                    .map((k) => serviceFields.find((f) => f.key === k))
+                    .filter((f): f is ServiceField => Boolean(f?.critical))
+                    .map((f) => (
+                      <li key={f.key}>
+                        <strong>{f.label}</strong>：{f.impact}
+                      </li>
+                    ))}
+                </ul>
+                <p className="mt-2 text-sm">
+                  应用后需要重新签发或下载客户端配置才能恢复连接。
+                </p>
+              </Banner>
+            )}
+            <div className="mt-3 flex gap-2">
+              <Button variant="primary" size="sm" loading={busy} onClick={() => setConfirmApply(true)}>
+                确认应用
+              </Button>
+              <Button size="sm" onClick={() => setPreview(null)}>
+                放弃
+              </Button>
+            </div>
+          </div>
+        )}
+      </Card>
       <FormActionBar
         changed={changedKeys.length > 0}
         saving={busy}
@@ -352,6 +608,236 @@ export default function ServiceConfig() {
             恢复默认值
           </Button>
         }
+      />
+      <Modal
+        open={historyOpen}
+        title="配置版本历史"
+        desc="服务参数的版本化记录；应用草稿版本会创建受控任务。"
+        width={720}
+        onClose={() => setHistoryOpen(false)}
+        footer={
+          <Button
+            size="sm"
+            icon={<RotateCcw size={14} />}
+            loading={busy}
+            onClick={() => {
+              setHistoryOpen(false);
+              setConfirmRollback(true);
+            }}
+          >
+            回滚到上一版本
+          </Button>
+        }
+      >
+        <DataTable
+          rows={revisions}
+          rowKey={(r) => r.id}
+          state={loading ? "loading" : "ready"}
+          onRetry={() => void load()}
+          pageSize={8}
+          columns={[
+            {
+              key: "version",
+              title: "版本",
+              sortValue: (r) => r.version,
+              render: (r) => "v" + r.version,
+            },
+            {
+              key: "state",
+              title: "状态",
+              render: (r) => (
+                <Tag tone={r.state === "applied" ? "ok" : r.state === "draft" ? "brand" : "neutral"}>
+                  {r.state === "applied" ? "已应用" : r.state === "draft" ? "草稿" : r.state}
+                </Tag>
+              ),
+            },
+            {
+              key: "at",
+              title: "创建时间",
+              sortValue: (r) => r.created_at,
+              render: (r) => fmtDateTime(r.created_at),
+            },
+            {
+              key: "applied",
+              title: "应用时间",
+              render: (r) => (r.applied_at ? fmtDateTime(r.applied_at) : "—"),
+            },
+            {
+              key: "actions",
+              title: "操作",
+              render: (r) =>
+                r.state === "draft" ? (
+                  <Button size="sm" onClick={() => setApplyId(r.id)}>
+                    应用此版本
+                  </Button>
+                ) : (
+                  "—"
+                ),
+            },
+          ]}
+        />
+      </Modal>
+      <Modal
+        open={detailOpen}
+        title="服务器配置详情"
+        desc="server.conf 原文（只读）；修改请通过上方结构化表单预检后应用。"
+        width={720}
+        onClose={() => setDetailOpen(false)}
+      >
+        {detailBusy ? (
+          <div className="text-sm text-ink-2">读取中…</div>
+        ) : (
+          <div className="max-h-[60dvh] overflow-auto rounded-md border border-line bg-subtle p-3 font-mono text-[12.5px] leading-6">
+            {detailLines.length === 0 ? (
+              <div className="text-ink-3">（空文件或读取失败）</div>
+            ) : (
+              detailLines.map((line, index) => (
+                <div key={index} className="flex gap-3">
+                  <span className="w-8 shrink-0 select-none text-right text-ink-3">{index + 1}</span>
+                  <span className="whitespace-pre-wrap break-all">{line}</span>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </Modal>
+      <Modal
+        open={routeModal}
+        title="新增路由"
+        desc="输入 IPv4 CIDR（如 172.16.20.0/24），将作为服务端默认推送路由。"
+        onClose={() => setRouteModal(false)}
+        footer={
+          <>
+            <Button onClick={() => setRouteModal(false)}>取消</Button>
+            <Button variant="primary" loading={routeBusy} disabled={!routeCidr.trim()} onClick={() => void doCreateRoute()}>
+              添加
+            </Button>
+          </>
+        }
+      >
+        <Field label="路由网段（CIDR）" hint="例如 172.16.20.0/24；网络位将自动归一化">
+          <Input
+            value={routeCidr}
+            onChange={(e) => setRouteCidr(e.target.value)}
+            placeholder="172.16.20.0/24"
+            className="font-mono"
+          />
+        </Field>
+      </Modal>
+      <Modal
+        open={discoverOpen}
+        title="自动发现宿主机路由 / DNS"
+        desc="在宿主机上运行一次性采集容器（自动创建、自动删除），勾选发现的路由网段导入路由表。"
+        width={720}
+        onClose={() => setDiscoverOpen(false)}
+        footer={
+          <>
+            <Button onClick={() => setDiscoverOpen(false)}>取消</Button>
+            <Button
+              variant="primary"
+              loading={busy}
+              disabled={selectedImport.size === 0}
+              onClick={() => void doImportRoutes(Array.from(selectedImport))}
+            >
+              导入选中路由（{selectedImport.size} 条）
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs text-ink-2">在宿主机上运行一次性采集容器（自动创建、自动删除）。</div>
+            <Button
+              size="sm"
+              variant="primary"
+              icon={<Radar size={14} />}
+              loading={probeBusy}
+              onClick={() => void doRunProbe()}
+            >
+              检测网络路由
+            </Button>
+          </div>
+          {probeError && <Banner tone="bad">{probeError}</Banner>}
+          {!probeError && !probe && (
+            <div className="text-sm text-ink-2">
+              尚未采集。点击"检测网络路由"在宿主机上发现业务网段与 DNS；采集容器执行后自动删除。
+            </div>
+          )}
+          {probe && probe.exists && (
+            <>
+              <div className="flex flex-wrap items-center gap-2 text-sm text-ink-2">
+                <Tag tone={probe.fresh ? "ok" : "warn"}>
+                  {probe.fresh ? "采集结果新鲜" : "采集结果较旧"}
+                </Tag>
+                {probe.collected_at && <span>采集时间：{fmtDateTime(probe.collected_at)}</span>}
+                <span>路由 {probe.routes.length} 条 · DNS {probe.dns.length} 个</span>
+              </div>
+              {overlapWarn && (
+                <Banner tone="warn">部分发现网段与现有路由重叠，导入后新签发证书将同时推送两条路由。</Banner>
+              )}
+              <div>
+                <div className="mb-1 text-xs font-medium text-ink-2">发现的路由（CIDR）</div>
+                <div className="max-h-48 space-y-1 overflow-auto rounded-md border border-line bg-subtle px-2.5 py-2">
+                  {probe.routes.length ? (
+                    probe.routes.map((cidr) => {
+                      const analysis = analyzeDiscovered(cidr);
+                      return (
+                        <div key={cidr} className="flex items-center gap-2">
+                          <Checkbox
+                            checked={selectedImport.has(cidr)}
+                            onChange={(v) =>
+                              setSelectedImport((prev) => {
+                                const next = new Set(prev);
+                                if (v) next.add(cidr);
+                                else next.delete(cidr);
+                                return next;
+                              })
+                            }
+                          />
+                          <span className="font-mono text-sm">{cidr}</span>
+                          {analysis.exists && <Tag tone="neutral">已存在</Tag>}
+                          {analysis.overlap && !analysis.exists && <Tag tone="warn">重叠</Tag>}
+                        </div>
+                      );
+                    })
+                  ) : (
+                    <div className="font-mono text-sm text-ink-3">（无）</div>
+                  )}
+                </div>
+              </div>
+              <div>
+                <div className="mb-1 text-xs font-medium text-ink-2">发现的 DNS</div>
+                <div className="max-h-40 overflow-auto rounded-md border border-line bg-subtle px-2.5 py-2 font-mono text-sm">
+                  {probe.dns.length ? probe.dns.join("\n") : "（无）"}
+                </div>
+              </div>
+              <div className="text-xs text-ink-2">
+                导入后新签发证书将默认推送这些网段；默认 DNS 与批准范围请到"网络管理"页填入并保存。
+              </div>
+            </>
+          )}
+          {probe && !probe.exists && (
+            <div className="text-sm text-ink-2">暂无采集结果，点击"检测网络路由"开始首次采集。</div>
+          )}
+        </div>
+      </Modal>
+      <ConfirmDialog
+        open={routeDelete !== null}
+        spec={{
+          title: "删除服务端路由",
+          target: routeDelete ? `${routeDelete.network}/${bitsOfMask(routeDelete.mask)}` : "",
+          impact: [
+            "从服务端默认推送路由表移除该网段。",
+            "已签发证书保持签发时的冻结快照，不受影响；后续新签发证书不再继承该网段。",
+            "不修改宿主机 NAT 规则，如需调整请到网络管理页重新应用。",
+          ],
+          interruption: "无服务中断。",
+          confirmLabel: "删除路由",
+          danger: true,
+        }}
+        onCancel={() => setRouteDelete(null)}
+        onConfirm={() => void doDeleteRoute()}
+        busy={routeBusy}
       />
       <ConfirmDialog
         open={confirmApply}
@@ -425,4 +911,57 @@ export default function ServiceConfig() {
       )}
     </div>
   );
+}
+
+// bitsOfMask converts a dotted-decimal mask back to its prefix length for
+// display; unknown masks fall back to 32 so the CIDR column never renders
+// garbage.
+function bitsOfMask(mask: string): number {
+  const parts = mask.split(".").map((part) => Number(part));
+  if (parts.length !== 4 || parts.some((part) => Number.isNaN(part) || part < 0 || part > 255)) {
+    return 32;
+  }
+  let bits = 0;
+  for (const part of parts) {
+    let value = part;
+    while (value > 0) {
+      bits += value & 1;
+      value >>= 1;
+    }
+  }
+  return bits;
+}
+
+
+// parseCidr splits a dotted-quad CIDR into a normalized network address and
+// prefix length. Host bits are masked off so 172.16.30.5/24 normalizes to
+// 172.16.30.0/24. Returns null for malformed input.
+function parseCidr(cidr: string): { network: string; bits: number } | null {
+  const [net, prefix] = cidr.split("/");
+  const bits = Number(prefix);
+  if (!Number.isInteger(bits) || bits < 0 || bits > 32) return null;
+  const octets = (net ?? "").split(".").map((part) => Number(part));
+  if (octets.length !== 4 || octets.some((n) => Number.isNaN(n) || n < 0 || n > 255)) return null;
+  const value = ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
+  const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0;
+  const networkValue = (value & mask) >>> 0;
+  return {
+    network: `${(networkValue >>> 24) & 255}.${(networkValue >>> 16) & 255}.${(networkValue >>> 8) & 255}.${networkValue & 255}`,
+    bits,
+  };
+}
+
+// overlapsCidr reports whether two CIDRs share any address: one contains the
+// other or their networks intersect under the smaller prefix length.
+function overlapsCidr(a: { network: string; bits: number }, b: { network: string; bits: number }): boolean {
+  const pa = parseCidr(`${a.network}/${a.bits}`);
+  const pb = parseCidr(`${b.network}/${b.bits}`);
+  if (!pa || !pb) return false;
+  const smaller = Math.min(pa.bits, pb.bits);
+  const mask = smaller === 0 ? 0 : (~0 << (32 - smaller)) >>> 0;
+  const toValue = (network: string) => {
+    const octets = network.split(".").map((part) => Number(part));
+    return ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
+  };
+  return ((toValue(pa.network) & mask) >>> 0) === ((toValue(pb.network) & mask) >>> 0);
 }

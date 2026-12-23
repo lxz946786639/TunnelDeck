@@ -9,15 +9,15 @@ import (
 
 // Notification types surfaced by the admin notification center.
 const (
-	NotificationTypeDeviceRequest = "device_request"
-	NotificationTypeAlert         = "alert"
-	NotificationTypeOperation     = "operation"
+	NotificationTypeCertificateRequest = "certificate_request"
+	NotificationTypeAlert              = "alert"
+	NotificationTypeOperation          = "operation"
 )
 
 // The operation states below mirror the TaskCenter "attention" tab and
 // exclude successful and cancelled terminal states.
 // Notification is one derived inbox entry. Notifications are computed live
-// from device_requests, alerts and operations; only the read marker is
+// from certificate_requests, alerts and operations; only the read marker is
 // persisted (notification_reads), keyed by Key.
 type Notification struct {
 	Key       string     `json:"key"`
@@ -33,22 +33,22 @@ type Notification struct {
 
 const notificationDerivedCTE = `
 WITH derived AS (
-	SELECT 'device_request' AS kind, r.id::text AS id,
+	SELECT 'certificate_request' AS kind, r.id::text AS id,
 		'签发申请 · ' || COALESCE(NULLIF(u.display_name, ''), NULLIF(u.username, ''), '用户') AS title,
 		CASE r.kind
-			WHEN 'reissue' THEN '设备重签申请（' || COALESCE(NULLIF(r.device_name, ''), '未命名设备') || '）等待审批'
-			ELSE '新设备申请（' || COALESCE(NULLIF(r.device_name, ''), '未命名设备') || '）等待审批'
+			WHEN 'reissue' THEN '证书重签申请（' || COALESCE(NULLIF(r.certificate_name, ''), '未命名证书') || '）等待审批'
+			ELSE '新证书申请（' || COALESCE(NULLIF(r.certificate_name, ''), '未命名证书') || '）等待审批'
 		END AS summary,
 		'brand' AS severity,
 		r.state,
-		r.device_id AS target_id,
+		r.id AS target_id,
 		r.created_at AS created_at
-	FROM device_requests r
+	FROM certificate_requests r
 	JOIN users u ON u.id = r.user_id
 	WHERE r.state = 'pending'
 	  AND u.deleted_at IS NULL
 	  AND u.deleted_state IS NULL
-	  AND (r.device_id IS NULL OR EXISTS (SELECT 1 FROM devices d WHERE d.id = r.device_id AND d.deleted_at IS NULL))
+	  AND (r.certificate_id IS NULL OR EXISTS (SELECT 1 FROM certificates d WHERE d.id = r.certificate_id AND d.deleted_at IS NULL))
 	UNION ALL
 	SELECT 'alert', a.id::text,
 		CASE

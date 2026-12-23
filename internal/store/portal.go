@@ -13,19 +13,19 @@ import (
 	"ovpn-admin/internal/domain"
 )
 
-// DeviceRequest mirrors one row of the device_requests table.
-type DeviceRequest struct {
-	ID         uuid.UUID  `json:"id"`
-	UserID     uuid.UUID  `json:"user_id"`
-	DeviceID   *uuid.UUID `json:"device_id,omitempty"`
-	Kind       string     `json:"kind"`
-	DeviceName string     `json:"device_name"`
-	Platform   string     `json:"platform"`
-	Reason     string     `json:"reason"`
-	State      string     `json:"state"`
-	ReviewedBy *uuid.UUID `json:"reviewed_by,omitempty"`
-	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
-	CreatedAt  time.Time  `json:"created_at"`
+// CertificateRequest mirrors one row of the certificate_requests table.
+type CertificateRequest struct {
+	ID              uuid.UUID  `json:"id"`
+	UserID          uuid.UUID  `json:"user_id"`
+	CertificateID   *uuid.UUID `json:"certificate_id,omitempty"`
+	Kind            string     `json:"kind"`
+	CertificateName string     `json:"certificate_name"`
+	Platform        string     `json:"platform"`
+	Reason          string     `json:"reason"`
+	State           string     `json:"state"`
+	ReviewedBy      *uuid.UUID `json:"reviewed_by,omitempty"`
+	ReviewedAt      *time.Time `json:"reviewed_at,omitempty"`
+	CreatedAt       time.Time  `json:"created_at"`
 	// VpnUsername is the non-secret VPN login name delivered to the applicant.
 	VpnUsername       string               `json:"vpn_username,omitempty"`
 	ValidityDays      int                  `json:"validity_days,omitempty"`
@@ -50,68 +50,46 @@ type DeviceRequest struct {
 	DisplayState string `json:"display_state,omitempty"`
 }
 
-// CreateDeviceRequest stores a portal-submitted device request.
-func (s *Store) CreateDeviceRequest(ctx context.Context, req DeviceRequest) error {
-	_, err := s.DB.ExecContext(ctx, `
-		INSERT INTO device_requests(id, user_id, device_id, kind, device_name, platform, reason, state,
-			validity_days, fixed_ip, policy, vpn_credential_mode, vpn_password_encrypted,
-			requested_route_cidrs, requested_fixed_ip, coverage_exception_note)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10,$11,$12,$13,$14,$15)`,
-		req.ID, req.UserID, req.DeviceID, req.Kind, req.DeviceName, req.Platform, req.Reason,
-		req.ValidityDays, req.FixedIP, stringPolicy(req.Policy), req.VpnCredentialMode, req.VpnPasswordEncrypted,
-		jsonStringListBytes(req.RequestedRouteCIDRs), jsonStringBytes(req.RequestedFixedIP), jsonStringBytes(req.CoverageExceptionNote))
-	return err
-}
-
-// CreateDeviceWithRequest creates a real pending device and its pending request
-// in one transaction. A request-insert failure rolls the device back, while a
-// successful request makes the device immediately visible in both device lists.
-func (s *Store) CreateDeviceWithRequest(ctx context.Context, device domain.Device, req DeviceRequest) error {
-	if device.ID == uuid.Nil || req.DeviceID != nil && *req.DeviceID != device.ID {
-		return errors.New("device and request identity mismatch")
-	}
+// CreateCertificateRequest stores a portal-submitted certificate request.
+func (s *Store) CreateCertificateRequest(ctx context.Context, req CertificateRequest) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if device.UserID != nil {
-		if _, err := tx.ExecContext(ctx, "SELECT id FROM users WHERE id = $1 FOR UPDATE", *device.UserID); err != nil {
+	if req.Kind == "new_certificate" {
+		var lockedUser uuid.UUID
+		if err := tx.QueryRowContext(ctx, "SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL AND deleted_state IS NULL FOR UPDATE", req.UserID).Scan(&lockedUser); err != nil {
 			return err
 		}
-		var count int
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM devices WHERE user_id = $1 AND deleted_at IS NULL", *device.UserID).Scan(&count); err != nil {
+		var used int
+		query := "SELECT (SELECT COUNT(*) FROM certificates WHERE user_id = $1 AND deleted_at IS NULL AND state IN ('pending','active','expiring')) + (SELECT COUNT(*) FROM certificate_requests WHERE user_id = $1 AND kind = 'new_certificate' AND state = 'pending')"
+		if err := tx.QueryRowContext(ctx, query, req.UserID).Scan(&used); err != nil {
 			return err
 		}
-		limit := s.SystemSettingsValue().DeviceLimitPerUser
-		if count >= limit {
-			return errors.New("device quota exceeded")
+		if used >= s.SystemSettingsValue().CertificateAssetLimitPerUser {
+			return errors.New("certificate quota exceeded")
 		}
 	}
-	if _, err := tx.ExecContext(ctx, "INSERT INTO devices(id, user_id, name, platform, current_cn, state, note, config_ready) VALUES ($1,$2,$3,$4,NULLIF($5,''),$6,$7,$8)", device.ID, device.UserID, device.Name, device.Platform, device.CurrentCN, device.State, device.Note, device.ConfigReady); err != nil {
-		return err
-	}
-	req.DeviceID = &device.ID
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO device_requests(id, user_id, device_id, kind, device_name, platform, reason, state,
-			validity_days, fixed_ip, policy, vpn_credential_mode, vpn_password_encrypted,
-			requested_route_cidrs, requested_fixed_ip, coverage_exception_note)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10,$11,$12,$13,$14,$15)`,
-		req.ID, req.UserID, req.DeviceID, req.Kind, req.DeviceName, req.Platform, req.Reason,
+	query := "INSERT INTO certificate_requests(id, user_id, certificate_id, kind, certificate_name, platform, reason, state, " +
+		"validity_days, fixed_ip, policy, vpn_credential_mode, vpn_password_encrypted, requested_route_cidrs, requested_fixed_ip, coverage_exception_note) " +
+		"VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10,$11,$12,$13,$14,$15)"
+	_, err = tx.ExecContext(ctx, query,
+		req.ID, req.UserID, req.CertificateID, req.Kind, req.CertificateName, req.Platform, req.Reason,
 		req.ValidityDays, req.FixedIP, stringPolicy(req.Policy), req.VpnCredentialMode, req.VpnPasswordEncrypted,
-		jsonStringListBytes(req.RequestedRouteCIDRs), jsonStringBytes(req.RequestedFixedIP), jsonStringBytes(req.CoverageExceptionNote)); err != nil {
+		jsonStringListBytes(req.RequestedRouteCIDRs), jsonStringBytes(req.RequestedFixedIP), jsonStringBytes(req.CoverageExceptionNote))
+	if err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-// UpdateDeviceRequestReview atomically records the review, synchronizes the
-// display metadata of the real pending device created with the request, and
-// marks a rejected never-issued device as rejected. Approved requests leave
-// their active lifecycle to the existing issuance flow.
-func (s *Store) UpdateDeviceRequestReview(ctx context.Context, req DeviceRequest, state string, reviewerID uuid.UUID) error {
+// UpdateCertificateRequestReview records the review and synchronizes metadata for
+// reissue requests that already point to a certificate. New certificate requests
+// do not create a certificate record until their issuance operation runs.
+func (s *Store) UpdateCertificateRequestReview(ctx context.Context, req CertificateRequest, state string, reviewerID uuid.UUID) error {
 	if state != "approved" && state != "rejected" {
-		return errors.New("invalid device request state")
+		return errors.New("invalid certificate request state")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -119,15 +97,15 @@ func (s *Store) UpdateDeviceRequestReview(ctx context.Context, req DeviceRequest
 	}
 	defer tx.Rollback()
 	result, err := tx.ExecContext(ctx, `
-		UPDATE device_requests
+		UPDATE certificate_requests
 		SET state = $2, reviewed_by = $3, reviewed_at = now(),
-			device_name = $4, platform = $5, reason = $6,
+			certificate_name = $4, platform = $5, reason = $6,
 			validity_days = $7, fixed_ip = $8, policy = $9,
 			coverage_exception_note = $10
 		WHERE id = $1 AND state = 'pending'
 			AND user_id IN (SELECT id FROM users WHERE deleted_at IS NULL)
-			AND (device_id IS NULL OR device_id IN (SELECT id FROM devices WHERE deleted_at IS NULL))`,
-		req.ID, state, reviewerID, req.DeviceName, req.Platform, req.Reason,
+			AND (certificate_id IS NULL OR certificate_id IN (SELECT id FROM certificates WHERE deleted_at IS NULL))`,
+		req.ID, state, reviewerID, req.CertificateName, req.Platform, req.Reason,
 		req.ValidityDays, req.FixedIP, stringPolicy(req.Policy), req.CoverageExceptionNote)
 	if err != nil {
 		return err
@@ -135,22 +113,22 @@ func (s *Store) UpdateDeviceRequestReview(ctx context.Context, req DeviceRequest
 	if affected, err := result.RowsAffected(); err == nil && affected == 0 {
 		return sql.ErrNoRows
 	}
-	if req.DeviceID != nil {
+	if req.CertificateID != nil {
 		if _, err := tx.ExecContext(ctx, `
-			UPDATE devices
+			UPDATE certificates
 			SET name = $2, platform = $3
 			WHERE id = $1 AND deleted_at IS NULL`,
-			*req.DeviceID, req.DeviceName, req.Platform); err != nil {
+			*req.CertificateID, req.CertificateName, req.Platform); err != nil {
 			return err
 		}
 	}
-	if state == "rejected" && req.DeviceID != nil {
+	if state == "rejected" && req.CertificateID != nil {
 		var certificateCount int
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM certificates WHERE device_id = $1", *req.DeviceID).Scan(&certificateCount); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM certificate_versions WHERE certificate_id = $1", *req.CertificateID).Scan(&certificateCount); err != nil {
 			return err
 		}
 		if certificateCount == 0 {
-			if _, err := tx.ExecContext(ctx, "UPDATE devices SET state = 'rejected', disabled_at = now(), config_ready = false WHERE id = $1 AND state = 'pending' AND deleted_at IS NULL", *req.DeviceID); err != nil {
+			if _, err := tx.ExecContext(ctx, "UPDATE certificates SET state = 'rejected', disabled_at = now(), config_ready = false WHERE id = $1 AND state = 'pending' AND deleted_at IS NULL", *req.CertificateID); err != nil {
 				return err
 			}
 		}
@@ -158,16 +136,16 @@ func (s *Store) UpdateDeviceRequestReview(ctx context.Context, req DeviceRequest
 	return tx.Commit()
 }
 
-const deviceRequestColumns = `id, user_id, device_id, kind, device_name, platform, reason, state,
+const certificateRequestColumns = `id, user_id, certificate_id, kind, certificate_name, platform, reason, state,
 	reviewed_by, reviewed_at, created_at, validity_days, fixed_ip, policy, vpn_credential_mode,
 	vpn_username, vpn_password_encrypted, credential_delivery_encrypted, password_revealed_at, credential_delivery_ready,
 	requested_route_cidrs, requested_fixed_ip, coverage_exception_note`
 
-func scanDeviceRequest(scanner interface{ Scan(...any) error }) (DeviceRequest, error) {
-	var req DeviceRequest
+func scanCertificateRequest(scanner interface{ Scan(...any) error }) (CertificateRequest, error) {
+	var req CertificateRequest
 	var policyJSON string
 	var requestedRoutes, requestedFixedIP, exceptionNote []byte
-	err := scanner.Scan(&req.ID, &req.UserID, &req.DeviceID, &req.Kind, &req.DeviceName, &req.Platform, &req.Reason, &req.State,
+	err := scanner.Scan(&req.ID, &req.UserID, &req.CertificateID, &req.Kind, &req.CertificateName, &req.Platform, &req.Reason, &req.State,
 		&req.ReviewedBy, &req.ReviewedAt, &req.CreatedAt, &req.ValidityDays, &req.FixedIP, &policyJSON, &req.VpnCredentialMode,
 		&req.VpnUsername, &req.VpnPasswordEncrypted, &req.CredentialDeliveryCipher, &req.PasswordRevealedAt, &req.CredentialDeliveryReady,
 		&requestedRoutes, &requestedFixedIP, &exceptionNote)
@@ -182,13 +160,13 @@ func scanDeviceRequest(scanner interface{ Scan(...any) error }) (DeviceRequest, 
 	return req, err
 }
 
-// ListDeviceRequests returns requests, newest first. A nil userID lists all
+// ListCertificateRequests returns requests, newest first. A nil userID lists all
 // requests for the administrator console.
-func (s *Store) ListDeviceRequests(ctx context.Context, userID *uuid.UUID, limit int) ([]DeviceRequest, error) {
+func (s *Store) ListCertificateRequests(ctx context.Context, userID *uuid.UUID, limit int) ([]CertificateRequest, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	query := "SELECT " + deviceRequestColumns + " FROM device_requests WHERE user_id IN (SELECT id FROM users WHERE deleted_at IS NULL AND deleted_state IS NULL) AND (device_id IS NULL OR device_id IN (SELECT id FROM devices WHERE deleted_at IS NULL))"
+	query := "SELECT " + certificateRequestColumns + " FROM certificate_requests WHERE user_id IN (SELECT id FROM users WHERE deleted_at IS NULL AND deleted_state IS NULL) AND (certificate_id IS NULL OR certificate_id IN (SELECT id FROM certificates WHERE deleted_at IS NULL))"
 	args := make([]any, 0, 2)
 	if userID != nil {
 		query += " AND user_id = $1"
@@ -201,9 +179,9 @@ func (s *Store) ListDeviceRequests(ctx context.Context, userID *uuid.UUID, limit
 		return nil, err
 	}
 	defer rows.Close()
-	result := make([]DeviceRequest, 0)
+	result := make([]CertificateRequest, 0)
 	for rows.Next() {
-		req, err := scanDeviceRequest(rows)
+		req, err := scanCertificateRequest(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -212,12 +190,12 @@ func (s *Store) ListDeviceRequests(ctx context.Context, userID *uuid.UUID, limit
 	return result, rows.Err()
 }
 
-// UpdateDeviceRequestState changes only a pending request to approved/rejected.
-func (s *Store) UpdateDeviceRequestState(ctx context.Context, id uuid.UUID, state string, reviewerID uuid.UUID) error {
+// UpdateCertificateRequestState changes only a pending request to approved/rejected.
+func (s *Store) UpdateCertificateRequestState(ctx context.Context, id uuid.UUID, state string, reviewerID uuid.UUID) error {
 	if state != "approved" && state != "rejected" {
-		return errors.New("invalid device request state")
+		return errors.New("invalid certificate request state")
 	}
-	result, err := s.DB.ExecContext(ctx, `UPDATE device_requests SET state = $2, reviewed_by = $3, reviewed_at = now() WHERE id = $1 AND state = 'pending'`, id, state, reviewerID)
+	result, err := s.DB.ExecContext(ctx, `UPDATE certificate_requests SET state = $2, reviewed_by = $3, reviewed_at = now() WHERE id = $1 AND state = 'pending'`, id, state, reviewerID)
 	if err != nil {
 		return err
 	}
@@ -227,20 +205,20 @@ func (s *Store) UpdateDeviceRequestState(ctx context.Context, id uuid.UUID, stat
 	return nil
 }
 
-// ReviewDeviceRequest stores the administrator-approved final configuration.
+// ReviewCertificateRequest stores the administrator-approved final configuration.
 // Password fields and the applicant's original requirements are immutable.
-func (s *Store) ReviewDeviceRequest(ctx context.Context, req DeviceRequest, state string, reviewerID uuid.UUID) error {
+func (s *Store) ReviewCertificateRequest(ctx context.Context, req CertificateRequest, state string, reviewerID uuid.UUID) error {
 	if state != "approved" && state != "rejected" {
-		return errors.New("invalid device request state")
+		return errors.New("invalid certificate request state")
 	}
 	result, err := s.DB.ExecContext(ctx, `
-		UPDATE device_requests
+		UPDATE certificate_requests
 		SET state = $2, reviewed_by = $3, reviewed_at = now(),
-			device_name = $4, platform = $5, reason = $6,
+			certificate_name = $4, platform = $5, reason = $6,
 			validity_days = $7, fixed_ip = $8, policy = $9,
 			coverage_exception_note = $10
 		WHERE id = $1 AND state = 'pending'`,
-		req.ID, state, reviewerID, req.DeviceName, req.Platform, req.Reason,
+		req.ID, state, reviewerID, req.CertificateName, req.Platform, req.Reason,
 		req.ValidityDays, req.FixedIP, stringPolicy(req.Policy), req.CoverageExceptionNote)
 	if err != nil {
 		return err
@@ -251,17 +229,17 @@ func (s *Store) ReviewDeviceRequest(ctx context.Context, req DeviceRequest, stat
 	return nil
 }
 
-// ListUserSessions returns sessions for devices owned by a user.
+// ListUserSessions returns sessions for certificates owned by a user.
 func (s *Store) ListUserSessions(ctx context.Context, userID uuid.UUID, limit int) ([]VPNSession, error) {
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT s.id, s.device_id, s.certificate_id, s.server_epoch, s.connection_id, s.common_name,
+		SELECT s.id, s.certificate_id, s.certificate_version_id, s.server_epoch, s.connection_id, s.common_name,
 		       COALESCE(s.source_ip::text, ''), COALESCE(s.vpn_ip::text, ''), s.started_at, s.ended_at, s.last_sampled_at,
 		       s.bytes_in, s.bytes_out, COALESCE(s.end_reason, ''), s.source, s.confidence
 		FROM vpn_sessions s
-		JOIN devices d ON d.id = s.device_id
+		JOIN certificates d ON d.id = s.certificate_id
 		WHERE d.user_id = $1 AND d.deleted_at IS NULL
 		ORDER BY COALESCE(s.started_at, s.last_sampled_at) DESC, s.id DESC LIMIT $2`, userID, limit)
 	if err != nil {
@@ -271,9 +249,10 @@ func (s *Store) ListUserSessions(ctx context.Context, userID uuid.UUID, limit in
 	return s.scanSessions(rows)
 }
 
-// RenameOwnedDevice updates only the display name of an owned device.
-func (s *Store) RenameOwnedDevice(ctx context.Context, userID, deviceID uuid.UUID, name string) error {
-	result, err := s.DB.ExecContext(ctx, `UPDATE devices SET name = $3 WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, deviceID, userID, name)
+// UpdateOwnedCertificateAsset updates the user-facing name and optional usage
+// note without changing the issued certificate or access policy.
+func (s *Store) UpdateOwnedCertificateAsset(ctx context.Context, userID, certificateID uuid.UUID, name, description string) error {
+	result, err := s.DB.ExecContext(ctx, `UPDATE certificates SET name = $3, device_description = $4 WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, certificateID, userID, name, description)
 	if err != nil {
 		return err
 	}
@@ -287,73 +266,73 @@ func (s *Store) RenameOwnedDevice(ctx context.Context, userID, deviceID uuid.UUI
 	return nil
 }
 
-// FindOwnedDevice returns a device only when it belongs to the user.
-func (s *Store) FindOwnedDevice(ctx context.Context, userID, deviceID uuid.UUID) (domain.Device, error) {
-	var d domain.Device
+// FindOwnedCertificateAsset returns a certificate only when it belongs to the user.
+func (s *Store) FindOwnedCertificateAsset(ctx context.Context, userID, certificateID uuid.UUID) (domain.CertificateAsset, error) {
+	var d domain.CertificateAsset
 	var state string
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT id, user_id, name, platform, COALESCE(current_cn,''), state, note, config_ready, last_seen_at, created_at, active_routing_policy_revision_id
-		FROM devices WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, deviceID, userID).
-		Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.CurrentCN, &state, &d.Note, &d.ConfigReady, &d.LastSeenAt, &d.CreatedAt, &d.PolicyRevision)
+		SELECT id, user_id, name, platform, COALESCE(current_cn,''), state, device_description, note, config_ready, last_seen_at, created_at, active_routing_policy_revision_id
+		FROM certificates WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, certificateID, userID).
+		Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.CurrentCN, &state, &d.DeviceDescription, &d.Note, &d.ConfigReady, &d.LastSeenAt, &d.CreatedAt, &d.PolicyRevision)
 	if err != nil {
-		return domain.Device{}, err
+		return domain.CertificateAsset{}, err
 	}
-	d.State = domain.DeviceState(state)
+	d.State = domain.CertificateAssetState(state)
 	if err := s.attachLatestCertificateBrief(ctx, &d); err != nil {
-		return domain.Device{}, err
+		return domain.CertificateAsset{}, err
 	}
 	return d, nil
 }
 
-// ListDeviceCertStatuses derives the portal certificate status for every device
+// ListCertificateAssetCertStatuses derives the portal certificate status for every certificate
 // in one query batch. It reuses the latest-certificate projection already
-// attached to each device row and queries live operations plus the latest
-// issuance task state for devices that still need the "issuing" or
+// attached to each certificate row and queries live operations plus the latest
+// issuance task state for certificates that still need the "issuing" or
 // "issue failed" determination.
-func (s *Store) ListDeviceCertStatuses(ctx context.Context, devices []domain.Device) (map[uuid.UUID]domain.DevicePortalStatus, error) {
-	result := make(map[uuid.UUID]domain.DevicePortalStatus, len(devices))
-	for _, device := range devices {
-		ops, err := s.ListActiveDeviceOperations(ctx, device.ID, 50)
+func (s *Store) ListCertificateAssetCertStatuses(ctx context.Context, certificates []domain.CertificateAsset) (map[uuid.UUID]domain.CertificatePortalStatus, error) {
+	result := make(map[uuid.UUID]domain.CertificatePortalStatus, len(certificates))
+	for _, certificate := range certificates {
+		ops, err := s.ListActiveCertificateAssetOperations(ctx, certificate.ID, 50)
 		if err != nil {
 			return nil, err
 		}
-		issueState, err := s.LatestDeviceIssueOperationState(ctx, device.ID)
+		issueState, err := s.LatestCertificateAssetIssueOperationState(ctx, certificate.ID)
 		if err != nil {
 			return nil, err
 		}
-		result[device.ID] = DeriveDeviceCertStatus(device, ops, issueState)
+		result[certificate.ID] = DeriveCertificateAssetCertStatus(certificate, ops, issueState)
 	}
 	return result, nil
 }
 
-// FindDeviceRequest returns one device request by id, including the encrypted
+// FindCertificateRequest returns one certificate request by id, including the encrypted
 // credential columns needed by the approval and reveal flows.
-func (s *Store) FindDeviceRequest(ctx context.Context, id uuid.UUID) (DeviceRequest, error) {
-	return scanDeviceRequest(s.DB.QueryRowContext(ctx, `SELECT `+deviceRequestColumns+` FROM device_requests WHERE id = $1`, id))
+func (s *Store) FindCertificateRequest(ctx context.Context, id uuid.UUID) (CertificateRequest, error) {
+	return scanCertificateRequest(s.DB.QueryRowContext(ctx, `SELECT `+certificateRequestColumns+` FROM certificate_requests WHERE id = $1`, id))
 }
 
-// FindPendingRevealRequest returns the approved request for a device whose
+// FindPendingRevealRequest returns the approved request for a certificate whose
 // one-time password has not been delivered yet.
-func (s *Store) FindPendingRevealRequest(ctx context.Context, deviceID uuid.UUID) (DeviceRequest, error) {
-	return scanDeviceRequest(s.DB.QueryRowContext(ctx, `
-		SELECT `+deviceRequestColumns+`
-		FROM device_requests
-		WHERE device_id = $1 AND state = 'approved'
+func (s *Store) FindPendingRevealRequest(ctx context.Context, certificateID uuid.UUID) (CertificateRequest, error) {
+	return scanCertificateRequest(s.DB.QueryRowContext(ctx, `
+		SELECT `+certificateRequestColumns+`
+		FROM certificate_requests
+		WHERE certificate_id = $1 AND state = 'approved'
 		  AND password_revealed_at IS NULL AND vpn_username = ''
-		ORDER BY reviewed_at DESC LIMIT 1`, deviceID))
+		ORDER BY reviewed_at DESC LIMIT 1`, certificateID))
 }
 
-// SetRequestDeviceID links an approved request to the device created or
+// SetRequestCertificateID links an approved request to the certificate created or
 // selected for it during auto-issuance.
-func (s *Store) SetRequestDeviceID(ctx context.Context, id, deviceID uuid.UUID) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE device_requests SET device_id = $2 WHERE id = $1`, id, deviceID)
+func (s *Store) SetRequestCertificateID(ctx context.Context, id, certificateID uuid.UUID) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE certificate_requests SET certificate_id = $2 WHERE id = $1`, id, certificateID)
 	return err
 }
 
 // SetRequestVpnCredential stores the encrypted one-time delivery payload.
 func (s *Store) SetRequestVpnCredential(ctx context.Context, id uuid.UUID, username, passwordCipher string) error {
 	_, err := s.DB.ExecContext(ctx, `
-		UPDATE device_requests
+		UPDATE certificate_requests
 		SET vpn_username = $2, credential_delivery_encrypted = $3,
 			credential_delivery_ready = true, password_revealed_at = NULL
 		WHERE id = $1`, id, username, passwordCipher)
@@ -363,7 +342,7 @@ func (s *Store) SetRequestVpnCredential(ctx context.Context, id uuid.UUID, usern
 // SetRequestVpnCredentialUsername updates only the username when the password
 // ciphertext is already stored on the request.
 func (s *Store) SetRequestVpnCredentialUsername(ctx context.Context, id uuid.UUID, username string) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE device_requests SET vpn_username = $2 WHERE id = $1`, id, username)
+	_, err := s.DB.ExecContext(ctx, `UPDATE certificate_requests SET vpn_username = $2 WHERE id = $1`, id, username)
 	return err
 }
 
@@ -378,7 +357,7 @@ func (s *Store) RevealRequestPassword(ctx context.Context, id uuid.UUID) (string
 	var ciphertext string
 	err = tx.QueryRowContext(ctx, `
 		SELECT credential_delivery_encrypted
-		FROM device_requests
+		FROM certificate_requests
 		WHERE id = $1 AND credential_delivery_ready = true
 		  AND password_revealed_at IS NULL AND credential_delivery_encrypted <> ''
 		FOR UPDATE`, id).Scan(&ciphertext)
@@ -386,7 +365,7 @@ func (s *Store) RevealRequestPassword(ctx context.Context, id uuid.UUID) (string
 		return "", err
 	}
 	if _, err := tx.ExecContext(ctx, `
-		UPDATE device_requests
+		UPDATE certificate_requests
 		SET password_revealed_at = now(), credential_delivery_encrypted = '',
 			credential_delivery_ready = false
 		WHERE id = $1`, id); err != nil {
@@ -421,12 +400,12 @@ func (s *Store) FindOperationsByIdempotencyKeys(ctx context.Context, keys []stri
 	return result, rows.Err()
 }
 
-// FindLatestDeviceRequestIssueOperationStates returns the state of the newest
+// FindLatestCertificateRequestIssueOperationStates returns the state of the newest
 // certificate_issue operation linked to each request through its frozen input
 // (input->>'request_id'), keyed by the request id as a string. The approval-
-// time auto issuance and a manual re-issue from the device list both link the
+// time auto issuance and a manual re-issue from the certificate list both link the
 // same way, so the result is the newest issuance task for the request.
-func (s *Store) FindLatestDeviceRequestIssueOperationStates(ctx context.Context, requestIDs []uuid.UUID) (map[string]string, error) {
+func (s *Store) FindLatestCertificateRequestIssueOperationStates(ctx context.Context, requestIDs []uuid.UUID) (map[string]string, error) {
 	result := make(map[string]string, len(requestIDs))
 	if len(requestIDs) == 0 {
 		return result, nil
@@ -455,14 +434,14 @@ func (s *Store) FindLatestDeviceRequestIssueOperationStates(ctx context.Context,
 	return result, rows.Err()
 }
 
-// ListDeviceRequestAuditEvents returns every audit event recorded for one
-// device request, oldest first. The caller must have verified ownership.
-func (s *Store) ListDeviceRequestAuditEvents(ctx context.Context, requestID uuid.UUID) ([]AuditEvent, error) {
+// ListCertificateRequestAuditEvents returns every audit event recorded for one
+// certificate request, oldest first. The caller must have verified ownership.
+func (s *Store) ListCertificateRequestAuditEvents(ctx context.Context, requestID uuid.UUID) ([]AuditEvent, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT e.id, e.actor_id, COALESCE(u.username, ''), e.action, e.target_type, e.target_id,
 		       e.request_id, e.source, e.result, e.diff, e.created_at
 		FROM audit_events e LEFT JOIN users u ON u.id = e.actor_id
-		WHERE e.target_type = 'device_request' AND e.target_id = $1
+		WHERE e.target_type = 'certificate_request' AND e.target_id = $1
 		ORDER BY e.created_at ASC, e.id ASC`, requestID)
 	if err != nil {
 		return nil, err
@@ -483,11 +462,11 @@ func (s *Store) ListDeviceRequestAuditEvents(ctx context.Context, requestID uuid
 	return result, rows.Err()
 }
 
-// ListDeviceRequestOperations returns every operation created for a device
+// ListCertificateRequestOperations returns every operation created for a certificate
 // request (the issuance task links the request id inside its input payload;
 // operations.request_id only carries the HTTP request id). Steps are included
 // so the portal can render the full processing timeline.
-func (s *Store) ListDeviceRequestOperations(ctx context.Context, requestID uuid.UUID) ([]domain.Operation, error) {
+func (s *Store) ListCertificateRequestOperations(ctx context.Context, requestID uuid.UUID) ([]domain.Operation, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id FROM operations
 		WHERE input->>'request_id' = $1::text

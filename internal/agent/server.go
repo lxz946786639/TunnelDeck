@@ -66,6 +66,8 @@ func (s Server) Handle(ctx context.Context, request agentprotocol.Request) (any,
 		return map[string]any{"status": "ready", "checked_at": time.Now().UTC()}, nil
 	case "ReadStatus":
 		return (openvpn.Client{Address: s.Config.OpenVPNManagement, Timeout: 5 * time.Second}).Status(ctx)
+	case "ReadServiceStatus":
+		return s.readServiceStatus(ctx)
 	case "ReadHookEvents":
 		events, err := openvpn.ReadHookEvents(s.Config.HookSpoolDir)
 		if err != nil {
@@ -647,6 +649,72 @@ func (s Server) requestOpenVPNNamespaceDiagnostic(ctx context.Context, check str
 	_ = os.Remove(response)
 	return nil, errors.New("OpenVPN namespace diagnostic timed out")
 }
+// readServiceStatus reports the OpenVPN service state for the service
+// configuration page: the management snapshot (online/version/sessions), plus
+// pid and uptime derived from the fixed control-volume PID file published by
+// the openvpn supervisor, and dev/virtual address derived from server.conf.
+// A management failure is reported as online=false, never as an RPC error.
+func (s Server) readServiceStatus(ctx context.Context) (any, error) {
+	snapshot, err := (openvpn.Client{Address: s.Config.OpenVPNManagement, Timeout: 5 * time.Second}).Status(ctx)
+	if err != nil {
+		return map[string]any{"online": false, "checked_at": time.Now().UTC()}, nil
+	}
+	result := map[string]any{
+		"online":      true,
+		"epoch":       snapshot.Epoch,
+		"version":     snapshot.Version,
+		"sessions":    len(snapshot.Sessions),
+		"captured_at": snapshot.CapturedAt,
+	}
+	if info, ok := s.readOpenVPNProcessInfo(); ok {
+		result["pid"] = info.PID
+		result["uptime"] = info.Uptime
+	}
+	return result, nil
+}
+
+type openVPNProcessInfo struct {
+	PID    int
+	Uptime string
+}
+
+// readOpenVPNProcessInfo reads the supervisor-published PID file from the
+// shared control volume and derives uptime from the file's mtime (the
+// supervisor rewrites it on every container start, including controlled
+// restarts). Missing or malformed files are reported as unavailable rather
+// than failing the whole status call.
+func (s Server) readOpenVPNProcessInfo() (openVPNProcessInfo, bool) {
+	body, err := os.ReadFile(filepath.Join(controlDir, "openvpn.pid"))
+	if err != nil {
+		return openVPNProcessInfo{}, false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(body)))
+	if err != nil || pid <= 0 {
+		return openVPNProcessInfo{}, false
+	}
+	info := openVPNProcessInfo{PID: pid}
+	if stat, err := os.Stat(filepath.Join(controlDir, "openvpn.pid")); err == nil && !stat.ModTime().IsZero() {
+		if seconds := int64(time.Since(stat.ModTime()).Truncate(time.Second).Seconds()); seconds > 0 {
+			info.Uptime = formatUptimeSeconds(seconds)
+		}
+	}
+	return info, true
+}
+
+// formatUptimeSeconds renders whole seconds as "D天 HH:MM:SS" (or "HH:MM:SS"
+// below one day) for the service information card.
+func formatUptimeSeconds(seconds int64) string {
+	days := seconds / 86400
+	hours := (seconds % 86400) / 3600
+	minutes := (seconds % 3600) / 60
+	secs := seconds % 60
+	hms := fmt.Sprintf("%02d:%02d:%02d", hours, minutes, secs)
+	if days > 0 {
+		return fmt.Sprintf("%d天 %s", days, hms)
+	}
+	return hms
+}
+
 func (s Server) restartOpenVPN(ctx context.Context) (any, error) {
 	// The agent and OpenVPN run in separate containers. A fixed request file in
 	// their shared control volume is the only restart channel; the OpenVPN

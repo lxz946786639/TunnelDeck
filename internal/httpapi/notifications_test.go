@@ -50,7 +50,7 @@ func TestNotificationsMarkReadRejectsMissingKey(t *testing.T) {
 
 func TestNotificationsMarkReadRejectsUnknownKey(t *testing.T) {
 	s := newTestServer(t)
-	for _, key := range []string{"bogus:123", "device_request:not-a-uuid", "alert:", "operation:xyz"} {
+	for _, key := range []string{"bogus:123", "certificate_request:not-a-uuid", "alert:", "operation:xyz"} {
 		rec := callHandler(t, s, s.notificationsMarkRead, http.MethodPost, "/api/v1/notifications/read", `{"key":"`+key+`"}`)
 		if rec.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400 for key %q, got %d: %s", key, rec.Code, rec.Body.String())

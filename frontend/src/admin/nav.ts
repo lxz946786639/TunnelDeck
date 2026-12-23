@@ -34,12 +34,12 @@ export const adminNav: NavItem[] = [
     scope: ['账号列表、筛选、排序与分页', '新建账号（长期 / 临时，临时默认 7 天）', '停用 / 到期的逐项后台任务与核验', '恢复账号与证书重新签发', '重置密码（不展示初始密码）'],
   },
   {
-    path: '/admin/devices',
-    label: '设备与证书',
+    path: '/admin/certificates',
+    label: '证书管理',
     icon: MonitorSmartphone,
     group: '账号与接入',
-    desc: '用户设备、OpenVPN 客户端证书、固定 IP 与旧平台只读盘点',
-    scope: ['设备列表（设备名、证书 CN、序列号分列）', '签发 / 重签 / 吊销与 CRL 发布任务', '新增设备与重签申请审批', '固定 IP 分配（地址池待核实）', '旧平台证书与固定 IP 只读盘点 / 废止清单'],
+    desc: '用户证书、OpenVPN 客户端证书、固定 IP 与旧平台只读盘点',
+    scope: ['证书列表（证书名、证书 CN、序列号分列）', '签发 / 重签 / 吊销与 CRL 发布任务', '新增证书与重签申请审批', '固定 IP 分配（地址池待核实）', '旧平台证书与固定 IP 只读盘点 / 废止清单'],
   },
   {
     path: '/admin/connections',
@@ -102,8 +102,8 @@ export const adminNav: NavItem[] = [
     label: '回收站',
     icon: Trash2,
     group: '运维',
-    desc: '恢复或永久清除已删除的用户与设备',
-    scope: ['查看用户和设备删除记录', '恢复账号与设备资料', '永久删除业务数据并保留匿名化证书历史'],
+    desc: '恢复或永久清除已删除的用户与证书',
+    scope: ['查看用户和证书删除记录', '恢复账号与证书资料', '永久删除业务数据并保留匿名化证书历史'],
   },
   {
     path: '/admin/system',

@@ -25,7 +25,7 @@ func (s *Server) trash(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) trashAction(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/trash/"), "/"), "/")
-	if len(parts) < 2 || len(parts) > 3 || (parts[0] != "user" && parts[0] != "device") {
+	if len(parts) < 2 || len(parts) > 3 || (parts[0] != "user" && parts[0] != "certificate") {
 		writeError(w, r, http.StatusBadRequest, "INVALID_TRASH_TARGET", "回收站对象无效", nil)
 		return
 	}
@@ -103,13 +103,13 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, target domai
 		writeError(w, r, http.StatusConflict, "USER_DELETE_PENDING", "用户删除任务正在执行", nil)
 		return
 	}
-	deviceIDs, err := s.Store.ListUserDeviceIDs(r.Context(), target.ID)
+	certificateIDs, err := s.Store.ListUserCertificateIDs(r.Context(), target.ID)
 	if err != nil {
-		writeError(w, r, http.StatusInternalServerError, "USER_DEVICE_LIST_FAILED", "用户设备读取失败", nil)
+		writeError(w, r, http.StatusInternalServerError, "USER_CERTIFICATE_LIST_FAILED", "用户证书读取失败", nil)
 		return
 	}
-	for _, deviceID := range deviceIDs {
-		if !s.verifyDeviceDeleteQueueable(w, r, deviceID) {
+	for _, certificateID := range certificateIDs {
+		if !s.verifyCertificateAssetDeleteQueueable(w, r, certificateID) {
 			return
 		}
 	}
@@ -122,6 +122,6 @@ func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, target domai
 		writeError(w, r, http.StatusConflict, "OPERATION_CREATE_FAILED", "用户删除任务创建失败", nil)
 		return
 	}
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "user.delete_requested", "user", &target.ID, op.RequestID, "api", "accepted", map[string]any{"username": target.Username, "devices": len(deviceIDs)})
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "user.delete_requested", "user", &target.ID, op.RequestID, "api", "accepted", map[string]any{"username": target.Username, "certificates": len(certificateIDs)})
 	writeJSON(w, http.StatusAccepted, map[string]any{"operation_id": op.ID, "operation": op})
 }

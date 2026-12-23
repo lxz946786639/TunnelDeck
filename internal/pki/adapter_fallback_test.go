@@ -24,7 +24,7 @@ func TestRealEasyRSA325SerialFallback(t *testing.T) {
 	if err := os.MkdirAll(privateDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	cn := "fallback-test-device"
+	cn := "fallback-test-certificate"
 	certPath := filepath.Join(issuedDir, cn+".crt")
 	keyPath := filepath.Join(privateDir, cn+".key")
 
@@ -40,7 +40,7 @@ func TestRealEasyRSA325SerialFallback(t *testing.T) {
 		t.Fatalf("openssl req failed: %v\n%s", err, out)
 	}
 
-	output := "Certificate created at:\n* " + certPath + "\n" + cn + " created\n"
+	output := "CertificateVersion created at:\n* " + certPath + "\n" + cn + " created\n"
 
 	serial, fingerprint, ok := parseSerialFingerprint(output, cn, pkiDir)
 	if !ok {

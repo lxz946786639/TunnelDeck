@@ -218,17 +218,22 @@ export const normalize = (list: string[]) => {
   });
 };
 
-/** 由服务端网络默认值推导签发继承快照。 */
-export function defaultsFrom(defaults: ApiNetworkDefaults | null): Defaults {
+/** 由服务端网络默认值与权威路由表推导签发继承快照。route_cidrs 已退役，
+ * 默认推送路由来自 server_routes 表（传入的 routeCidrs）。 */
+export function defaultsFrom(
+  defaults: ApiNetworkDefaults | null,
+  routeCidrs?: string[],
+): Defaults {
   if (!defaults) return null;
-  const routeCidrs = Array.isArray(defaults.route_cidrs) ? defaults.route_cidrs : [];
+  const routes = routeCidrs ?? [];
   const dnsServers = Array.isArray(defaults.dns_servers) ? defaults.dns_servers : [];
   return {
     mode: defaults.mode === "split_tunnel" ? "split_tunnel" : "full_tunnel",
-    routes: defaults.mode === "split_tunnel" ? [...routeCidrs] : [],
+    routes: defaults.mode === "split_tunnel" ? [...routes] : [],
     dns: [...dnsServers],
   };
 }
+
 export function resolve(d: PolicyDraft, defaults: Defaults): Resolved | null {
   if ((d.mode === "inherit" || d.dnsMode === "inherit") && !defaults) return null;
   const mode = d.mode === "inherit" ? defaults!.mode : d.mode;
@@ -329,7 +334,7 @@ export function precheck(d: PolicyDraft, p: Resolved | null, ctx: Ctx): Check[] 
   return list;
 }
 
-type Session = { deviceId: string; startedAt: string; endedAt: string | null };
+type Session = { certificateId: string; startedAt: string; endedAt: string | null };
 type Holder = {
   unissued?: boolean;
   configReady?: boolean;
@@ -348,11 +353,11 @@ export function policyState(d: Holder, sessions: Session[], stale: boolean): { l
   if (d.certStatus === "revoked") return { label: "配置已清理", tone: "neutral" };
   const p = applied(d);
   if (!p) return { label: "策略未就绪", tone: "warn" };
-  const live = sessions.filter((c) => c.deviceId === d.id && !c.endedAt);
+  const live = sessions.filter((c) => c.certificateId === d.id && !c.endedAt);
   if (stale && live.length) return { label: "会话状态未知", tone: "unk" };
   if (p.appliedAt && live.some((c) => c.startedAt < p.appliedAt!))
     return { label: "已应用，待重连", tone: "warn" };
-  if (!live.length && p.appliedAt && !sessions.some((c) => c.deviceId === d.id && c.startedAt >= p.appliedAt!))
+  if (!live.length && p.appliedAt && !sessions.some((c) => c.certificateId === d.id && c.startedAt >= p.appliedAt!))
     return { label: "配置已就绪，下次连接生效", tone: "neutral" };
   return { label: "已应用", tone: "ok" };
 }

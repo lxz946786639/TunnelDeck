@@ -1,0 +1,247 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ToastProvider } from "../../ds/overlay";
+import type { ApiHostProbeResult, ApiServerRoute } from "../../api/types";
+import ServiceConfig from "./ServiceConfig";
+
+const mocks = vi.hoisted(() => ({
+  getServiceStatus: vi.fn(),
+  getServerConfigDetail: vi.fn(),
+  listServerRoutes: vi.fn(),
+  createServerRoute: vi.fn(),
+  importServerRoutes: vi.fn(),
+  deleteServerRoute: vi.fn(),
+  discoverNetwork: vi.fn(),
+  runNetworkDiscover: vi.fn(),
+  listServerConfigRevisions: vi.fn(),
+  previewServerConfig: vi.fn(),
+  applyServerConfig: vi.fn(),
+  rollbackServerConfig: vi.fn(),
+  getServerConfigDefaults: vi.fn(),
+  refresh: vi.fn(),
+}));
+
+vi.mock("../../api/admin", () => ({
+  getServiceStatus: mocks.getServiceStatus,
+  getServerConfigDetail: mocks.getServerConfigDetail,
+  listServerRoutes: mocks.listServerRoutes,
+  createServerRoute: mocks.createServerRoute,
+  importServerRoutes: mocks.importServerRoutes,
+  deleteServerRoute: mocks.deleteServerRoute,
+  discoverNetwork: mocks.discoverNetwork,
+  runNetworkDiscover: mocks.runNetworkDiscover,
+  listServerConfigRevisions: mocks.listServerConfigRevisions,
+  getServerConfigDefaults: mocks.getServerConfigDefaults,
+  previewServerConfig: mocks.previewServerConfig,
+  applyServerConfig: mocks.applyServerConfig,
+  rollbackServerConfig: mocks.rollbackServerConfig,
+}));
+
+vi.mock("../../state/ops", () => ({
+  useOps: () => ({ refresh: mocks.refresh }),
+  useRefreshOnOpsComplete: (cb: () => void) => {
+    void cb;
+  },
+}));
+
+const routeFixture = {
+  id: "11111111-1111-1111-1111-111111111111",
+  network: "172.16.20.0",
+  mask: "255.255.255.0",
+  created_at: "2026-12-15T14:59:34Z",
+  updated_at: "2026-12-15T14:59:34Z",
+};
+
+function setup(
+  overrides: {
+    probe?: ApiHostProbeResult;
+    routes?: ApiServerRoute[];
+  } = {},
+) {
+  mocks.getServiceStatus.mockResolvedValue({
+    online: true,
+    version: "OpenVPN 2.6.14",
+    sessions: 2,
+    pid: 255453,
+    uptime: "22小时43分钟",
+    device: "tun1",
+    virtual_address: "10.8.0.0/255.255.255.0",
+    checked_at: "2026-12-23T00:00:00Z",
+  });
+  mocks.getServerConfigDetail.mockResolvedValue({
+    lines: ["# 基础配置项", "port 1194", "proto tcp"],
+    total: 3,
+  });
+  mocks.listServerRoutes.mockResolvedValue({
+    routes: overrides.routes ?? [routeFixture],
+  });
+  mocks.createServerRoute.mockResolvedValue({ route: routeFixture });
+  mocks.importServerRoutes.mockResolvedValue({ imported: [routeFixture], count: 1 });
+  mocks.deleteServerRoute.mockResolvedValue({ deleted: true, id: routeFixture.id });
+  mocks.discoverNetwork.mockResolvedValue({
+    probe: overrides.probe ?? {
+      exists: true,
+      routes: ["172.16.20.0/24"],
+      dns: ["114.114.114.114"],
+      collected_at: "2026-12-15T14:59:34Z",
+      fresh: true,
+    },
+  });
+  mocks.runNetworkDiscover.mockResolvedValue({
+    probe: {
+      exists: true,
+      routes: ["172.16.20.0/24"],
+      dns: ["114.114.114.114"],
+      collected_at: "2026-12-23T00:00:00Z",
+      fresh: true,
+    },
+  });
+  mocks.listServerConfigRevisions.mockResolvedValue({
+    items: [
+      {
+        id: "22222222-2222-2222-2222-222222222222",
+        version: 2,
+        state: "applied",
+        values: { protocol: "tcp", port: 1194 },
+        created_at: "2026-12-22T09:53:00Z",
+        applied_at: "2026-12-22T09:53:00Z",
+      },
+    ],
+  });
+  mocks.previewServerConfig.mockResolvedValue({ revision_id: "33333333-3333-3333-3333-333333333333" });
+  mocks.applyServerConfig.mockResolvedValue({ operation_id: "op-1" });
+  mocks.rollbackServerConfig.mockResolvedValue({ operation_id: "op-2" });
+  mocks.getServerConfigDefaults.mockResolvedValue({ values: {} });
+  render(
+    <ToastProvider>
+      <ServiceConfig />
+    </ToastProvider>,
+  );
+}
+
+describe("ServiceConfig page", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("renders the service information card from /server/status", async () => {
+    setup();
+    expect(await screen.findByText("服务信息")).toBeInTheDocument();
+    expect(await screen.findByText("在线")).toBeInTheDocument();
+    expect(screen.getByText("255453")).toBeInTheDocument();
+    expect(screen.getByText("tun1")).toBeInTheDocument();
+    expect(screen.getByText("1194/tcp")).toBeInTheDocument();
+    expect(screen.getByText("22小时43分钟")).toBeInTheDocument();
+    expect(screen.getByText("10.8.0.0/255.255.255.0")).toBeInTheDocument();
+  });
+
+  it("renders the route table and opens the create-route modal", async () => {
+    setup();
+    expect(await screen.findByText("路由信息")).toBeInTheDocument();
+    expect(screen.getByText("172.16.20.0")).toBeInTheDocument();
+    expect(screen.getByText("255.255.255.0")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "新增路由" }));
+    expect((await screen.findAllByText("新增路由")).length).toBeGreaterThan(0);
+    fireEvent.change(screen.getByPlaceholderText("172.16.20.0/24"), {
+      target: { value: "172.16.10.0/24" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
+    await waitFor(() => expect(mocks.createServerRoute).toHaveBeenCalledWith("172.16.10.0/24"));
+    await waitFor(() => expect(mocks.listServerRoutes).toHaveBeenCalledTimes(2));
+  });
+
+  it("deletes a route after the confirm dialog", async () => {
+    setup();
+    expect(await screen.findByText("路由信息")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "删除" })[0]);
+    expect(await screen.findByText("删除服务端路由")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "删除路由" }));
+    await waitFor(() => expect(mocks.deleteServerRoute).toHaveBeenCalledWith(routeFixture.id));
+  });
+
+  it("opens the configuration history dialog with the revision table", async () => {
+    setup();
+    expect(await screen.findByText("服务信息")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "配置版本历史" }));
+    expect((await screen.findAllByText("配置版本历史")).length).toBeGreaterThan(0);
+    expect(screen.getByText("v2")).toBeInTheDocument();
+    expect(screen.getByText("已应用")).toBeInTheDocument();
+  });
+
+  it("opens the server configuration detail dialog with numbered lines", async () => {
+    setup();
+    expect(await screen.findByText("服务信息")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "服务器配置详情" }));
+    expect((await screen.findAllByText("服务器配置详情")).length).toBeGreaterThan(0);
+    expect(await screen.findByText("port 1194")).toBeInTheDocument();
+    expect(screen.getByText("proto tcp")).toBeInTheDocument();
+  });
+
+  it("imports selected discovered routes from the discovery dialog", async () => {
+    setup({
+      probe: {
+        exists: true,
+        routes: ["172.16.30.0/24"],
+        dns: ["114.114.114.114"],
+        collected_at: "2026-12-15T14:59:34Z",
+        fresh: true,
+      },
+    });
+    expect(await screen.findByText("路由信息")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "自动发现" }));
+    expect((await screen.findAllByText("自动发现宿主机路由 / DNS")).length).toBeGreaterThan(0);
+    expect(await screen.findByText("检测网络路由")).toBeInTheDocument();
+    const checkbox = await screen.findByRole("checkbox");
+        await waitFor(() => expect(checkbox).toBeChecked());
+    fireEvent.click(screen.getByRole("button", { name: /导入选中路由/ }));
+    await waitFor(() => expect(mocks.importServerRoutes).toHaveBeenCalledWith(["172.16.30.0/24"]));
+    await waitFor(() => expect(mocks.listServerRoutes).toHaveBeenCalledTimes(2));
+  });
+
+  it("marks exact duplicates as already existing and unchecks them by default", async () => {
+    setup({
+      probe: {
+        exists: true,
+        routes: ["172.16.20.0/24", "172.16.30.0/24"],
+        dns: ["114.114.114.114"],
+        collected_at: "2026-12-15T14:59:34Z",
+        fresh: true,
+      },
+    });
+    expect(await screen.findByText("路由信息")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "自动发现" }));
+    expect(await screen.findByText("采集结果新鲜")).toBeInTheDocument();
+    expect(await screen.findByText("已存在")).toBeInTheDocument();
+    const checkboxes = await waitFor(() => {
+      const all = screen.getAllByRole("checkbox");
+      expect(all).toHaveLength(2);
+      return all;
+    });
+    expect(checkboxes[0]).not.toBeChecked();
+    await waitFor(() => expect(checkboxes[1]).toBeChecked());
+  });
+
+  it("warns about overlapping segments but still allows importing them", async () => {
+    setup({
+      probe: {
+        exists: true,
+        routes: ["172.16.20.0/25"],
+        dns: ["114.114.114.114"],
+        collected_at: "2026-12-15T14:59:34Z",
+        fresh: true,
+      },
+    });
+    expect(await screen.findByText("路由信息")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "自动发现" }));
+    expect(await screen.findByText("重叠")).toBeInTheDocument();
+    const checkbox = await waitFor(() => {
+      const all = screen.getAllByRole("checkbox");
+      expect(all).toHaveLength(1);
+      return all[0];
+    });
+    await waitFor(() => expect(checkbox).toBeChecked());
+    fireEvent.click(screen.getByRole("button", { name: /导入选中路由/ }));
+    await waitFor(() => expect(mocks.importServerRoutes).toHaveBeenCalledWith(["172.16.20.0/25"]));
+  });
+});

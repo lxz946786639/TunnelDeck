@@ -16,7 +16,7 @@ export type ApiUser = {
 }
 
 export type ApiTrashItem = {
-  type: "user" | "device";
+  type: "user" | "certificate";
   id: string;
   name: string;
   username?: string;
@@ -24,10 +24,10 @@ export type ApiTrashItem = {
   deleted_at: string;
   state: string;
   certificate_state?: string;
-  device_count?: number;
+  certificate_count?: number;
 };
 
-export type ApiDeviceCertificateBrief = {
+export type ApiCertificateVersionBrief = {
   id: string
   serial: string
   state: string
@@ -35,13 +35,14 @@ export type ApiDeviceCertificateBrief = {
   config_ready: boolean
 }
 
-export type ApiDevice = {
+export type ApiCertificateAsset = {
   id: string
   user_id?: string
   name: string
   platform: string
   current_cn?: string
   state: string
+  device_description: string
   note: string
   config_ready: boolean
   last_seen_at?: string
@@ -56,7 +57,7 @@ export type ApiDevice = {
     inherited: boolean
     source: string
   }
-  certificate?: ApiDeviceCertificateBrief
+  certificate?: ApiCertificateVersionBrief
   vpn_credential?: ApiVpnCredential
   /** Derived portal-facing certificate state (portal list endpoints only). */
   portal_status?: {
@@ -118,7 +119,6 @@ export type ApiError = {
 
 export type ApiSession = {
   id: string
-  device_id?: string
   certificate_id?: string
   server_epoch: string
   connection_id: string
@@ -161,7 +161,7 @@ export type ApiAlert = {
 
 export type ApiNotification = {
   key: string
-  type: "device_request" | "alert" | "operation"
+  type: "certificate_request" | "alert" | "operation"
   title: string
   summary: string
   severity: string
@@ -181,9 +181,33 @@ export type ApiBackupRecord = {
   created_at: string
 }
 
+export type ApiServerStatus = {
+  online: boolean
+  version: string
+  sessions: number
+  pid: number | null
+  uptime: string
+  device: string | null
+  virtual_address: string | null
+  checked_at?: string
+}
+
+export type ApiServerRoute = {
+  id: string
+  network: string
+  mask: string
+  created_at: string
+  updated_at: string
+  created_by?: string | null
+}
+
+export type ApiServerConfigDetail = {
+  lines: string[]
+  total: number
+}
+
 export type ApiNetworkDefaults = {
   mode: "full_tunnel" | "split_tunnel"
-  route_cidrs: string[]
   dns_servers: string[]
   allowed_routes: string[]
   allowed_dns: string[]
@@ -214,7 +238,7 @@ export type ApiPoolUsage = {
 
 export type ApiPolicyRevision = {
   id: string
-  device_id: string
+  certificate_id: string
   version: number
   schema_version: number
   mode: string
@@ -230,12 +254,12 @@ export type ApiPolicyRevision = {
   result?: string
 }
 
-export type ApiDeviceRequest = {
+export type ApiCertificateRequest = {
   id: string
   user_id: string
-  device_id?: string
+  certificate_id?: string | null
   kind: string
-  device_name: string
+  certificate_name: string
   platform: string
   reason: string
   validity_days: number
@@ -316,7 +340,7 @@ export type ApiDiagnostic = {
 }
 export type ApiVpnCredential = {
   exists: boolean
-  device_id: string
+  certificate_id: string
   username?: string
   mode?: string
   enabled: boolean
@@ -331,7 +355,7 @@ export type ApiVpnCredential = {
   updated_at?: string
 }
 
-export type ApiDeviceCertificate = {
+export type ApiCertificateAssetCertificate = {
   id: string
   common_name?: string
   serial: string

@@ -12,7 +12,7 @@ import { cx } from "../../ds/cx";
 import type { ApiNotification } from "../../api/types";
 
 const kindMeta: Record<NotificationKind, { label: string; icon: typeof Bell; tone: "brand" | "warn" | "bad" }> = {
-  device_request: { label: "签发申请", icon: MonitorSmartphone, tone: "brand" },
+  certificate_request: { label: "签发申请", icon: MonitorSmartphone, tone: "brand" },
   alert: { label: "告警", icon: Bell, tone: "warn" },
   operation: { label: "任务", icon: ListChecks, tone: "bad" },
 };
@@ -24,7 +24,7 @@ export default function Notifications() {
   const [filter, setFilter] = useState<"all" | NotificationKind>("all");
 
   const counts = useMemo(() => {
-    const result = { all: items.length, device_request: 0, alert: 0, operation: 0 } as Record<"all" | NotificationKind, number>;
+    const result = { all: items.length, certificate_request: 0, alert: 0, operation: 0 } as Record<"all" | NotificationKind, number>;
     for (const item of items) result[notificationKind(item.type)] += 1;
     return result;
   }, [items]);
@@ -71,7 +71,7 @@ export default function Notifications() {
         onChange={setFilter}
         tabs={[
           { key: "all", label: "全部", count: counts.all },
-          { key: "device_request", label: "签发申请", count: counts.device_request },
+          { key: "certificate_request", label: "签发申请", count: counts.certificate_request },
           { key: "alert", label: "告警", count: counts.alert },
           { key: "operation", label: "任务", count: counts.operation },
         ]}

@@ -14,21 +14,21 @@ import (
 // TestPortalCertificateLifecycleWithDB verifies the portal certificate state
 // machine end to end against a live PostgreSQL:
 //
-//  1. A device with a valid certificate derives portal status "valid".
+//  1. A certificate with a valid certificate derives portal status "valid".
 //  2. MarkCertificateRevoked flips the latest certificate row to revoked,
 //     disables the VPN credential, clears config_ready and disables the
-//     device row, so the portal derives "revoked" (never "issuing").
-//  3. SetDeviceConfigReady(true, cn) reactivates the device after a new
+//     certificate row, so the portal derives "revoked" (never "issuing").
+//  3. SetCertificateAssetConfigReady(true, cn) reactivates the certificate after a new
 //     certificate is issued, and the portal derives "valid" again.
-//  4. SoftDeleteDevice hides the device from the portal list and ownership
+//  4. SoftDeleteCertificateAsset hides the certificate from the portal list and ownership
 //     check.
 //
 // It requires a live PostgreSQL; set TUNNELDECK_TEST_DATABASE_URL to run it.
 //
-// A second test covers the submission lifecycle: CreateDeviceWithRequest links
-// a real pending device to its request, approval synchronizes the edited
-// profile in the same transaction, rejection preserves the device as rejected,
-// and soft deletion hides the linked request until the device is restored.
+// A second test covers the submission lifecycle: CreateCertificateAssetWithRequest links
+// a real pending certificate to its request, approval synchronizes the edited
+// profile in the same transaction, rejection preserves the certificate as rejected,
+// and soft deletion hides the linked request until the certificate is restored.
 func TestPortalCertificateLifecycleWithDB(t *testing.T) {
 	dsn := os.Getenv("TUNNELDECK_TEST_DATABASE_URL")
 	if dsn == "" {
@@ -53,47 +53,47 @@ func TestPortalCertificateLifecycleWithDB(t *testing.T) {
 		ON CONFLICT (id) DO NOTHING`, userID, "portal-test-"+userID.String()[:8], "门户测试", "x"); err != nil {
 		t.Fatalf("seed user: %v", err)
 	}
-	deviceID := uuid.New()
-	cn := "td-dev-" + deviceID.String()[:8]
-	serial := "SN-" + deviceID.String()[:8]
+	certificateID := uuid.New()
+	cn := "td-dev-" + certificateID.String()[:8]
+	serial := "SN-" + certificateID.String()[:8]
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO devices(id, user_id, name, platform, current_cn, state, config_ready)
-		VALUES ($1, $2, '门户测试设备', 'Windows', $3, 'active', true)`, deviceID, userID, cn); err != nil {
-		t.Fatalf("seed device: %v", err)
-	}
-	if _, err := db.ExecContext(ctx, `
-		INSERT INTO certificates(id, device_id, common_name, serial, fingerprint, state, not_after, issued_at, config_ready)
-		VALUES ($1, $2, $3, $4, '', 'valid', now() + interval '365 days', now(), true)`,
-		uuid.New(), deviceID, cn, serial); err != nil {
+		INSERT INTO certificates(id, user_id, name, platform, current_cn, state, config_ready)
+		VALUES ($1, $2, '门户测试设备', 'Windows', $3, 'active', true)`, certificateID, userID, cn); err != nil {
 		t.Fatalf("seed certificate: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO device_vpn_credentials(id, device_id, username, password_hash, mode, enabled, must_reset)
+		INSERT INTO certificate_versions(id, certificate_id, common_name, serial, fingerprint, state, not_after, issued_at, config_ready)
+		VALUES ($1, $2, $3, $4, '', 'valid', now() + interval '365 days', now(), true)`,
+		uuid.New(), certificateID, cn, serial); err != nil {
+		t.Fatalf("seed certificate: %v", err)
+	}
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO certificate_vpn_credentials(id, certificate_id, username, password_hash, mode, enabled, must_reset)
 		VALUES ($1, $2, $3, '$argon2id$v=19$m=65536,t=3,p=2$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'password', true, false)`,
-		uuid.New(), deviceID, "vpn-"+deviceID.String()[:8]); err != nil {
+		uuid.New(), certificateID, "vpn-"+certificateID.String()[:8]); err != nil {
 		t.Fatalf("seed credential: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = db.ExecContext(ctx, `DELETE FROM certificates WHERE device_id = $1`, deviceID)
-		_, _ = db.ExecContext(ctx, `DELETE FROM device_vpn_credentials WHERE device_id = $1`, deviceID)
-		_, _ = db.ExecContext(ctx, `DELETE FROM devices WHERE id = $1`, deviceID)
+		_, _ = db.ExecContext(ctx, `DELETE FROM certificate_versions WHERE certificate_id = $1`, certificateID)
+		_, _ = db.ExecContext(ctx, `DELETE FROM certificate_vpn_credentials WHERE certificate_id = $1`, certificateID)
+		_, _ = db.ExecContext(ctx, `DELETE FROM certificates WHERE id = $1`, certificateID)
 		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, userID)
 	})
 
 	// 1. Valid certificate derives "valid" and is never "issuing".
-	device, err := s.FindOwnedDevice(ctx, userID, deviceID)
+	certificate, err := s.FindOwnedCertificateAsset(ctx, userID, certificateID)
 	if err != nil {
-		t.Fatalf("find owned device: %v", err)
+		t.Fatalf("find owned certificate: %v", err)
 	}
-	statuses, err := s.ListDeviceCertStatuses(ctx, []domain.Device{device})
+	statuses, err := s.ListCertificateAssetCertStatuses(ctx, []domain.CertificateAsset{certificate})
 	if err != nil {
 		t.Fatalf("list cert statuses: %v", err)
 	}
-	if got := statuses[deviceID].CertStatus; got != CertStatusValid {
+	if got := statuses[certificateID].CertStatus; got != CertStatusValid {
 		t.Fatalf("expected valid, got %q", got)
 	}
-	if statuses[deviceID].Issuing {
-		t.Fatal("a device with a valid certificate must never report issuing")
+	if statuses[certificateID].Issuing {
+		t.Fatal("a certificate with a valid certificate must never report issuing")
 	}
 
 	// 2. Revoking the certificate disables the whole chain.
@@ -101,101 +101,101 @@ func TestPortalCertificateLifecycleWithDB(t *testing.T) {
 		t.Fatalf("mark revoked: %v", err)
 	}
 	var certState string
-	if err := db.QueryRowContext(ctx, `SELECT state FROM certificates WHERE device_id = $1 ORDER BY issued_at DESC LIMIT 1`, deviceID).Scan(&certState); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT state FROM certificate_versions WHERE certificate_id = $1 ORDER BY issued_at DESC LIMIT 1`, certificateID).Scan(&certState); err != nil {
 		t.Fatalf("read cert state: %v", err)
 	}
 	if certState != string(domain.CertificateRevoked) {
 		t.Fatalf("expected revoked certificate, got %q", certState)
 	}
-	var deviceState string
+	var certificateState string
 	var configReady bool
 	var currentCN sql.NullString
-	if err := db.QueryRowContext(ctx, `SELECT state, config_ready, current_cn FROM devices WHERE id = $1`, deviceID).Scan(&deviceState, &configReady, &currentCN); err != nil {
-		t.Fatalf("read device: %v", err)
+	if err := db.QueryRowContext(ctx, `SELECT state, config_ready, current_cn FROM certificates WHERE id = $1`, certificateID).Scan(&certificateState, &configReady, &currentCN); err != nil {
+		t.Fatalf("read certificate: %v", err)
 	}
-	if deviceState != string(domain.DeviceDisabled) {
-		t.Fatalf("expected disabled device, got %q", deviceState)
+	if certificateState != string(domain.CertificateAssetDisabled) {
+		t.Fatalf("expected disabled certificate, got %q", certificateState)
 	}
 	if configReady {
-		t.Fatal("revoked device must not stay config-ready")
+		t.Fatal("revoked certificate must not stay config-ready")
 	}
 	if currentCN.Valid {
-		t.Fatalf("revoked device must clear current_cn, got %q", currentCN.String)
+		t.Fatalf("revoked certificate must clear current_cn, got %q", currentCN.String)
 	}
 	var credEnabled bool
-	if err := db.QueryRowContext(ctx, `SELECT enabled FROM device_vpn_credentials WHERE device_id = $1`, deviceID).Scan(&credEnabled); err != nil {
+	if err := db.QueryRowContext(ctx, `SELECT enabled FROM certificate_vpn_credentials WHERE certificate_id = $1`, certificateID).Scan(&credEnabled); err != nil {
 		t.Fatalf("read credential: %v", err)
 	}
 	if credEnabled {
-		t.Fatal("revoked device must disable the VPN credential")
+		t.Fatal("revoked certificate must disable the VPN credential")
 	}
-	device, err = s.FindOwnedDevice(ctx, userID, deviceID)
+	certificate, err = s.FindOwnedCertificateAsset(ctx, userID, certificateID)
 	if err != nil {
-		t.Fatalf("find owned device after revoke: %v", err)
+		t.Fatalf("find owned certificate after revoke: %v", err)
 	}
-	statuses, err = s.ListDeviceCertStatuses(ctx, []domain.Device{device})
+	statuses, err = s.ListCertificateAssetCertStatuses(ctx, []domain.CertificateAsset{certificate})
 	if err != nil {
 		t.Fatalf("list cert statuses after revoke: %v", err)
 	}
-	if got := statuses[deviceID].CertStatus; got != CertStatusRevoked {
+	if got := statuses[certificateID].CertStatus; got != CertStatusRevoked {
 		t.Fatalf("expected revoked portal status, got %q", got)
 	}
 
-	// 3. A newly issued certificate reactivates the device.
-	newCN := "td-new-" + deviceID.String()[:8]
+	// 3. A newly issued certificate reactivates the certificate.
+	newCN := "td-new-" + certificateID.String()[:8]
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO certificates(id, device_id, common_name, serial, fingerprint, state, not_after, issued_at, config_ready)
+		INSERT INTO certificate_versions(id, certificate_id, common_name, serial, fingerprint, state, not_after, issued_at, config_ready)
 		VALUES ($1, $2, $3, $4, '', 'valid', now() + interval '365 days', now() + interval '1 second', true)`,
-		uuid.New(), deviceID, newCN, "SN2-"+deviceID.String()[:8]); err != nil {
+		uuid.New(), certificateID, newCN, "SN2-"+certificateID.String()[:8]); err != nil {
 		t.Fatalf("seed new certificate: %v", err)
 	}
-	if err := s.SetDeviceConfigReady(ctx, deviceID, true, newCN); err != nil {
+	if err := s.SetCertificateAssetConfigReady(ctx, certificateID, true, newCN); err != nil {
 		t.Fatalf("set config ready: %v", err)
 	}
-	if err := db.QueryRowContext(ctx, `SELECT state FROM devices WHERE id = $1`, deviceID).Scan(&deviceState); err != nil {
-		t.Fatalf("read device state: %v", err)
+	if err := db.QueryRowContext(ctx, `SELECT state FROM certificates WHERE id = $1`, certificateID).Scan(&certificateState); err != nil {
+		t.Fatalf("read certificate state: %v", err)
 	}
-	if deviceState != string(domain.DeviceActive) {
-		t.Fatalf("expected active device after reissue, got %q", deviceState)
+	if certificateState != string(domain.CertificateAssetActive) {
+		t.Fatalf("expected active certificate after reissue, got %q", certificateState)
 	}
-	device, err = s.FindOwnedDevice(ctx, userID, deviceID)
+	certificate, err = s.FindOwnedCertificateAsset(ctx, userID, certificateID)
 	if err != nil {
-		t.Fatalf("find owned device after reissue: %v", err)
+		t.Fatalf("find owned certificate after reissue: %v", err)
 	}
-	if device.CurrentCN != newCN {
-		t.Fatalf("expected current CN %q, got %q", newCN, device.CurrentCN)
+	if certificate.CurrentCN != newCN {
+		t.Fatalf("expected current CN %q, got %q", newCN, certificate.CurrentCN)
 	}
-	statuses, err = s.ListDeviceCertStatuses(ctx, []domain.Device{device})
+	statuses, err = s.ListCertificateAssetCertStatuses(ctx, []domain.CertificateAsset{certificate})
 	if err != nil {
 		t.Fatalf("list cert statuses after reissue: %v", err)
 	}
-	if got := statuses[deviceID].CertStatus; got != CertStatusValid {
+	if got := statuses[certificateID].CertStatus; got != CertStatusValid {
 		t.Fatalf("expected valid portal status after reissue, got %q", got)
 	}
 
-	// 4. Soft delete hides the device from the portal.
-	if err := s.SoftDeleteDevice(ctx, deviceID); err != nil {
+	// 4. Soft delete hides the certificate from the portal.
+	if err := s.SoftDeleteCertificateAsset(ctx, certificateID); err != nil {
 		t.Fatalf("soft delete: %v", err)
 	}
-	if _, err := s.FindOwnedDevice(ctx, userID, deviceID); err == nil {
-		t.Fatal("deleted device must not be visible through the ownership check")
+	if _, err := s.FindOwnedCertificateAsset(ctx, userID, certificateID); err == nil {
+		t.Fatal("deleted certificate must not be visible through the ownership check")
 	}
-	devices, err := s.ListDevices(ctx, &userID, 100)
+	certificates, err := s.ListCertificateAssets(ctx, &userID, 100)
 	if err != nil {
-		t.Fatalf("list devices: %v", err)
+		t.Fatalf("list certificates: %v", err)
 	}
-	for _, d := range devices {
-		if d.ID == deviceID {
-			t.Fatal("deleted device must not appear in the portal device list")
+	for _, d := range certificates {
+		if d.ID == certificateID {
+			t.Fatal("deleted certificate must not appear in the portal certificate list")
 		}
 	}
 }
 
-// TestDeviceRequestTimelineWithDB verifies the portal processing-record
+// TestCertificateRequestTimelineWithDB verifies the portal processing-record
 // queries: batch issuance-task lookup by idempotency key, the audit trail for
 // one request, and the issuance tasks linked through the operation input.
 // It requires a live PostgreSQL; set TUNNELDECK_TEST_DATABASE_URL to run it.
-func TestDeviceRequestTimelineWithDB(t *testing.T) {
+func TestCertificateRequestTimelineWithDB(t *testing.T) {
 	dsn := os.Getenv("TUNNELDECK_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("TUNNELDECK_TEST_DATABASE_URL not set; skipping DB-backed request timeline test")
@@ -221,33 +221,33 @@ func TestDeviceRequestTimelineWithDB(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(ctx, `DELETE FROM operations WHERE input->>'request_id' = $1::text`, userID.String())
 		_, _ = db.ExecContext(ctx, `DELETE FROM audit_events WHERE target_id = $1`, userID)
-		_, _ = db.ExecContext(ctx, `DELETE FROM device_requests WHERE user_id = $1`, userID)
+		_, _ = db.ExecContext(ctx, `DELETE FROM certificate_requests WHERE user_id = $1`, userID)
 		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, userID)
 	})
 
 	requestID := uuid.New()
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO device_requests(id, user_id, kind, device_name, platform, reason, state, validity_days)
-		VALUES ($1, $2, 'new_device', '时间线设备', 'Windows', '处理记录测试', 'approved', 365)`,
+		INSERT INTO certificate_requests(id, user_id, kind, certificate_name, platform, reason, state, validity_days)
+		VALUES ($1, $2, 'new_certificate', '时间线设备', 'Windows', '处理记录测试', 'approved', 365)`,
 		requestID, userID); err != nil {
 		t.Fatalf("seed request: %v", err)
 	}
 
 	// Audits: submit + approved, oldest first.
-	if err := s.InsertAudit(ctx, &userID, "device_request.submit", "device_request", &requestID, "req-a", "portal", "accepted", nil); err != nil {
+	if err := s.InsertAudit(ctx, &userID, "certificate_request.submit", "certificate_request", &requestID, "req-a", "portal", "accepted", nil); err != nil {
 		t.Fatalf("insert submit audit: %v", err)
 	}
-	if err := s.InsertAudit(ctx, nil, "device_request.approved", "device_request", &requestID, "req-b", "api", "succeeded", nil); err != nil {
+	if err := s.InsertAudit(ctx, nil, "certificate_request.approved", "certificate_request", &requestID, "req-b", "api", "succeeded", nil); err != nil {
 		t.Fatalf("insert approved audit: %v", err)
 	}
-	audits, err := s.ListDeviceRequestAuditEvents(ctx, requestID)
+	audits, err := s.ListCertificateRequestAuditEvents(ctx, requestID)
 	if err != nil {
 		t.Fatalf("list request audits: %v", err)
 	}
 	if len(audits) != 2 {
 		t.Fatalf("expected 2 audits, got %d", len(audits))
 	}
-	if audits[0].Action != "device_request.submit" || audits[1].Action != "device_request.approved" {
+	if audits[0].Action != "certificate_request.submit" || audits[1].Action != "certificate_request.approved" {
 		t.Fatalf("audits must be ordered oldest first, got %q then %q", audits[0].Action, audits[1].Action)
 	}
 
@@ -255,10 +255,10 @@ func TestDeviceRequestTimelineWithDB(t *testing.T) {
 	// the HTTP request id and must not be used for this lookup).
 	opID := uuid.New()
 	ipso := domain.Operation{
-		ID: opID, Type: "certificate_issue", TargetType: "device", TargetID: &userID,
+		ID: opID, Type: "certificate_issue", TargetType: "certificate", TargetID: &userID,
 		State: "succeeded", RequestID: "req-http", CurrentStep: 3,
 	}
-	if err := s.CreateOperationWithInput(ctx, ipso, "device-request-issue:"+requestID.String(), &userID, map[string]any{"request_id": requestID.String()}); err != nil {
+	if err := s.CreateOperationWithInput(ctx, ipso, "certificate-request-issue:"+requestID.String(), &userID, map[string]any{"request_id": requestID.String()}); err != nil {
 		t.Fatalf("create issue operation: %v", err)
 	}
 	if _, err := db.ExecContext(ctx, `
@@ -267,7 +267,7 @@ func TestDeviceRequestTimelineWithDB(t *testing.T) {
 		uuid.New(), opID); err != nil {
 		t.Fatalf("seed step: %v", err)
 	}
-	ops, err := s.ListDeviceRequestOperations(ctx, requestID)
+	ops, err := s.ListCertificateRequestOperations(ctx, requestID)
 	if err != nil {
 		t.Fatalf("list request operations: %v", err)
 	}
@@ -279,13 +279,13 @@ func TestDeviceRequestTimelineWithDB(t *testing.T) {
 	}
 
 	// Batch idempotency-key lookup returns only the requested keys.
-	keys := []string{"device-request-issue:" + requestID.String(), "missing-key"}
+	keys := []string{"certificate-request-issue:" + requestID.String(), "missing-key"}
 	states, err := s.FindOperationsByIdempotencyKeys(ctx, keys)
 	if err != nil {
 		t.Fatalf("batch lookup: %v", err)
 	}
-	if states["device-request-issue:"+requestID.String()] != "succeeded" {
-		t.Fatalf("expected succeeded state, got %q", states["device-request-issue:"+requestID.String()])
+	if states["certificate-request-issue:"+requestID.String()] != "succeeded" {
+		t.Fatalf("expected succeeded state, got %q", states["certificate-request-issue:"+requestID.String()])
 	}
 	if _, ok := states["missing-key"]; ok {
 		t.Fatal("missing key must not appear in the result")
@@ -295,10 +295,10 @@ func TestDeviceRequestTimelineWithDB(t *testing.T) {
 		t.Fatalf("empty key set must return an empty map, got %+v (%v)", empty, err)
 	}
 }
-func TestDeviceRequestSubmissionApprovalRejectionAndDeleteWithDB(t *testing.T) {
+func TestCertificateRequestSubmissionApprovalRejectionAndDeleteWithDB(t *testing.T) {
 	dsn := os.Getenv("TUNNELDECK_TEST_DATABASE_URL")
 	if dsn == "" {
-		t.Skip("TUNNELDECK_TEST_DATABASE_URL not set; skipping DB-backed device request lifecycle test")
+		t.Skip("TUNNELDECK_TEST_DATABASE_URL not set; skipping DB-backed certificate request lifecycle test")
 	}
 	db, err := sql.Open("pgx", dsn)
 	if err != nil {
@@ -326,129 +326,99 @@ func TestDeviceRequestSubmissionApprovalRejectionAndDeleteWithDB(t *testing.T) {
 		t.Fatalf("seed admin: %v", err)
 	}
 	t.Cleanup(func() {
-		_, _ = db.ExecContext(ctx, `DELETE FROM device_requests WHERE user_id = $1`, userID)
-		_, _ = db.ExecContext(ctx, `DELETE FROM devices WHERE user_id = $1`, userID)
+		_, _ = db.ExecContext(ctx, `DELETE FROM certificate_requests WHERE user_id = $1`, userID)
+		_, _ = db.ExecContext(ctx, `DELETE FROM certificates WHERE user_id = $1`, userID)
 		_, _ = db.ExecContext(ctx, `DELETE FROM notification_reads WHERE user_id = $1`, userID)
 		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, adminID)
 		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, userID)
 	})
 
-	deviceID := uuid.New()
 	requestID := uuid.New()
-	device := domain.Device{
-		ID: deviceID, UserID: &userID, Name: "申请前设备", Platform: "Windows",
-		State: domain.DevicePending, Note: "设备申请待审批", ConfigReady: false,
+	request := CertificateRequest{
+		ID: requestID, UserID: userID, Kind: "new_certificate", CertificateName: "申请前证书",
+		Platform: "Windows", Reason: "测试申请不创建证书", ValidityDays: 365,
 	}
-	request := DeviceRequest{
-		ID: requestID, UserID: userID, Kind: "new_device", DeviceName: "申请前设备",
-		Platform: "Windows", Reason: "测试提交即建设备", ValidityDays: 365,
+	if err := s.CreateCertificateRequest(ctx, request); err != nil {
+		t.Fatalf("create certificate request: %v", err)
 	}
-	if err := s.CreateDeviceWithRequest(ctx, device, request); err != nil {
-		t.Fatalf("create device with request: %v", err)
+	var assetCount int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM certificates WHERE user_id = $1", userID).Scan(&assetCount); err != nil {
+		t.Fatalf("count assets before approval: %v", err)
 	}
-
-	var storedDeviceState string
-	if err := db.QueryRowContext(ctx, `SELECT state FROM devices WHERE id = $1`, deviceID).Scan(&storedDeviceState); err != nil {
-		t.Fatalf("read submitted device: %v", err)
+	if assetCount != 0 {
+		t.Fatalf("pending request must not create a certificate, got %d", assetCount)
 	}
-	if storedDeviceState != string(domain.DevicePending) {
-		t.Fatalf("expected pending device, got %q", storedDeviceState)
+	var linkedID sql.NullString
+	if err := db.QueryRowContext(ctx, "SELECT certificate_id::text FROM certificate_requests WHERE id = $1", requestID).Scan(&linkedID); err != nil {
+		t.Fatalf("read unlinked request: %v", err)
 	}
-	var linkedDeviceID *uuid.UUID
-	if err := db.QueryRowContext(ctx, `SELECT device_id FROM device_requests WHERE id = $1`, requestID).Scan(&linkedDeviceID); err != nil {
-		t.Fatalf("read request device link: %v", err)
+	if linkedID.Valid {
+		t.Fatalf("pending new certificate request must remain unlinked, got %s", linkedID.String)
 	}
-	if linkedDeviceID == nil || *linkedDeviceID != deviceID {
-		t.Fatalf("request must link the real device, got %v", linkedDeviceID)
-	}
-	devices, err := s.ListDevices(ctx, &userID, 100)
-	if err != nil {
-		t.Fatalf("list portal devices: %v", err)
-	}
-	if len(devices) != 1 || devices[0].ID != deviceID {
-		t.Fatalf("submitted device must appear as real portal data: %+v", devices)
+	listed, err := s.ListCertificateAssets(ctx, &userID, 100)
+	if err != nil || len(listed) != 0 {
+		t.Fatalf("pending request must not appear as a certificate: %+v (%v)", listed, err)
 	}
 
-	edited := request
-	edited.DeviceID = &deviceID
-	edited.DeviceName = "审批后设备"
-	edited.Platform = "macOS"
-	if err := s.UpdateDeviceRequestReview(ctx, edited, "approved", adminID); err != nil {
+	approved := request
+	approved.CertificateName = "审批后证书"
+	approved.Platform = "macOS"
+	if err := s.UpdateCertificateRequestReview(ctx, approved, "approved", adminID); err != nil {
 		t.Fatalf("approve request: %v", err)
 	}
-	var approvedName string
-	var approvedPlatform string
-	if err := db.QueryRowContext(ctx, `SELECT name, platform FROM devices WHERE id = $1`, deviceID).Scan(&approvedName, &approvedPlatform); err != nil {
-		t.Fatalf("read approved device: %v", err)
+	issuedID := uuid.New()
+	operationID := uuid.New()
+	asset := domain.CertificateAsset{ID: issuedID, UserID: &userID, Name: approved.CertificateName, Platform: approved.Platform, State: domain.CertificateAssetPending}
+	created, err := s.CreateCertificateAssetForOperation(ctx, asset, operationID, &requestID)
+	if err != nil {
+		t.Fatalf("create approved certificate: %v", err)
 	}
-	if approvedName != "审批后设备" || approvedPlatform != "macOS" {
-		t.Fatalf("approval must update the real device profile atomically, got %q/%q", approvedName, approvedPlatform)
+	if created.ID != issuedID {
+		t.Fatalf("created certificate id = %s, want %s", created.ID, issuedID)
 	}
-
-	if err := s.UpdateDeviceRequestReview(ctx, edited, "rejected", adminID); err == nil {
+	retried, err := s.CreateCertificateAssetForOperation(ctx, domain.CertificateAsset{ID: uuid.New(), UserID: &userID, Name: "retry duplicate", Platform: "Linux", State: domain.CertificateAssetPending}, operationID, &requestID)
+	if err != nil || retried.ID != issuedID {
+		t.Fatalf("operation retry must return original certificate: %+v (%v)", retried, err)
+	}
+	if err := db.QueryRowContext(ctx, "SELECT certificate_id::text FROM certificate_requests WHERE id = $1", requestID).Scan(&linkedID); err != nil || !linkedID.Valid || linkedID.String != issuedID.String() {
+		t.Fatalf("approved request link = %v (%v), want %s", linkedID, err, issuedID)
+	}
+	if err := s.UpdateCertificateRequestReview(ctx, approved, "rejected", adminID); err == nil {
 		t.Fatal("non-pending review must conflict")
 	}
-	rejected := edited
-	rejected.ID = uuid.New()
-	if _, err := db.ExecContext(ctx, `
-		INSERT INTO device_requests(id, user_id, device_id, kind, device_name, platform, reason, state, validity_days)
-		VALUES ($1, $2, $3, 'new_device', '申请前设备', 'Windows', '拒绝测试', 'pending', 365)`,
-		rejected.ID, userID, deviceID); err != nil {
-		t.Fatalf("seed pending request for rejection: %v", err)
+
+	rejected := CertificateRequest{ID: uuid.New(), UserID: userID, Kind: "new_certificate", CertificateName: "拒绝后无资产", Platform: "Windows", ValidityDays: 365}
+	if err := s.CreateCertificateRequest(ctx, rejected); err != nil {
+		t.Fatalf("create request for rejection: %v", err)
 	}
-	rejected.DeviceID = &deviceID
-	if err := s.UpdateDeviceRequestReview(ctx, rejected, "rejected", adminID); err != nil {
+	if err := s.UpdateCertificateRequestReview(ctx, rejected, "rejected", adminID); err != nil {
 		t.Fatalf("reject request: %v", err)
 	}
-	var rejectedState string
-	if err := db.QueryRowContext(ctx, `SELECT state FROM devices WHERE id = $1`, deviceID).Scan(&rejectedState); err != nil {
-		t.Fatalf("read rejected device: %v", err)
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM certificates WHERE name = $1", rejected.CertificateName).Scan(&assetCount); err != nil || assetCount != 0 {
+		t.Fatalf("rejected request must leave no certificate, count=%d err=%v", assetCount, err)
 	}
-	if rejectedState != string(domain.DeviceRejected) {
-		t.Fatalf("expected rejected device, got %q", rejectedState)
-	}
-	portalDevice, err := s.FindOwnedDevice(ctx, userID, deviceID)
-	if err != nil {
-		t.Fatalf("find rejected owned device: %v", err)
-	}
-	statuses, err := s.ListDeviceCertStatuses(ctx, []domain.Device{portalDevice})
-	if err != nil {
-		t.Fatalf("derive rejected portal status: %v", err)
-	}
-	if got := statuses[deviceID].CertStatus; got != CertStatusRejected {
-		t.Fatalf("expected rejected portal status, got %q", got)
-	}
+
 	pendingDeleteID := uuid.New()
-	if _, err := db.ExecContext(ctx, `
-		INSERT INTO device_requests(id, user_id, device_id, kind, device_name, platform, reason, state, validity_days)
-		VALUES ($1, $2, $3, 'new_device', '申请前设备', 'Windows', '删除时仍有待审批申请', 'pending', 365)`,
-		pendingDeleteID, userID, deviceID); err != nil {
-		t.Fatalf("seed pending request before delete: %v", err)
+	deleteRequest := CertificateRequest{ID: pendingDeleteID, UserID: userID, CertificateID: &issuedID, Kind: "reissue", CertificateName: approved.CertificateName, Platform: approved.Platform, ValidityDays: 365}
+	if err := s.CreateCertificateRequest(ctx, deleteRequest); err != nil {
+		t.Fatalf("create linked reissue request: %v", err)
 	}
-	if err := s.SoftDeleteDevice(ctx, deviceID); err != nil {
-		t.Fatalf("soft delete rejected device: %v", err)
+	if err := s.SoftDeleteCertificateAsset(ctx, issuedID); err != nil {
+		t.Fatalf("soft delete certificate: %v", err)
 	}
-	var pendingRequests int
-	if err := db.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM device_requests WHERE id = $1 AND device_id IS NOT NULL`, pendingDeleteID).Scan(&pendingRequests); err != nil {
-		t.Fatalf("count linked request after delete: %v", err)
-	}
-	if pendingRequests != 1 {
-		t.Fatal("soft deletion must preserve the request association for restore")
-	}
-	visibleRequests, err := s.ListDeviceRequests(ctx, nil, 100)
+	visibleRequests, err := s.ListCertificateRequests(ctx, nil, 100)
 	if err != nil {
 		t.Fatalf("list requests: %v", err)
 	}
 	for _, item := range visibleRequests {
 		if item.ID == pendingDeleteID {
-			t.Fatal("request for a deleted device must be hidden from normal lists")
+			t.Fatal("request for a deleted certificate must be hidden")
 		}
 	}
-	if err := s.RestoreTrash(ctx, "device", deviceID); err != nil {
-		t.Fatalf("restore device: %v", err)
+	if err := s.RestoreTrash(ctx, "certificate", issuedID); err != nil {
+		t.Fatalf("restore certificate: %v", err)
 	}
-	visibleRequests, err = s.ListDeviceRequests(ctx, nil, 100)
+	visibleRequests, err = s.ListCertificateRequests(ctx, nil, 100)
 	if err != nil {
 		t.Fatalf("list restored requests: %v", err)
 	}
@@ -459,28 +429,11 @@ func TestDeviceRequestSubmissionApprovalRejectionAndDeleteWithDB(t *testing.T) {
 		}
 	}
 	if !foundRequest {
-		t.Fatal("restoring device must restore its pending request visibility")
-	}
-	if err := s.SoftDeleteDevice(ctx, deviceID); err != nil {
-		t.Fatalf("delete device after request restore: %v", err)
-	}
-	if _, err := s.FindOwnedDevice(ctx, userID, deviceID); err == nil {
-		t.Fatal("deleted device must not remain visible to its owner")
+		t.Fatal("restoring certificate must restore its linked request visibility")
 	}
 
-	// A fresh pending request exercises the admin notification derivation.
-	notificationDeviceID := uuid.New()
-	notificationRequestID := uuid.New()
-	notificationUser := userID
-	notificationDevice := domain.Device{
-		ID: notificationDeviceID, UserID: &notificationUser, Name: "通知测试设备", Platform: "Linux",
-		State: domain.DevicePending, Note: "设备申请待审批", ConfigReady: false,
-	}
-	notificationRequest := DeviceRequest{
-		ID: notificationRequestID, UserID: notificationUser, Kind: "new_device", DeviceName: "通知测试设备",
-		Platform: "Linux", Reason: "通知测试", ValidityDays: 365,
-	}
-	if err := s.CreateDeviceWithRequest(ctx, notificationDevice, notificationRequest); err != nil {
+	notificationRequest := CertificateRequest{ID: uuid.New(), UserID: userID, Kind: "new_certificate", CertificateName: "通知测试证书", Platform: "Linux", Reason: "通知测试", ValidityDays: 365}
+	if err := s.CreateCertificateRequest(ctx, notificationRequest); err != nil {
 		t.Fatalf("create notification request: %v", err)
 	}
 	items, unread, err := s.ListNotifications(ctx, adminID, 100)
@@ -492,22 +445,23 @@ func TestDeviceRequestSubmissionApprovalRejectionAndDeleteWithDB(t *testing.T) {
 	}
 	found := false
 	for _, item := range items {
-		if item.Type == "device_request" && item.TargetID != nil && *item.TargetID == notificationDeviceID {
+		if item.Type == "certificate_request" && item.TargetID != nil && *item.TargetID == notificationRequest.ID {
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Fatal("admin notification must point to the newly created device")
+		t.Fatal("admin notification must point to the new certificate request")
 	}
+
 }
 
-// TestDeviceListDerivesFailedIssuanceStatusWithDB verifies the admin device
-// list derivation end to end against a live PostgreSQL: a device whose latest
+// TestCertificateAssetListDerivesFailedIssuanceStatusWithDB verifies the admin certificate
+// list derivation end to end against a live PostgreSQL: a certificate whose latest
 // certificate_issue task failed (and which has no certificate row) derives
-// portal status "failed", while a never-submitted device stays "unissued".
+// portal status "failed", while a never-submitted certificate stays "unissued".
 // It requires a live PostgreSQL; set TUNNELDECK_TEST_DATABASE_URL to run it.
-func TestDeviceListDerivesFailedIssuanceStatusWithDB(t *testing.T) {
+func TestCertificateAssetListDerivesFailedIssuanceStatusWithDB(t *testing.T) {
 	dsn := os.Getenv("TUNNELDECK_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("TUNNELDECK_TEST_DATABASE_URL not set; skipping DB-backed failed-issuance test")
@@ -533,82 +487,82 @@ func TestDeviceListDerivesFailedIssuanceStatusWithDB(t *testing.T) {
 	failedID := uuid.New()
 	neverID := uuid.New()
 	if _, err := db.ExecContext(ctx, `
-		INSERT INTO devices(id, user_id, name, platform, state, config_ready)
+		INSERT INTO certificates(id, user_id, name, platform, state, config_ready)
 		VALUES ($1, $2, '签发失败设备', 'Windows', 'pending', false),
 		       ($3, $4, '未提交设备', 'Windows', 'pending', false)`,
 		failedID, userID, neverID, userID); err != nil {
-		t.Fatalf("seed devices: %v", err)
+		t.Fatalf("seed certificates: %v", err)
 	}
 	opID := uuid.New()
 	if _, err := db.ExecContext(ctx, `
 		INSERT INTO operations(id, idempotency_key, type, target_type, target_id, state, request_id, input, result)
-		VALUES ($1, $2, 'certificate_issue', 'device', $3, 'failed', 'req-fail-issue', $4, '{}'::jsonb)`,
+		VALUES ($1, $2, 'certificate_issue', 'certificate', $3, 'failed', 'req-fail-issue', $4, '{}'::jsonb)`,
 		opID, "fail-issue-"+opID.String(), failedID,
-		`{"device":{"id":"`+failedID.String()+`","new":false},"common_name":"td-dev-test01","purpose":"issue"}`); err != nil {
+		`{"certificate":{"id":"`+failedID.String()+`","new":false},"common_name":"td-dev-test01","purpose":"issue"}`); err != nil {
 		t.Fatalf("seed failed operation: %v", err)
 	}
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(ctx, `DELETE FROM operations WHERE target_id = ANY($1)`, []uuid.UUID{failedID, neverID})
-		_, _ = db.ExecContext(ctx, `DELETE FROM devices WHERE id = ANY($1)`, []uuid.UUID{failedID, neverID})
+		_, _ = db.ExecContext(ctx, `DELETE FROM certificates WHERE id = ANY($1)`, []uuid.UUID{failedID, neverID})
 		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, userID)
 	})
 
-	devices, err := s.ListDevices(ctx, &userID, 100)
+	certificates, err := s.ListCertificateAssets(ctx, &userID, 100)
 	if err != nil {
-		t.Fatalf("list devices: %v", err)
+		t.Fatalf("list certificates: %v", err)
 	}
-	var failedDevice, neverDevice domain.Device
-	for _, d := range devices {
+	var failedCertificateAsset, neverCertificateAsset domain.CertificateAsset
+	for _, d := range certificates {
 		if d.ID == failedID {
-			failedDevice = d
+			failedCertificateAsset = d
 		}
 		if d.ID == neverID {
-			neverDevice = d
+			neverCertificateAsset = d
 		}
 	}
-	if failedDevice.ID.String() == "" || neverDevice.ID.String() == "" {
-		t.Fatal("seeded devices must appear in the list")
+	if failedCertificateAsset.ID.String() == "" || neverCertificateAsset.ID.String() == "" {
+		t.Fatal("seeded certificates must appear in the list")
 	}
-	statuses, err := s.ListDeviceCertStatuses(ctx, []domain.Device{failedDevice, neverDevice})
+	statuses, err := s.ListCertificateAssetCertStatuses(ctx, []domain.CertificateAsset{failedCertificateAsset, neverCertificateAsset})
 	if err != nil {
 		t.Fatalf("list cert statuses: %v", err)
 	}
 	if got := statuses[failedID].CertStatus; got != CertStatusFailed {
-		t.Fatalf("failed-issue device: expected failed, got %q", got)
+		t.Fatalf("failed-issue certificate: expected failed, got %q", got)
 	}
 	if got := statuses[neverID].CertStatus; got != CertStatusPending {
-		t.Fatalf("never-submitted pending device: expected pending, got %q", got)
+		t.Fatalf("never-submitted pending certificate: expected pending, got %q", got)
 	}
 
 	// A live retry task wins over the stale terminal failure.
 	retryID := uuid.New()
 	if _, err := db.ExecContext(ctx, `
 		INSERT INTO operations(id, idempotency_key, type, target_type, target_id, state, request_id, input, result)
-		VALUES ($1, $2, 'certificate_issue', 'device', $3, 'running', 'req-retry-issue', $4, '{}'::jsonb)`,
+		VALUES ($1, $2, 'certificate_issue', 'certificate', $3, 'running', 'req-retry-issue', $4, '{}'::jsonb)`,
 		retryID, "retry-issue-"+retryID.String(), failedID,
-		`{"device":{"id":"`+failedID.String()+`","new":false},"common_name":"td-dev-test02","purpose":"issue"}`); err != nil {
+		`{"certificate":{"id":"`+failedID.String()+`","new":false},"common_name":"td-dev-test02","purpose":"issue"}`); err != nil {
 		t.Fatalf("seed retry operation: %v", err)
 	}
 	t.Cleanup(func() {
 		_, _ = db.ExecContext(ctx, `DELETE FROM operations WHERE id = $1`, retryID)
 	})
-	devices, err = s.ListDevices(ctx, &userID, 100)
+	certificates, err = s.ListCertificateAssets(ctx, &userID, 100)
 	if err != nil {
-		t.Fatalf("list devices with retry: %v", err)
+		t.Fatalf("list certificates with retry: %v", err)
 	}
-	for _, d := range devices {
+	for _, d := range certificates {
 		if d.ID == failedID {
-			failedDevice = d
+			failedCertificateAsset = d
 		}
 	}
-	statuses, err = s.ListDeviceCertStatuses(ctx, []domain.Device{failedDevice})
+	statuses, err = s.ListCertificateAssetCertStatuses(ctx, []domain.CertificateAsset{failedCertificateAsset})
 	if err != nil {
 		t.Fatalf("list cert statuses with retry: %v", err)
 	}
 	if got := statuses[failedID].CertStatus; got != CertStatusIssuing {
-		t.Fatalf("device with live retry: expected issuing, got %q", got)
+		t.Fatalf("certificate with live retry: expected issuing, got %q", got)
 	}
 	if !statuses[failedID].Issuing {
-		t.Fatal("device with live retry must report issuing")
+		t.Fatal("certificate with live retry must report issuing")
 	}
 }

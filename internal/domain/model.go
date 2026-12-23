@@ -32,28 +32,29 @@ const (
 	AccountDisabling  AccountState = "disabling"
 )
 
-type DeviceState string
+type CertificateAssetState string
 
 const (
-	DevicePending  DeviceState = "pending"
-	DeviceActive   DeviceState = "active"
-	DeviceDisabled DeviceState = "disabled"
-	DeviceDeleted  DeviceState = "deleted"
-	DeviceExpiring DeviceState = "expiring"
-	DeviceFailed   DeviceState = "failed"
-	DeviceRejected DeviceState = "rejected"
+	CertificateAssetPending  CertificateAssetState = "pending"
+	CertificateAssetActive   CertificateAssetState = "active"
+	CertificateAssetDisabled CertificateAssetState = "disabled"
+	CertificateAssetDeleted  CertificateAssetState = "deleted"
+	CertificateAssetExpiring CertificateAssetState = "expiring"
+	CertificateAssetFailed   CertificateAssetState = "failed"
+	CertificateAssetRejected CertificateAssetState = "rejected"
 )
 
 type CertificateState string
 
 const (
-	CertificatePending  CertificateState = "pending"
-	CertificateValid    CertificateState = "valid"
-	CertificateExpiring CertificateState = "expiring"
-	CertificateExpired  CertificateState = "expired"
-	CertificateRevoking CertificateState = "revoking"
-	CertificateRevoked  CertificateState = "revoked"
-	CertificateFailed   CertificateState = "failed"
+	CertificatePending    CertificateState = "pending"
+	CertificateValid      CertificateState = "valid"
+	CertificateExpiring   CertificateState = "expiring"
+	CertificateExpired    CertificateState = "expired"
+	CertificateRevoking   CertificateState = "revoking"
+	CertificateRevoked    CertificateState = "revoked"
+	CertificateSuperseded CertificateState = "superseded"
+	CertificateFailed     CertificateState = "failed"
 )
 
 type PolicyMode string
@@ -191,10 +192,10 @@ type User struct {
 	DeletePending      bool         `json:"delete_pending"`
 }
 
-// DeviceCertificateBrief is the latest certificate projection attached to
-// a device list row so the admin UI can act on the certificate (renew,
-// rotate, revoke) without an extra round trip per device.
-type DeviceCertificateBrief struct {
+// CertificateVersionBrief is the latest certificate projection attached to
+// a certificate list row so the admin UI can act on the certificate (renew,
+// rotate, revoke) without an extra round trip per certificate.
+type CertificateVersionBrief struct {
 	ID          uuid.UUID        `json:"id"`
 	Serial      string           `json:"serial"`
 	State       CertificateState `json:"state"`
@@ -202,23 +203,23 @@ type DeviceCertificateBrief struct {
 	ConfigReady bool             `json:"config_ready"`
 }
 
-// DevicePortalStatus is the portal-facing certificate state of one device. It
-// is derived from the latest certificate row plus the device state so the portal
+// CertificatePortalStatus is the portal-facing certificate state of one certificate. It
+// is derived from the latest certificate row plus the certificate state so the portal
 // can tell "revoked" apart from "never issued" without guessing.
-type DevicePortalStatus struct {
+type CertificatePortalStatus struct {
 	// CertStatus is one of: valid, expiring, expired, revoked, failed,
 	// issuing, unissued, disabled.
 	CertStatus string `json:"cert_status"`
 	// Issuing is true only while a live certificate issuance task exists for a
-	// device that has no certificate yet.
+	// certificate that has no certificate yet.
 	Issuing bool `json:"issuing"`
 }
 
-// DevicePolicyBrief is the active routing policy projection attached to a
-// device list row so the admin UI can show a policy summary (mode, route
-// count) without a per-device round trip. The full revision lives in the
+// CertificatePolicyBrief is the active routing policy projection attached to a
+// certificate list row so the admin UI can show a policy summary (mode, route
+// count) without a per-certificate round trip. The full revision lives in the
 // routing-policy drawer.
-type DevicePolicyBrief struct {
+type CertificatePolicyBrief struct {
 	Mode       PolicyMode   `json:"mode"`
 	RouteCIDRs []string     `json:"route_cidrs"`
 	DNSServers []string     `json:"dns_servers"`
@@ -227,27 +228,28 @@ type DevicePolicyBrief struct {
 	Source     PolicySource `json:"source"`
 }
 
-type Device struct {
-	ID             uuid.UUID   `json:"id"`
-	UserID         *uuid.UUID  `json:"user_id,omitempty"`
-	Name           string      `json:"name"`
-	Platform       string      `json:"platform"`
-	CurrentCN      string      `json:"current_cn,omitempty"`
-	State          DeviceState `json:"state"`
-	Note           string      `json:"note"`
-	ConfigReady    bool        `json:"config_ready"`
-	LastSeenAt     *time.Time  `json:"last_seen_at,omitempty"`
-	CreatedAt      time.Time   `json:"created_at"`
-	PolicyRevision *uuid.UUID  `json:"policy_revision_id,omitempty"`
-	// Certificate carries the latest certificate projection for list rows.
-	Certificate *DeviceCertificateBrief `json:"certificate,omitempty"`
+type CertificateAsset struct {
+	ID                uuid.UUID             `json:"id"`
+	UserID            *uuid.UUID            `json:"user_id,omitempty"`
+	Name              string                `json:"name"`
+	Platform          string                `json:"platform"`
+	CurrentCN         string                `json:"current_cn,omitempty"`
+	State             CertificateAssetState `json:"state"`
+	DeviceDescription string                `json:"device_description"`
+	Note              string                `json:"note"`
+	ConfigReady       bool                  `json:"config_ready"`
+	LastSeenAt        *time.Time            `json:"last_seen_at,omitempty"`
+	CreatedAt         time.Time             `json:"created_at"`
+	PolicyRevision    *uuid.UUID            `json:"policy_revision_id,omitempty"`
+	// CertificateVersion carries the latest certificate projection for list rows.
+	CertificateVersion *CertificateVersionBrief `json:"certificate,omitempty"`
 	// PortalStatus is the derived portal-facing certificate status for the
-	// device. It is only populated by portal-facing list endpoints; admin list
-	// rows keep using Certificate.State directly.
-	PortalStatus *DevicePortalStatus `json:"portal_status,omitempty"`
+	// certificate. It is only populated by portal-facing list endpoints; admin list
+	// rows keep using CertificateVersion.State directly.
+	PortalStatus *CertificatePortalStatus `json:"portal_status,omitempty"`
 	// Policy carries the active routing policy projection for list rows.
-	Policy *DevicePolicyBrief `json:"policy,omitempty"`
-	// VpnCredential is the safe display state of the device VPN password
+	Policy *CertificatePolicyBrief `json:"policy,omitempty"`
+	// VpnCredential is the safe display state of the certificate VPN password
 	// credential. It never contains any password or hash material.
 	VpnCredential *VpnCredentialState `json:"vpn_credential,omitempty"`
 }
@@ -301,28 +303,28 @@ const (
 type PolicySource string
 
 const (
-	PolicySourceServerDefault PolicySource = "server_default"
-	PolicySourceAdminCustom   PolicySource = "admin_custom"
-	PolicySourceDeviceRequest PolicySource = "device_request"
+	PolicySourceServerDefault      PolicySource = "server_default"
+	PolicySourceAdminCustom        PolicySource = "admin_custom"
+	PolicySourceCertificateRequest PolicySource = "certificate_request"
 )
 
-// IssueDeviceInput is the frozen, validated payload stored in
+// IssueCertificateAssetInput is the frozen, validated payload stored in
 // operations.input for a certificate_issue operation. The orchestrator must
 // never trust request data beyond this payload.
-type IssueDeviceInput struct {
-	CommonName  string            `json:"common_name"`
-	Purpose     IssuePurpose      `json:"purpose"`
-	Policy      RoutingPolicy     `json:"policy"`
-	FixedIP     string            `json:"fixed_ip,omitempty"`
-	RenewedFrom *uuid.UUID        `json:"renewed_from_id,omitempty"`
-	Rotation    *string           `json:"rotation_from_cn,omitempty"`
-	ActorID     *uuid.UUID        `json:"actor_id,omitempty"`
-	Device      IssueDeviceTarget `json:"device"`
+type IssueCertificateAssetInput struct {
+	CommonName       string                 `json:"common_name"`
+	Purpose          IssuePurpose           `json:"purpose"`
+	Policy           RoutingPolicy          `json:"policy"`
+	FixedIP          string                 `json:"fixed_ip,omitempty"`
+	RenewedFrom      *uuid.UUID             `json:"renewed_from_id,omitempty"`
+	Rotation         *string                `json:"rotation_from_cn,omitempty"`
+	ActorID          *uuid.UUID             `json:"actor_id,omitempty"`
+	CertificateAsset IssueCertificateTarget `json:"certificate"`
 }
 
-// IssueDeviceTarget selects device ownership at orchestration time. Exactly
+// IssueCertificateTarget selects certificate ownership at orchestration time. Exactly
 // one creation mode is resolved by the orchestrator.
-type IssueDeviceTarget struct {
+type IssueCertificateTarget struct {
 	New        bool       `json:"new"`
 	ID         *uuid.UUID `json:"id,omitempty"`
 	UserID     *uuid.UUID `json:"user_id,omitempty"`
@@ -332,10 +334,10 @@ type IssueDeviceTarget struct {
 	Standalone bool       `json:"standalone"`
 }
 
-// Certificate mirrors one row of the certificates table.
-type Certificate struct {
+// CertificateVersion mirrors one row of the certificates table.
+type CertificateVersion struct {
 	ID                     uuid.UUID        `json:"id"`
-	DeviceID               uuid.UUID        `json:"device_id"`
+	CertificateID          uuid.UUID        `json:"certificate_id"`
 	CommonName             string           `json:"common_name"`
 	Serial                 string           `json:"serial"`
 	Fingerprint            string           `json:"fingerprint"`
@@ -353,7 +355,7 @@ type Certificate struct {
 // PolicyRevision mirrors one immutable routing_policy_revisions row.
 type PolicyRevision struct {
 	ID              uuid.UUID    `json:"id"`
-	DeviceID        uuid.UUID    `json:"device_id"`
+	CertificateID   uuid.UUID    `json:"certificate_id"`
 	Version         int          `json:"version"`
 	SchemaVersion   int          `json:"schema_version"`
 	Mode            PolicyMode   `json:"mode"`
