@@ -125,7 +125,7 @@ ssh app227 'cd /opt/docker-data/TunnelDeck && ./deploy/deploy-tunneldeck.sh api 
 
 ## 内置客户端安装包
 
-- `client-installers/` 内置官方安装包（Git LFS 跟踪，克隆后需 `git lfs pull`），随 API 镜像打包到 `/app/client-installers`，作为首次部署的初始化来源。
+- `client-installers/` 内置官方安装包（二进制**不入库**，`.gitignore` 已忽略，部署打包不携带），随 API 镜像打包到 `/app/client-installers`，作为首次部署的初始化来源；部署时由部署人员另行提供安装包文件放入该目录（**须先放包再首次启动**，播种仅发生一次），缺失文件在播种时自动跳过。
 - API 启动时仅在 `client_packages` 表为空时从该目录播种一次（`seed.json` 描述文件 → 平台/名称/版本/外链），播种后数据库是唯一事实源；后续部署不会改动已有数据，删除或修改 `seed.json` 也不影响已播种内容。
 - 更新安装包 = 撤回旧版 + 在「系统管理 → 客户端安装包」上传新版并发布；门户用户始终看到已发布版本。
 - 要更换内置基线（如面向新部署的初始化版本），替换 `client-installers/` 文件并更新 `seed.json`，随后端一起部署；仅对空库（全新环境）生效，已有环境需手动清理由运营维护。

@@ -42,3 +42,11 @@ tunneldeck-agent.exe
 tunneldeck-agent
 tunneldeck-hostguard.exe
 .build-check/
+# 内置客户端安装包二进制不入库（部署时由部署人员另行提供下载包；本地保留）
+client-installers/*.msi
+client-installers/*.pkg
+client-installers/*.exe
+client-installers/*.dmg
+client-installers/*.apk
+client-installers/*.xapk
+client-installers/*.zip
