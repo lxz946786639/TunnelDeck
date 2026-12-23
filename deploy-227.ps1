@@ -40,7 +40,7 @@ $SyncPaths = @(
     'cmd'
     'internal'
     'migrations'
-    'client-installers'
+    'client-packages'
     'conf'
     'deploy'
     $ComposeFile
@@ -172,7 +172,7 @@ if ($Full) {
 $tarExcludeArgs = @()
 foreach ($pat in $ExcludePatterns) { $tarExcludeArgs += "--exclude=$pat" }
 # 安装包二进制不入库：部署打包跳过，由部署人员另行提供下载包放入部署目录
-foreach ($pat in @('client-installers/*.msi', 'client-installers/*.pkg', 'client-installers/*.exe', 'client-installers/*.dmg', 'client-installers/*.apk', 'client-installers/*.xapk', 'client-installers/*.zip')) { $tarExcludeArgs += "--exclude=$pat" }
+foreach ($pat in @('client-packages/*.msi', 'client-packages/*.pkg', 'client-packages/*.exe', 'client-packages/*.dmg', 'client-packages/*.apk', 'client-packages/*.xapk', 'client-packages/*.zip')) { $tarExcludeArgs += "--exclude=$pat" }
 
 & tar (@('-czf', $tarPath) + $tarExcludeArgs + @('--') + $actualPaths) 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) {

@@ -16,10 +16,8 @@ import (
 func seedTestConfig(t *testing.T) (config.Config, string) {
 	t.Helper()
 	root := t.TempDir()
-	upload := t.TempDir()
 	cfg := config.Config{
-		ClientPackagePath:   upload,
-		ClientInstallerPath: root,
+		ClientPackagePath: root,
 	}
 	return cfg, root
 }
@@ -68,12 +66,10 @@ func TestSeedBundledClientPackagesSeedsEmptyTable(t *testing.T) {
 	st := openSeedStore(t)
 	clearClientPackages(t, st)
 	cfg, root := seedTestConfig(t)
-	installer := filepath.Join(root, "installer.msi")
-	if err := os.WriteFile(installer, []byte("fake-installer-bytes"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	// Bundled installer files are NOT required to exist for seeding; they are
+	// supplied by deploy staff into the same bind-mounted directory.
 	writeSeedManifest(t, root, []bundledClientPackage{
-		{Kind: "package", Platform: "Windows", Name: "OpenVPN Connect", Version: "2026-12-17", File: "installer.msi", Description: "d"},
+		{Kind: "package", Platform: "Windows", Name: "OpenVPN Connect", Version: "3.9.1.5153", File: "installer.msi", Description: "d"},
 		{Kind: "link", Platform: "Android", Name: "OpenVPN Connect", Version: "Google Play", ExternalURL: "https://play.google.com/store/apps/details?id=net.openvpn.openvpn"},
 	})
 	if err := SeedBundledClientPackages(context.Background(), st, cfg); err != nil {
@@ -98,14 +94,23 @@ func TestSeedBundledClientPackagesSeedsEmptyTable(t *testing.T) {
 	if pkgItem == nil || linkItem == nil {
 		t.Fatalf("expected one package and one link, got %+v", items)
 	}
-	if pkgItem.StorageRef == "" || pkgItem.SHA256 == "" {
-		t.Errorf("package record missing storage/sha: %+v", pkgItem)
+	// storage_ref points at the bundled file name (same directory as uploads);
+	// sha256 is intentionally empty because seeding never hashes files.
+	if pkgItem.StorageRef != "client-packages/installer.msi" {
+		t.Errorf("storage_ref = %q, want client-packages/installer.msi", pkgItem.StorageRef)
 	}
-	if pkgItem.StorageRef != "client-packages/"+pkgItem.ID.String()+".msi" {
-		t.Errorf("storage_ref = %q", pkgItem.StorageRef)
+	if pkgItem.SHA256 != "" {
+		t.Errorf("seeded sha256 should be empty, got %q", pkgItem.SHA256)
 	}
-	if _, err := os.Stat(filepath.Join(cfg.ClientPackagePath, pkgItem.ID.String()+".msi")); err != nil {
-		t.Errorf("uploaded file missing: %v", err)
+	// Seeding must not copy anything into the package directory.
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Name() != "seed.json" {
+			t.Errorf("unexpected file in package dir after seed: %s", entry.Name())
+		}
 	}
 	if linkItem.ExternalURL != "https://play.google.com/store/apps/details?id=net.openvpn.openvpn" {
 		t.Errorf("link external_url = %q", linkItem.ExternalURL)
@@ -149,7 +154,8 @@ func TestSeedBundledClientPackagesSkipsInvalidEntries(t *testing.T) {
 	clearClientPackages(t, st)
 	cfg, root := seedTestConfig(t)
 	writeSeedManifest(t, root, []bundledClientPackage{
-		{Kind: "package", Platform: "Windows", Name: "missing-file", Version: "1.0", File: "absent.msi"},
+		// Missing files are seeded fine now (existence is not checked);
+		// only traversal, bad scheme and missing required fields are rejected.
 		{Kind: "package", Platform: "Windows", Name: "traversal", Version: "1.0", File: "../evil.msi"},
 		{Kind: "link", Platform: "iOS", Name: "bad-scheme", Version: "1.0", ExternalURL: "http://insecure.example"},
 		{Kind: "package", Platform: "", Name: "no-platform", Version: "1.0", File: "x.msi"},

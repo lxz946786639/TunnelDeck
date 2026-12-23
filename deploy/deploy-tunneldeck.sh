@@ -103,10 +103,10 @@ sync_files() {
     fi
     [ -d "$repo_root/migrations" ] && cp -rf "$repo_root/migrations/." "$DEPLOY_DIR/migrations/"
     # 安装包二进制不入库：仅同步 seed.json/README.md 等元数据，二进制由部署人员另行提供
-    if [ -d "$repo_root/client-installers" ]; then
-      mkdir -p "$DEPLOY_DIR/client-installers"
+    if [ -d "$repo_root/client-packages" ]; then
+      mkdir -p "$DEPLOY_DIR/client-packages"
       for ci in seed.json README.md; do
-        [ -f "$repo_root/client-installers/$ci" ] && cp -f "$repo_root/client-installers/$ci" "$DEPLOY_DIR/client-installers/$ci"
+        [ -f "$repo_root/client-packages/$ci" ] && cp -f "$repo_root/client-packages/$ci" "$DEPLOY_DIR/client-packages/$ci"
       done
     fi
     for d in cmd internal; do
@@ -146,7 +146,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql-clie
 COPY .build/tunneldeck-api /app/tunneldeck-api
 RUN chmod +x /app/tunneldeck-api
 COPY migrations /app/migrations
-COPY client-installers /app/client-installers
 COPY frontend/static /app/frontend/static
 USER tunneldeck
 EXPOSE 18080
@@ -186,7 +185,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql-clie
 COPY .build/tunneldeck-api /app/tunneldeck-api
 RUN chmod +x /app/tunneldeck-api
 COPY migrations /app/migrations
-COPY client-installers /app/client-installers
 COPY frontend/static /app/frontend/static
 USER tunneldeck
 EXPOSE 18080

@@ -64,3 +64,13 @@ certificates.go
 helpers.go
 main.go
 src
+
+
+# 内置客户端安装包二进制不入库也不进构建上下文（部署时由部署人员另行提供）
+client-packages/*.msi
+client-packages/*.pkg
+client-packages/*.exe
+client-packages/*.dmg
+client-packages/*.apk
+client-packages/*.xapk
+client-packages/*.zip

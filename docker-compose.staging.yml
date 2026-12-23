@@ -38,11 +38,12 @@ services:
       TUNNELDECK_COOKIE_SECURE: "false"
       TUNNELDECK_MIGRATIONS_PATH: /app/migrations
       TUNNELDECK_AGENT_SOCKET: /run/tunneldeck/agent.sock
-      TUNNELDECK_CLIENT_INSTALLER_PATH: /app/client-installers
+      TUNNELDECK_CLIENT_PACKAGE_PATH: /var/lib/tunneldeck/client-packages
     ports:
       - "18080:18080"
     volumes:
       - tunneldeck-staging-agent-socket:/run/tunneldeck
+      - ./client-packages:/var/lib/tunneldeck/client-packages
     depends_on:
       tunneldeck-postgres:
         condition: service_healthy

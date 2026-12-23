@@ -1,0 +1,56 @@
+{
+  "packages": [
+    {
+      "kind": "package",
+      "platform": "Windows",
+      "name": "OpenVPN Connect",
+      "version": "3.9.1.5153",
+      "file": "openvpn-connect-v3-windows.msi",
+      "description": "OpenVPN Connect 3 for Windows x64（官方直链下载）。",
+      "source_url": "https://openvpn.net/downloads/openvpn-connect-v3-windows.msi"
+    },
+    {
+      "kind": "package",
+      "platform": "Windows",
+      "name": "OpenVPN Connect",
+      "version": "3.9.1.5153",
+      "file": "openvpn-connect-v3-windows-x86.msi",
+      "description": "OpenVPN Connect 3 for Windows x86（官方直链下载）。",
+      "source_url": "https://openvpn.net/downloads/openvpn-connect-v3-windows-x86.msi"
+    },
+    {
+      "kind": "package",
+      "platform": "macOS",
+      "name": "OpenVPN Connect",
+      "version": "3.9.2.6318",
+      "file": "openvpn-connect-v3-macos-x86_64.pkg",
+      "description": "OpenVPN Connect 3 for macOS Intel（官方直链下载）。",
+      "source_url": "https://openvpn.net/downloads/openvpn-connect-v3-macos-x86_64.pkg"
+    },
+    {
+      "kind": "package",
+      "platform": "macOS",
+      "name": "OpenVPN Connect",
+      "version": "3.9.2.6318",
+      "file": "openvpn-connect-v3-macos-arm64.pkg",
+      "description": "OpenVPN Connect 3 for macOS Apple Silicon（官方直链下载）。",
+      "source_url": "https://openvpn.net/downloads/openvpn-connect-v3-macos-arm64.pkg"
+    },
+    {
+      "kind": "link",
+      "platform": "Android",
+      "name": "OpenVPN Connect",
+      "version": "Google Play",
+      "external_url": "https://play.google.com/store/apps/details?id=net.openvpn.openvpn",
+      "description": "Android 版请通过 Google Play 安装 OpenVPN Connect。"
+    },
+    {
+      "kind": "link",
+      "platform": "iOS",
+      "name": "OpenVPN Connect",
+      "version": "App Store",
+      "external_url": "https://apps.apple.com/us/app/openvpn-connect/id590379981",
+      "description": "iOS 版请通过 App Store 安装 OpenVPN Connect。"
+    }
+  ]
+}
