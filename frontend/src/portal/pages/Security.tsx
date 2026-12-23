@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { BadgeCheck, KeyRound, LogOut, Save, Send } from "lucide-react";
-import { Button, Card, CardHeader, PageHeader, DescList, Field, Input } from "../../ds/primitives";
-import { Banner } from "../../ds/feedback";
+import { Button, Card, CardHeader, DescList, Field, Input, PageHeader } from "../../ds/primitives";
+import { Banner, LoadingBlock } from "../../ds/feedback";
+import { Modal } from "../../ds/overlay";
 import { useSession } from "../../state/session";
 import { requestFailureMessage, fmtDateTime } from "../../lib/format";
 import { accountTypeLabel, myProfile } from "../portalApi";
@@ -14,6 +15,7 @@ export default function Security() {
   const { session, logout, updateDisplayName } = useSession();
   const me = myProfile(session!);
   const [open, set] = useState(false);
+  const [authOpen, setAuthOpen] = useState(false);
   const [name, setName] = useState(me.displayName);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -69,6 +71,12 @@ export default function Security() {
     }
   };
 
+  const openAuth = () => {
+    setVerificationError("");
+    setVerificationMessage("");
+    setAuthOpen(true);
+  };
+
   const applyVerification = async () => {
     if (submitting) return;
     const value = realName.trim();
@@ -97,6 +105,7 @@ export default function Security() {
       : verification?.state === "rejected"
         ? "未通过，可重新申请"
         : "未认证";
+  const canSubmitVerification = canApply && verificationChecked && verification?.state !== "pending";
 
   return (
     <>
@@ -118,10 +127,15 @@ export default function Security() {
                   }}
                 />
               </Field>
-              <div>
+              <div className="flex flex-wrap gap-2">
                 <Button variant="primary" icon={<Save size={15} />} disabled={!dirty} loading={saving} onClick={() => void saveName()}>
                   保存姓名
                 </Button>
+                {canApply && (
+                  <Button variant="secondary" icon={<BadgeCheck size={15} />} onClick={openAuth}>
+                    认证
+                  </Button>
+                )}
               </div>
             </div>
             <div className="mt-4 border-t border-line pt-4">
@@ -132,6 +146,7 @@ export default function Security() {
                   { label: "角色", value: "普通用户" },
                   { label: "账号来源", value: me.source === "registration" ? "用户注册" : "管理员创建" },
                   { label: "账号类型", value: accountTypeLabel(me.accountType) },
+                  { label: "认证状态", value: verificationLabel },
                   { label: "有效期", value: me.expiresAt ? fmtDateTime(me.expiresAt) : "长期" },
                   { label: "账号状态", value: me.status === "active" ? "正常" : "受限" },
                 ]}
@@ -158,10 +173,27 @@ export default function Security() {
             </Button>
           </div>
         </Card>
-        <div className="md:col-span-2">
-          <Card>
-            <CardHeader title="实名认证" />
-            <div className="space-y-4 p-5">
+      </div>
+      <Modal
+        open={authOpen}
+        title="实名认证"
+        onClose={() => setAuthOpen(false)}
+        footer={
+          <>
+            <Button onClick={() => setAuthOpen(false)}>关闭</Button>
+            {canSubmitVerification && (
+              <Button variant="primary" icon={<Send size={15} />} loading={submitting} onClick={() => void applyVerification()}>
+                提交认证申请
+              </Button>
+            )}
+          </>
+        }
+      >
+        <div className="space-y-4">
+          {!verificationChecked ? (
+            <LoadingBlock rows={3} />
+          ) : (
+            <>
               <DescList
                 cols={1}
                 items={[
@@ -178,25 +210,20 @@ export default function Security() {
               )}
               {verificationError && <Banner tone="bad">{verificationError}</Banner>}
               {verificationMessage && <Banner tone="ok">{verificationMessage}</Banner>}
-              {canApply && verificationChecked && verification?.state !== "pending" && (
-                <div className="max-w-md space-y-4 border-t border-line pt-4">
-                  <Field label="真实姓名" required hint="1–64 位，提交后由管理员审批">
-                    <Input
-                      value={realName}
-                      maxLength={64}
-                      placeholder="请输入真实姓名"
-                      disabled={submitting}
-                      onChange={(e) => {
-                        setRealName(e.target.value);
-                        setVerificationMessage("");
-                        setVerificationError("");
-                      }}
-                    />
-                  </Field>
-                  <Button variant="primary" icon={<Send size={15} />} loading={submitting} onClick={() => void applyVerification()}>
-                    提交认证申请
-                  </Button>
-                </div>
+              {canApply && verification?.state !== "pending" && (
+                <Field label="真实姓名" required hint="1–64 位，提交后由管理员审批">
+                  <Input
+                    value={realName}
+                    maxLength={64}
+                    placeholder="请输入真实姓名"
+                    disabled={submitting}
+                    onChange={(e) => {
+                      setRealName(e.target.value);
+                      setVerificationMessage("");
+                      setVerificationError("");
+                    }}
+                  />
+                </Field>
               )}
               {me.verified && (
                 <div className="flex items-center gap-2 text-sm text-ok">
@@ -204,10 +231,10 @@ export default function Security() {
                   已完成实名认证，账号长期有效。
                 </div>
               )}
-            </div>
-          </Card>
+            </>
+          )}
         </div>
-      </div>
+      </Modal>
       <ChangePasswordModal open={open} onClose={() => set(false)} />
     </>
   );

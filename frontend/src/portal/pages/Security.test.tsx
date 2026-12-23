@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Security from "./Security";
 
@@ -53,6 +53,7 @@ beforeEach(() => {
 describe("Security profile card", () => {
   it("lets the user edit their display name and saves it", async () => {
     render(<Security />);
+    expect(screen.queryByRole("button", { name: "认证" })).not.toBeInTheDocument();
     const input = screen.getByDisplayValue("张三");
     expect(input).toBeInTheDocument();
     fireEvent.change(input, { target: { value: "李四" } });
@@ -85,11 +86,14 @@ describe("Security real-name verification", () => {
       },
     });
     render(<Security />);
-    const input = await screen.findByPlaceholderText("请输入真实姓名");
+    fireEvent.click(await screen.findByRole("button", { name: "认证" }));
+    const dialog = await screen.findByRole("dialog", { name: "实名认证" });
+    const input = await within(dialog).findByPlaceholderText("请输入真实姓名");
     fireEvent.change(input, { target: { value: "李四" } });
-    fireEvent.click(screen.getByRole("button", { name: "提交认证申请" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "提交认证申请" }));
     await waitFor(() => expect(mocks.submitVerification).toHaveBeenCalledWith("李四"));
-    expect(await screen.findByText(/认证申请待管理员审批/)).toBeInTheDocument();
-    expect(screen.getByText(/申请姓名：李四/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/认证申请待管理员审批/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/申请姓名：李四/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "提交认证申请" })).not.toBeInTheDocument();
   });
 });
