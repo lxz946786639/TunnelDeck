@@ -71,10 +71,7 @@ function Write-LfScript { param([string]$Text, [string]$Path)
     # Remote bash scripts must use LF line endings. Set-Content on Windows PowerShell
     # writes CRLF even with -NoNewline, and bash then fails on every line with
     # CR + ": command not found" or "set: pipefail: invalid option name". Write raw LF bytes.
-    $normalized = $Text.Replace("
-", "
-").Replace("", "
-")
+    $normalized = $Text.Replace("`r`n", "`n")
     [System.IO.File]::WriteAllText($Path, $normalized, [System.Text.Encoding]::ASCII)
 }
 
