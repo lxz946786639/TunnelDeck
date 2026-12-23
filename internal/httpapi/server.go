@@ -1047,7 +1047,6 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 			requestID = &pending.ID
 		}
 	}
-	commonName := "td-dev-" + uuid.NewString()[:8]
 	assetID := input.CertificateID
 	var newAsset *domain.CertificateAsset
 	if assetID == nil {
@@ -1055,6 +1054,19 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 		assetID = &id
 		newAsset = &domain.CertificateAsset{ID: id, UserID: input.UserID, Name: input.Name, Platform: input.Platform, Note: input.Note, DeviceDescription: input.DeviceDescription, State: domain.CertificateAssetPending}
 	}
+	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if idempotencyKey == "" || len(idempotencyKey) > 200 {
+		idempotencyKey = requestIDFromContext(r.Context())
+	}
+	if existing, err := s.Store.FindOperationByIdempotencyKey(r.Context(), idempotencyKey); err == nil {
+		if existing.Type != "certificate_issue" || existing.TargetType != "certificate" || existing.TargetID == nil || (input.CertificateID != nil && *existing.TargetID != *assetID) {
+			writeError(w, r, http.StatusConflict, "IDEMPOTENCY_KEY_REUSED", "幂等键已用于其他操作", nil)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"operation_id": existing.ID, "certificate_id": existing.TargetID, "operation": existing, "replayed": true})
+		return
+	}
+	commonName := "td-dev-" + uuid.NewString()[:8]
 	target := operations.IssueTarget{New: false, ID: assetID, UserID: input.UserID, Name: input.Name, Platform: input.Platform, Note: input.Note, DeviceDescription: input.DeviceDescription}
 	issueInput := operations.IssueInput{
 		CommonName:            commonName,
@@ -1073,10 +1085,6 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 		VpnPasswordEncrypted:  encryptedPassword,
 		VpnPasswordSource:     mode,
 	}
-	idempotencyKey := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
-	if idempotencyKey == "" || len(idempotencyKey) > 200 {
-		idempotencyKey = requestIDFromContext(r.Context())
-	}
 	now := time.Now().UTC()
 	op := domain.Operation{ID: uuid.New(), Type: "certificate_issue", TargetType: "certificate", TargetID: assetID, State: "queued", RequestID: requestIDFromContext(r.Context()), CreatedAt: now, UpdatedAt: now}
 	queued, err := s.Store.QueueCertificateIssuance(r.Context(), op, idempotencyKey, &session.User.ID, issueInput, newAsset, nil)
@@ -1084,12 +1092,19 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusConflict, "OPERATION_CREATE_FAILED", "签发任务创建失败，可能存在重复提交", nil)
 		return
 	}
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.issue_requested", "certificate", assetID, queued.RequestID, "api", "accepted", map[string]any{"common_name": commonName, "purpose": purpose, "operation_id": queued.ID, "validity_days": days, "vpn_credential_mode": mode})
+	replayed := queued.ID != op.ID
+	if !replayed {
+		_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.issue_requested", "certificate", assetID, queued.RequestID, "api", "accepted", map[string]any{"common_name": commonName, "purpose": purpose, "operation_id": queued.ID, "validity_days": days, "vpn_credential_mode": mode})
+	}
 	certificateID := queued.TargetID
 	if certificateID == nil {
 		certificateID = assetID
 	}
-	writeJSON(w, http.StatusAccepted, map[string]any{"operation_id": queued.ID, "certificate_id": certificateID, "operation": queued})
+	status := http.StatusAccepted
+	if replayed {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, map[string]any{"operation_id": queued.ID, "certificate_id": certificateID, "operation": queued, "replayed": replayed})
 }
 
 // networkDefaults returns or saves the global routing and DNS defaults.

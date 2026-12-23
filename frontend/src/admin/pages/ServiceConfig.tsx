@@ -43,21 +43,22 @@ type ServiceField = {
   options?: string[];
   hint?: string;
   restart?: boolean;
+  readOnly?: boolean;
   impact?: string;
   critical?: boolean;
 };
 
 const serviceFields: ServiceField[] = [
   { key: "protocol", label: "监听协议", kind: "select", options: ["udp", "tcp"], restart: true, impact: "修改后已签发客户端的 .ovpn 配置将失效，需重新下载", critical: true },
-  { key: "port", label: "监听端口", kind: "number", hint: "容器内部端口（宿主机映射：11194）", restart: true, impact: "修改后客户端连接地址变更，已签发 .ovpn 需重新下载", critical: true },
+  { key: "port", label: "监听端口", kind: "number", hint: "容器内部端口固定为 1194；宿主机映射由部署配置管理", readOnly: true },
   { key: "cipher", label: "加密套件", kind: "select", options: ["AES-256-GCM", "AES-128-GCM"], restart: true, impact: "修改后客户端与服务端加密套件不匹配，握手将失败", critical: true },
-  { key: "topology", label: "拓扑", kind: "select", options: ["subnet", "net30", "p2p"], restart: true, impact: "修改后客户端 IP 分配方式变更，可能导致路由异常", critical: true },
+  { key: "topology", label: "拓扑", kind: "select", options: ["subnet"], readOnly: true, impact: "系统固定为 subnet，确保固定 IP、CCD 和客户端配置保持一致" },
   { key: "keepalive", label: "Keepalive（如 10 60）", kind: "text", hint: "间隔与超时（秒）", restart: true, impact: "仅影响服务端心跳检测，不影响客户端连接" },
   { key: "persist_key", label: "持久化本地端口", kind: "bool", restart: true, impact: "仅影响服务端进程行为，不影响客户端" },
   { key: "max_clients", label: "客户端上限", kind: "number", hint: "≥1", restart: true, impact: "限制并发连接数，不影响已有客户端" },
-  { key: "log", label: "日志级别", kind: "select", options: ["level0", "level3", "level5"], restart: false, impact: "仅影响日志输出级别" },
-  { key: "status", label: "状态版本", kind: "select", options: ["1", "3"], restart: false, impact: "仅影响状态文件输出频率" },
-  { key: "duplicate_cn", label: "允许重复 CN", kind: "bool", restart: true, impact: "允许重复 CN 可能导致证书混淆，存在安全风险" },
+  { key: "log", label: "日志级别", kind: "select", options: ["level0", "level3", "level5"], restart: true, impact: "应用配置时会自动受控重启 OpenVPN" },
+  { key: "status", label: "状态版本", kind: "select", options: ["1", "3"], restart: true, impact: "应用配置时会自动受控重启 OpenVPN" },
+  { key: "duplicate_cn", label: "重复 CN", kind: "bool", readOnly: true, impact: "系统固定关闭，避免同名证书造成身份混淆" },
 ];
 
 export default function ServiceConfig() {
@@ -214,12 +215,22 @@ export default function ServiceConfig() {
   const currentValues: Record<string, string> = {};
   const raw = (latest?.values ?? {}) as Record<string, unknown>;
   for (const f of serviceFields) {
+    if (f.key === "topology") {
+      currentValues[f.key] = "subnet";
+      continue;
+    }
     const v = raw[f.key];
     if (typeof v === "boolean") currentValues[f.key] = v ? "true" : "false";
     else if (v !== undefined && v !== null) currentValues[f.key] = String(v);
   }
 
-  const edit = (key: string, value: string) => setValues((prev) => ({ ...prev, [key]: value }));
+  const edit = (key: string, value: string) => {
+    if (serviceFields.find((field) => field.key === key)?.readOnly) return;
+    setValues((prev) => ({ ...prev, [key]: value }));
+    // A preview is a concrete draft revision. Any edit after preview must
+    // invalidate it so the apply button can never publish stale values.
+    setPreview(null);
+  };
 
   const toTyped = (map: Record<string, string>): Record<string, unknown> => {
     const out: Record<string, unknown> = {};
@@ -230,15 +241,19 @@ export default function ServiceConfig() {
       else if (field.kind === "bool") out[k] = v === "true";
       else out[k] = v;
     }
+    out.topology = "subnet";
     return out;
   };
 
-  const doPreview = async () => {
+  const doPreview = async (
+    draft: Record<string, string> = values,
+    defaults: Record<string, string> | null = restoredDefaults,
+  ) => {
     setBusy(true);
     setError("");
     setPreview(null);
     try {
-      const typed = toTyped({ ...currentValues, ...values, ...(restoredDefaults ?? {}) });
+      const typed = toTyped({ ...currentValues, ...(defaults ?? {}), ...draft });
       const result = await previewServerConfig(typed);
       setPreview({ revision_id: result.revision_id, values: typed });
     } catch (cause) {
@@ -301,7 +316,7 @@ export default function ServiceConfig() {
       setValues(next);
       setRestoredDefaults(next);
       setPreview(null);
-      await doPreview();
+      await doPreview(next, next);
     } catch (cause) {
       setError(requestFailureMessage(cause, "推荐默认值读取失败"));
     } finally {
@@ -387,6 +402,7 @@ export default function ServiceConfig() {
   const effectiveValues = { ...currentValues, ...(restoredDefaults ?? {}), ...values };
   const changedKeys = serviceFields
     .map((f) => f.key)
+    .filter((key) => !serviceFields.find((f) => f.key === key)?.readOnly)
     .filter((k) => effectiveValues[k] !== (currentValues[k] ?? ""));
 
   const routeTableState = routesError ? "error" : routesLoading ? "loading" : "ready";
@@ -524,6 +540,7 @@ export default function ServiceConfig() {
               {f.kind === "select" || f.kind === "bool" ? (
                 <Select
                   value={values[f.key] ?? currentValues[f.key] ?? ""}
+                  disabled={f.readOnly}
                   onChange={(e) => edit(f.key, e.target.value)}
                 >
                   <option value="">未设置</option>
@@ -543,6 +560,7 @@ export default function ServiceConfig() {
               ) : (
                 <Input
                   value={values[f.key] ?? currentValues[f.key] ?? ""}
+                  disabled={f.readOnly}
                   onChange={(e) => edit(f.key, e.target.value)}
                 />
               )}
@@ -562,10 +580,7 @@ export default function ServiceConfig() {
         {preview && (
           <div className="border-t border-line px-4 py-3">
             <Banner tone="ok" title="预检通过，已生成配置版本">
-              新版本已登记（草稿），确认后将创建应用任务。
-              {serviceFields.some((f) => f.restart && changedKeys.includes(f.key))
-                ? "本次修改包含需要重启服务的参数，应用后建议执行受控重启。"
-                : ""}
+              新版本已登记（草稿）。确认后会发布配置并自动受控重启 OpenVPN。
             </Banner>
             {changedKeys.some((k) => serviceFields.find((f) => f.key === k)?.critical) && (
               <Banner tone="warn" title="⚠️ 包含影响客户端连接的关键参数">
@@ -845,14 +860,12 @@ export default function ServiceConfig() {
           title: "应用服务配置",
           target: "OpenVPN 服务参数（新版本）",
           impact: [
-            "通过代理写入结构化配置并标记版本为已应用。",
+            "通过代理写入结构化配置，发布后自动受控重启 OpenVPN 并标记版本为已应用。",
             ...changedKeys
               .map((k) => serviceFields.find((f) => f.key === k))
               .filter((f): f is ServiceField => Boolean(f?.critical))
               .map((f) => `⚠️ ${f.label}：${f.impact}`),
-            serviceFields.some((f) => f.restart && changedKeys.includes(f.key))
-              ? "包含需重启参数：应用后需要受控重启才能生效。"
-              : "无需重启即可生效。",
+            "应用期间 OpenVPN 会短暂中断，服务恢复后新配置才会生效。",
           ],
           interruption: "应用期间服务可能短暂中断。",
           confirmLabel: "创建应用任务",

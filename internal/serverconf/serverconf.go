@@ -9,9 +9,231 @@ import (
 	"bufio"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+var keepalivePattern = regexp.MustCompile(`^[1-9][0-9]* [1-9][0-9]*$`)
+
+var supportedKeys = map[string]bool{
+	"protocol": true, "port": true, "cipher": true, "topology": true,
+	"keepalive": true, "persist_key": true, "max_clients": true,
+	"log": true, "status": true, "duplicate_cn": true,
+}
+
+// NormalizeValues validates the structured configuration accepted by the UI
+// and converts JSON number variants into the canonical types used by Render.
+// This validation is intentionally duplicated at the agent boundary: the API
+// is not a trust boundary for a local Unix-socket caller.
+func NormalizeValues(values map[string]any) (map[string]any, error) {
+	if len(values) == 0 {
+		return nil, fmt.Errorf("server config values are required")
+	}
+	normalized := make(map[string]any, len(values))
+	for key, value := range values {
+		if !supportedKeys[key] {
+			return nil, fmt.Errorf("unsupported server config field %q", key)
+		}
+		switch key {
+		case "protocol":
+			text, ok := value.(string)
+			if !ok || normalizeProto(text) == "" {
+				return nil, fmt.Errorf("invalid protocol")
+			}
+			normalized[key] = normalizeProto(text)
+		case "topology":
+			text, ok := value.(string)
+			if !ok || normalizeTopology(text) != "subnet" {
+				return nil, fmt.Errorf("topology must be subnet")
+			}
+			normalized[key] = "subnet"
+		case "cipher":
+			text, ok := value.(string)
+			if !ok || (text != "AES-256-GCM" && text != "AES-128-GCM") {
+				return nil, fmt.Errorf("unsupported cipher")
+			}
+			normalized[key] = text
+		case "keepalive":
+			text, ok := value.(string)
+			if !ok || !keepalivePattern.MatchString(strings.TrimSpace(text)) {
+				return nil, fmt.Errorf("keepalive must contain two positive seconds")
+			}
+			normalized[key] = strings.TrimSpace(text)
+		case "log":
+			text, ok := value.(string)
+			if !ok || (text != "level0" && text != "level3" && text != "level5") {
+				return nil, fmt.Errorf("invalid log level")
+			}
+			normalized[key] = text
+		case "status":
+			text, ok := value.(string)
+			if !ok || (text != "1" && text != "3") {
+				return nil, fmt.Errorf("invalid status version")
+			}
+			normalized[key] = text
+		case "persist_key":
+			flag, ok := value.(bool)
+			if !ok {
+				return nil, fmt.Errorf("persist_key must be boolean")
+			}
+			normalized[key] = flag
+		case "duplicate_cn":
+			flag, ok := value.(bool)
+			if !ok || flag {
+				return nil, fmt.Errorf("duplicate CN is not supported")
+			}
+			normalized[key] = false
+		case "port", "max_clients":
+			number, ok := integerValue(value)
+			if !ok || number < 1 || number > 65535 {
+				return nil, fmt.Errorf("invalid %s", key)
+			}
+			if key == "port" && number != 1194 {
+				return nil, fmt.Errorf("port %d is not supported by this deployment; use 1194", number)
+			}
+			normalized[key] = number
+		}
+	}
+	return normalized, nil
+}
+
+func integerValue(value any) (int, bool) {
+	switch number := value.(type) {
+	case int:
+		return number, true
+	case int8:
+		return int(number), true
+	case int16:
+		return int(number), true
+	case int32:
+		return int(number), true
+	case int64:
+		return int(number), int64(int(number)) == number
+	case uint:
+		return int(number), uint(int(number)) == number
+	case uint8:
+		return int(number), true
+	case uint16:
+		return int(number), true
+	case uint32:
+		return int(number), uint32(int(number)) == number
+	case float64:
+		return int(number), number == float64(int(number))
+	default:
+		return 0, false
+	}
+}
+
+// RenderFile applies supported values to a server.conf while preserving
+// directives that TunnelDeck does not model. The result is suitable for an
+// atomic write to the OpenVPN supervisor's active configuration path.
+func RenderFile(path string, values map[string]any) ([]byte, error) {
+	normalized, err := NormalizeValues(values)
+	if err != nil {
+		return nil, err
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read server.conf: %w", err)
+	}
+	lines := strings.Split(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n")
+	seen := make(map[string]bool)
+	for i, line := range lines {
+		key, _, ok := directiveParts(line)
+		if !ok || !supportedDirective(key) {
+			continue
+		}
+		if replacement, exists := renderDirective(key, normalized); exists {
+			lines[i] = replacement
+			seen[configValueKey(key)] = true
+		}
+	}
+	for _, key := range []string{"protocol", "port", "cipher", "topology", "keepalive", "persist_key", "max_clients", "log", "status", "duplicate_cn"} {
+		if seen[key] {
+			continue
+		}
+		if replacement, exists := renderDirective(key, normalized); exists {
+			lines = append(lines, replacement)
+		}
+	}
+	return []byte(strings.TrimRight(strings.Join(lines, "\n"), "\n") + "\n"), nil
+}
+
+func directiveParts(line string) (string, string, bool) {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+		return "", "", false
+	}
+	key, value := splitDirective(trimmed)
+	return key, value, true
+}
+
+func supportedDirective(key string) bool {
+	switch key {
+	case "proto", "port", "cipher", "topology", "keepalive", "persist-key", "max-clients", "verb", "status-version", "duplicate-cn":
+		return true
+	default:
+		return false
+	}
+}
+
+func configValueKey(key string) string {
+	if valueKey, ok := map[string]string{
+		"proto": "protocol", "max-clients": "max_clients", "persist-key": "persist_key",
+		"verb": "log", "status-version": "status", "duplicate-cn": "duplicate_cn",
+	}[key]; ok {
+		return valueKey
+	}
+	return key
+}
+
+func renderDirective(key string, values map[string]any) (string, bool) {
+	if valueKey, ok := map[string]string{
+		"protocol": "proto", "max_clients": "max-clients", "persist_key": "persist-key",
+		"log": "verb", "status": "status-version", "duplicate_cn": "duplicate-cn",
+	}[key]; ok {
+		key = valueKey
+	}
+	valueKey := map[string]string{
+		"proto": "protocol", "max-clients": "max_clients", "persist-key": "persist_key",
+		"verb": "log", "status-version": "status", "duplicate-cn": "duplicate_cn",
+	}[key]
+	if valueKey == "" {
+		valueKey = key
+	}
+	value, ok := values[valueKey]
+	if !ok {
+		return "", false
+	}
+	switch key {
+	case "proto":
+		return "proto " + value.(string), true
+	case "port":
+		return "port " + strconv.Itoa(value.(int)), true
+	case "cipher", "topology", "keepalive":
+		return key + " " + value.(string), true
+	case "persist-key":
+		if value.(bool) {
+			return "persist-key", true
+		}
+		return "", true
+	case "max-clients":
+		return "max-clients " + strconv.Itoa(value.(int)), true
+	case "verb":
+		levels := map[string]string{"level0": "0", "level3": "3", "level5": "5"}
+		return "verb " + levels[value.(string)], true
+	case "status-version":
+		return "status-version " + value.(string), true
+	case "duplicate-cn":
+		if value.(bool) {
+			return "duplicate-cn", true
+		}
+		return "", true
+	default:
+		return "", false
+	}
+}
 
 // Parse reads path and returns the supported service parameters. Keys that
 // are absent from the file are omitted from the result (except the boolean
@@ -80,6 +302,8 @@ func parseFile(path string, includeNetwork bool) (map[string]any, error) {
 		case "topology":
 			if v := normalizeTopology(value); v != "" {
 				values["topology"] = v
+			} else {
+				return nil, fmt.Errorf("unsupported topology %q; only subnet is allowed", value)
 			}
 		case "keepalive":
 			if value != "" {
@@ -154,8 +378,8 @@ func normalizeProto(v string) string {
 
 func normalizeTopology(v string) string {
 	switch strings.ToLower(v) {
-	case "subnet", "net30", "p2p":
-		return strings.ToLower(v)
+	case "subnet":
+		return "subnet"
 	default:
 		return ""
 	}

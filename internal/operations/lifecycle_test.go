@@ -88,16 +88,16 @@ func TestLifecycleDisableUserRequiresUserID(t *testing.T) {
 func TestVerifyCCDContentChecksNetworkDirectives(t *testing.T) {
 	routes := []string{"172.16.30.0/24"}
 	dns := []string{"172.16.30.1"}
-	addresses := []string{"10.8.0.42 255.255.255.255"}
-	content := "ifconfig-push 10.8.0.42 255.255.255.255\npush \"route 172.16.30.0 255.255.255.0\"\ndhcp-option DNS 172.16.30.1\n"
+	addresses := []string{"10.8.0.42"}
+	content := "ifconfig-push 10.8.0.42 255.255.255.0\npush \"route 172.16.30.0 255.255.255.0\"\ndhcp-option DNS 172.16.30.1\n"
 	if err := verifyCCDContent(true, content, routes, dns, addresses); err != nil {
 		t.Fatalf("expected complete CCD to verify: %v", err)
 	}
 	for _, tc := range []struct {
 		name, content string
 	}{
-		{"missing route", "ifconfig-push 10.8.0.42 255.255.255.255\ndhcp-option DNS 172.16.30.1\n"},
-		{"missing DNS", "ifconfig-push 10.8.0.42 255.255.255.255\npush \"route 172.16.30.0 255.255.255.0\"\n"},
+		{"missing route", "ifconfig-push 10.8.0.42 255.255.255.0\ndhcp-option DNS 172.16.30.1\n"},
+		{"missing DNS", "ifconfig-push 10.8.0.42 255.255.255.0\npush \"route 172.16.30.0 255.255.255.0\"\n"},
 		{"missing fixed IP", "push \"route 172.16.30.0 255.255.255.0\"\ndhcp-option DNS 172.16.30.1\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -23,6 +23,7 @@ import (
 	"ovpn-admin/internal/config"
 	"ovpn-admin/internal/openvpn"
 	"ovpn-admin/internal/pki"
+	"ovpn-admin/internal/serverconf"
 )
 
 var controlDir = "/run/tunneldeck"
@@ -237,14 +238,29 @@ func (s Server) writeCCD(ctx context.Context, payload ccdPayload) (any, error) {
 	}
 	for _, address := range payload.Addresses {
 		parts := strings.Fields(address)
-		if len(parts) != 2 {
+		if len(parts) != 1 {
 			return nil, fmt.Errorf("invalid CCD address")
 		}
-		left, right := net.ParseIP(parts[0]), net.ParseIP(parts[1])
-		if left == nil || right == nil || left.To4() == nil || right.To4() == nil {
+		left := net.ParseIP(parts[0])
+		if left == nil || left.To4() == nil {
 			return nil, fmt.Errorf("invalid CCD IPv4 address")
 		}
-		lines = append(lines, "ifconfig-push "+parts[0]+" "+parts[1])
+		if s.Config.VPNTopology != "" && s.Config.VPNTopology != "subnet" {
+			return nil, fmt.Errorf("fixed IP is unsupported for VPN topology %q", s.Config.VPNTopology)
+		}
+		netmask := s.Config.VPNNetmask
+		if netmask == "" {
+			netmask = "255.255.255.0"
+		}
+		maskIP := net.ParseIP(netmask)
+		if maskIP == nil || maskIP.To4() == nil {
+			return nil, fmt.Errorf("invalid VPN netmask %q", netmask)
+		}
+		mask := net.IPMask(maskIP.To4())
+		if ones, bits := mask.Size(); bits != 32 || ones == 0 {
+			return nil, fmt.Errorf("invalid VPN netmask %q", netmask)
+		}
+		lines = append(lines, "ifconfig-push "+left.To4().String()+" "+maskIP.To4().String())
 	}
 	for _, dns := range payload.DNS {
 		if net.ParseIP(dns) == nil {
@@ -357,6 +373,7 @@ func (s Server) applyNetworkConfig(request agentprotocol.Request) (any, error) {
 type serverConfigPayload struct {
 	Values   map[string]any `json:"values"`
 	Rollback bool           `json:"rollback"`
+	Preview  bool           `json:"preview"`
 }
 
 func (s Server) applyServerConfig(request agentprotocol.Request) (any, error) {
@@ -364,18 +381,62 @@ func (s Server) applyServerConfig(request agentprotocol.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(payload.Values) == 0 {
-		return nil, errors.New("server config values are required")
+	values, err := serverconf.NormalizeValues(payload.Values)
+	if err != nil {
+		return nil, err
 	}
-	if _, ok := payload.Values["push"]; ok {
-		return nil, errors.New("raw push directives are not accepted")
+	if payload.Preview {
+		return map[string]any{
+			"values":           values,
+			"rollback":         payload.Rollback,
+			"status":           "validated",
+			"restart_required": true,
+		}, nil
 	}
-	for key, value := range payload.Values {
-		if text, ok := value.(string); ok && strings.Contains(text, "\n") {
-			return nil, fmt.Errorf("multi-line value for %q is not accepted", key)
-		}
+	if s.Config.ServerConfPath == "" {
+		return nil, errors.New("server config template is not configured")
 	}
-	return map[string]any{"values": payload.Values, "rollback": payload.Rollback, "status": "validated", "note": "server config application is managed by the deployment; structured validation passed"}, nil
+	content, err := serverconf.RenderFile(s.Config.ServerConfPath, values)
+	if err != nil {
+		return nil, err
+	}
+	activePath := filepath.Join(controlDir, "server.conf.active")
+	if info, statErr := os.Lstat(activePath); statErr == nil && info.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("active server config must not be a symlink")
+	} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return nil, statErr
+	}
+	if err := os.MkdirAll(controlDir, 0750); err != nil {
+		return nil, fmt.Errorf("create control directory: %w", err)
+	}
+	tmp, err := os.CreateTemp(controlDir, ".server.conf.active-*")
+	if err != nil {
+		return nil, fmt.Errorf("create active server config: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0644); err != nil {
+		_ = tmp.Close()
+		return nil, err
+	}
+	if _, err := tmp.Write(content); err != nil {
+		_ = tmp.Close()
+		return nil, err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return nil, err
+	}
+	if err := tmp.Close(); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(tmpName, activePath); err != nil {
+		return nil, fmt.Errorf("publish active server config: %w", err)
+	}
+	return map[string]any{
+		"values": values, "rollback": payload.Rollback, "status": "staged",
+		"active_config": activePath, "restart_required": true,
+	}, nil
 }
 
 func (s Server) readRecentLogs(payload logsPayload) (any, error) {
@@ -649,6 +710,7 @@ func (s Server) requestOpenVPNNamespaceDiagnostic(ctx context.Context, check str
 	_ = os.Remove(response)
 	return nil, errors.New("OpenVPN namespace diagnostic timed out")
 }
+
 // readServiceStatus reports the OpenVPN service state for the service
 // configuration page: the management snapshot (online/version/sessions), plus
 // pid and uptime derived from the fixed control-volume PID file published by
@@ -725,6 +787,11 @@ func (s Server) restartOpenVPN(ctx context.Context) (any, error) {
 		return nil, err
 	}
 	token := uuid.NewString()
+	pidPath := filepath.Join(controlDir, "openvpn.pid")
+	var previousPIDModTime time.Time
+	if info, statErr := os.Stat(pidPath); statErr == nil {
+		previousPIDModTime = info.ModTime()
+	}
 	request := filepath.Join(controlDir, "restart.request")
 	acknowledgement := filepath.Join(controlDir, "restart.ack")
 	temporary := request + "." + token + ".tmp"
@@ -749,9 +816,12 @@ func (s Server) restartOpenVPN(ctx context.Context) (any, error) {
 		}
 		body, err := os.ReadFile(acknowledgement)
 		if err == nil && strings.TrimSpace(string(body)) == token {
-			client := openvpn.Client{Address: s.Config.OpenVPNManagement, Timeout: time.Second}
-			if _, err := client.Status(ctx); err == nil {
-				return map[string]any{"restarted": true, "request_id": token, "management": "ready"}, nil
+			pidInfo, pidErr := os.Stat(pidPath)
+			if pidErr == nil && (previousPIDModTime.IsZero() || pidInfo.ModTime().After(previousPIDModTime)) {
+				client := openvpn.Client{Address: s.Config.OpenVPNManagement, Timeout: time.Second}
+				if _, err := client.Status(ctx); err == nil {
+					return map[string]any{"restarted": true, "request_id": token, "management": "ready"}, nil
+				}
 			}
 		}
 		time.Sleep(100 * time.Millisecond)

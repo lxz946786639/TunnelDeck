@@ -567,6 +567,9 @@ func (st *issueState) issueCertificate(ctx context.Context) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := validateAgentIssueResult(parsed, st.in.CommonName); err != nil {
+		return nil, err
+	}
 	issuedAt := time.Now().UTC()
 	notBefore := parsed.NotBefore
 	if notBefore.IsZero() {
@@ -609,6 +612,16 @@ func parseIssueResult(result any) (agentIssueResult, error) {
 	return parsed, nil
 }
 
+func validateAgentIssueResult(result agentIssueResult, expectedCN string) error {
+	if strings.TrimSpace(result.CommonName) == "" {
+		return errors.New("certificate common name is missing")
+	}
+	if result.CommonName != expectedCN {
+		return fmt.Errorf("certificate common name mismatch: expected %s, got %s", expectedCN, result.CommonName)
+	}
+	return nil
+}
+
 func (st *issueState) verifyCertificate(ctx context.Context) (any, error) {
 	// The certificate record is persisted by the caller (HTTP layer or a
 	// future hook) after the Easy-RSA run. If no record exists yet, the
@@ -644,7 +657,7 @@ func (st *issueState) writeCCD(ctx context.Context) (any, error) {
 		"dns_servers": st.policy.DNSServers,
 	}
 	if st.ip != "" {
-		payload["addresses"] = []string{st.ip + " 255.255.255.255"}
+		payload["addresses"] = []string{st.ip}
 	}
 	result, err := st.issuer.Agent.WriteCCD(ctx, st.op.RequestID, payload)
 	if err != nil {

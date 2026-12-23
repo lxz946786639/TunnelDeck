@@ -2,6 +2,10 @@
 
 本仓库当前包含 API、Agent、PostgreSQL migration、React API 客户端和独立 staging Compose 骨架。生产 PKI、CCD、OpenVPN 和旧 Compose 不会由该文件自动修改。
 
+**环境标记：** `172.16.30.227` 是测试环境，不是生产环境。下文出现的“部署主机/227”只表示测试部署；任何破坏性验证仍须先核对 Compose project、卷和端口归属。
+
+**环境标记：** `172.16.30.227` 是测试环境，不是生产环境。下文出现的“部署主机/227”只表示测试部署；任何破坏性验证仍须先核对 Compose project、卷和端口归属。
+
 ## 本地验证
 
 前端：
@@ -45,6 +49,32 @@ OpenVPN fixture 使用 openvpn profile，并保持停用状态，直到阶段 0 
 
 前端开发默认保留现有演示数据。要在 staging 中使用真实会话接口，设置 `VITE_API_MODE=true` 和 `VITE_API_BASE_URL=/api/v1` 后重新构建。生产构建应开启 API 模式。
 
+## PKI 首启与权限契约
+
+- Agent 启动先检查 `TUNNELDECK_PKI_PATH`。空目录会用 Easy-RSA 3.2.5 创建 CA、server 证书/私钥、DH 参数和 CRL；完整目录只应用权限策略；非空但缺少必需文件的目录会让 Agent 失败退出，避免自动覆盖现有 CA 或证书。
+- Compose 中 Agent 与 OpenVPN 共用 `tunneldeck-pki` volume。镜像预建 Agent 的 PKI 挂载点并归属 UID/GID 999，空 named volume 首次挂载后可由非 root Agent 初始化。
+- CA/客户端私钥 `0600`；server 私钥 `0640`；公开证书、CRL、DH 文件 `0644`；目录 `0750`。OpenVPN 入口在降权前将 server key 的属主/组设为 UID 999、GID 65534（`nogroup`），与 `conf/server.conf` 中的 `group nogroup` 一致，避免依赖补充组在 OpenVPN 降权后仍保留。Agent 仍是 server key 的 owner，可在后续 Easy-RSA 操作后修复 mode。`tls-crypt.key` 由 OpenVPN 容器生成并按 profile 分发要求保持可读，Agent 权限修复不会尝试 chmod 该 root-owned 文件。
+- 首启会生成新的 CA；不要通过挂载方式复用不属于当前环境的 PKI。发现半成品时先备份并核验，只有人工明确决定后才修复或清理。
+
+## 证书吊销的失败关闭和恢复
+
+管理员提交吊销时，API 在同一 PostgreSQL 事务中锁定证书资产、确认签发版本仍为当前版本、置 `certificate_versions.state=revoking`、关闭配置下载并禁用 VPN 二因子，再写入 operation。Agent 吊销、发布 CRL、断开会话成功后才将版本记为 `revoked`。因此 Agent/CRL/断连步骤失败不会重新开放下载或凭据；任务可排查后以新幂等键再次排队，Easy-RSA 对已吊销 CN 的处理保持幂等。证书维度的签发/续期/轮换/吊销任务会检查在途 operation，拒绝重叠入队。
+
+续期和轮换仍跨越 Easy-RSA、数据库、CCD、凭据及 CRL，不是分布式事务；操作失败需按 operation 步骤和 PKI 实态核对，禁止只改数据库状态假装完成。
+
+## 证书签发 E2E
+
+`scripts/e2e-issue-test.sh` 面向隔离测试环境，使用当前 `/api/v1/auth/login` 验证码、`/api/v1/certificates/issue` 和 `/api/v1/certificates/{id}/profile-download` 接口。它会创建证书资产，不提供内置账号或密码。运行前准备一个新鲜验证码并设置：
+
+```bash
+export TUNNELDECK_E2E_BASE_URL=http://127.0.0.1:18084
+export TUNNELDECK_E2E_USERNAME=... TUNNELDECK_E2E_PASSWORD=...
+export TUNNELDECK_E2E_CAPTCHA_ID=... TUNNELDECK_E2E_CAPTCHA_TEXT=...
+bash scripts/e2e-issue-test.sh
+```
+
+需要 `curl` 和 `jq`。不要把密码、验证码答案或会话 cookie 写入脚本、命令历史或共享日志。
+
 ## 当前接口范围
 
 ### 已实现（阶段 1-10）
@@ -75,6 +105,8 @@ OpenVPN fixture 使用 openvpn profile，并保持停用状态，直到阶段 0 
 **用户申请与审批**：申请时填写密码方式、有效期、可选固定 VPN IP、访问网段、路由模式和 DNS 等配置。用户原始固定 IP 与访问网段独立保存，审批修改不会覆盖。默认策略已包含申请网段时提示“已覆盖，无需重复添加”，相邻或重叠策略网段按区间并集计算，合并后覆盖完整申请网段也视为已覆盖，全流量模式覆盖所有 IPv4 申请网段；固定 VPN IP 是隧道地址，不写入访问网段且不参与覆盖判断。用户可提交未覆盖网段，管理员审批必须调整策略覆盖或填写例外说明，否则返回 `POLICY_ROUTE_COVERAGE_REQUIRED`；例外说明写入审计。管理员审批可修改证书名、平台、有效期、固定 IP、路由模式、访问网段和 DNS，密码方式与密码内容只读；审批通过后使用审批后的配置创建签发任务，任务创建失败返回 `DEVICE_REQUEST_AUTO_ISSUE_FAILED` 409。
 
 **网络管理**：地址池使用率、全局默认路由/DNS、白名单校验、NAT 链状态、批量应用任务。
+
+**服务配置**：管理员只能提交结构化的 server.conf 字段。容器内监听端口固定为 `1194`，topology 固定为 `subnet`，重复 CN 固定关闭；页面、API、Agent、profile 生成和环境变量校验都会拒绝其他 topology。页面预检只调用 Agent 校验，不写运行文件。确认应用后，Agent 把渲染结果原子发布到共享卷 `/run/tunneldeck/server.conf.active`，OpenVPN supervisor 通过固定 request/ack 文件向受管 OpenVPN 进程发送 `SIGTERM`，entrypoint 从 active 文件重新启动，management 恢复后才将 revision 标记为 `applied`。所有服务配置应用和回滚都会短暂中断连接，历史中只保留一个 `applied` revision，其余已生效版本标为 `rolled_back`。
 
 **连接与流量**：活动/历史会话、流量统计、用户会话/流量（portal）、连接事件采集。
 

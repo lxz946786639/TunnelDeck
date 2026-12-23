@@ -1,94 +1,81 @@
-#!/bin/bash
-# TunnelDeck 227 production E2E verification: login -> device -> issue -> poll -> profile download.
-# Fails loudly on any broken assertion so CI and manual runs never report false success.
-set -eu
-BASE=http://127.0.0.1:18084
-JAR=/tmp/td-e2e-cookies.txt
-PROFILE=/tmp/td-e2e-profile.ovpn
-FAILURES=0
-rm -f "$JAR" "$PROFILE"
+#!/usr/bin/env bash
+# Staging E2E: admin login -> issue certificate -> wait -> download profile.
+# Credentials and the one-time CAPTCHA must be provided by the operator; this
+# script deliberately contains no account secret or production-specific route.
+set -euo pipefail
+set +x
 
-fail() {
-  echo "ASSERTION FAILED: $*"
-  FAILURES=$((FAILURES + 1))
-}
+: "${TUNNELDECK_E2E_BASE_URL:?set TUNNELDECK_E2E_BASE_URL (for example http://127.0.0.1:18084)}"
+: "${TUNNELDECK_E2E_USERNAME:?set TUNNELDECK_E2E_USERNAME}"
+: "${TUNNELDECK_E2E_PASSWORD:?set TUNNELDECK_E2E_PASSWORD}"
+: "${TUNNELDECK_E2E_CAPTCHA_ID:?fetch a fresh /api/v1/auth/captcha and set its captcha_id}"
+: "${TUNNELDECK_E2E_CAPTCHA_TEXT:?enter the answer for the supplied captcha_id}"
 
-# Password resolution:
-#   1. TUNNELDECK_E2E_PASSWORD (explicit override)
-#   2. The current production admin password. The bootstrap password in .env
-#      is only valid until the first admin password reset; on 227 the admin
-#      password was rotated on 2026-12-18 via user.password_reset, so the
-#      bootstrap value no longer works. Update this line (and .env) after any
-#      future rotation.
-E2E_PASSWORD="${TUNNELDECK_E2E_PASSWORD:-Td2026!Prod#227x}"
-
-echo "== 1. login as admin =="
-LOGIN=$(curl -s -c "$JAR" -H 'Content-Type: application/json' -d '{"username":"admin","password":"'"$E2E_PASSWORD"'"}' "$BASE/api/v1/auth/login")
-echo "$LOGIN" | head -c 300; echo
-CSRF=$(echo "$LOGIN" | sed -n 's/.*"csrf_token":"\([^"]*\)".*/\1/p')
-if [ -z "$CSRF" ]; then echo "NO_CSRF - abort"; exit 1; fi
-COOKIE=$(awk '/tunneldeck_session/{print $NF}' "$JAR")
-if [ -z "$COOKIE" ]; then echo "NO_COOKIE - abort"; exit 1; fi
-echo "cookie len=${#COOKIE} csrf=${CSRF:0:12}..."
-
-echo "== 2. create device =="
-DEV=$(curl -s -H "Cookie: tunneldeck_session=$COOKIE" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -d '{"name":"e2e-test-01","platform":"other","note":"e2e verification"}' "$BASE/api/v1/devices")
-echo "$DEV" | head -c 400; echo
-DEV_ID=$(echo "$DEV" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p' | head -1)
-if [ -z "$DEV_ID" ]; then echo "NO_DEVICE_ID - abort"; exit 1; fi
-echo "device_id=$DEV_ID"
-
-echo "== 3. issue certificate (unique idempotency key per run) =="
-ISSUE_KEY="e2e-issue-$(date +%s)-$$"
-ISSUE=$(curl -s -H "Cookie: tunneldeck_session=$COOKIE" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' -H "Idempotency-Key: $ISSUE_KEY" -d "{\"device_id\":\"$DEV_ID\",\"policy\":{\"mode\":\"full_tunnel\",\"inherited\":true}}" "$BASE/api/v1/certificates/issue")
-echo "$ISSUE" | head -c 400; echo
-OP_ID=$(echo "$ISSUE" | sed -n 's/.*"operation_id":"\([^"]*\)".*/\1/p' | head -1)
-if [ -z "$OP_ID" ]; then echo "NO_OPERATION - abort"; exit 1; fi
-echo "operation_id=$OP_ID idempotency_key=$ISSUE_KEY"
-OP_TARGET=$(echo "$ISSUE" | sed -n 's/.*"operation":{"id":"[^"]*","type":"[^"]*","target_type":"[^"]*","target_id":"\([^"]*\)".*/\1/p' | head -1)
-if [ -z "$OP_TARGET" ]; then
-  OP_TARGET=$(echo "$ISSUE" | tr -d '\n' | sed -n 's/.*"target_id":"\([^"]*\)".*/\1/p')
-fi
-if [ "$OP_TARGET" != "$DEV_ID" ]; then
-  echo "TARGET_MISMATCH operation target=$OP_TARGET device=$DEV_ID (stale idempotency replay?)"
-  exit 1
-fi
-echo "operation target matches device"
-
-echo "== 4. poll operation =="
-OP=""
-for i in $(seq 1 60); do
-  sleep 2
-  OP=$(curl -s -H "Cookie: tunneldeck_session=$COOKIE" "$BASE/api/v1/operations/$OP_ID")
-  STATE=$(echo "$OP" | sed -n 's/.*"state":"\([^"]*\)".*/\1/p' | head -1)
-  echo "poll $i: state=$STATE"
-  case "$STATE" in
-    succeeded|failed|partially_failed|manual_recovery_required) break ;;
-  esac
+for tool in curl jq; do
+  command -v "$tool" >/dev/null || { echo "missing required tool: $tool" >&2; exit 2; }
 done
-echo "$OP" | head -c 2000; echo
-if [ "${STATE:-}" != "succeeded" ]; then fail "operation did not succeed (state=${STATE:-unknown})"; fi
 
-echo "== 5. device detail (config ready?) =="
-DETAIL=$(curl -s -H "Cookie: tunneldeck_session=$COOKIE" "$BASE/api/v1/devices/$DEV_ID")
-echo "$DETAIL" | head -c 700; echo
-CONFIG_READY=$(echo "$DETAIL" | sed -n 's/.*"config_ready":\([a-z]*\).*/\1/p' | head -1)
-CURRENT_CN=$(echo "$DETAIL" | sed -n 's/.*"current_cn":"\([^"]*\)".*/\1/p' | head -1)
-if [ "$CONFIG_READY" != "true" ]; then fail "device config_ready != true"; fi
-if [ -z "$CURRENT_CN" ]; then fail "device current_cn is empty"; fi
+BASE="${TUNNELDECK_E2E_BASE_URL%/}"
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+JAR="$TMP_DIR/cookies.txt"
+PROFILE="$TMP_DIR/profile.ovpn"
 
-echo "== 6. profile download =="
-HTTP_CODE=$(curl -s -X POST -H "Cookie: tunneldeck_session=$COOKIE" -H "X-CSRF-Token: $CSRF" -o "$PROFILE" -w '%{http_code}' "$BASE/api/v1/devices/$DEV_ID/profile-download")
-SIZE=$(stat -c %s "$PROFILE" 2>/dev/null || echo 0)
-CERT_BLOCKS=$(grep -c 'BEGIN CERTIFICATE' "$PROFILE" 2>/dev/null || true)
-echo "http_code=$HTTP_CODE size=$SIZE cert_blocks=$CERT_BLOCKS"
-if [ "$HTTP_CODE" != "200" ]; then fail "profile download HTTP $HTTP_CODE"; fi
-if [ "$SIZE" = "0" ]; then fail "profile download is empty"; fi
-if [ "$CERT_BLOCKS" -lt 1 ]; then fail "profile contains no certificate blocks"; fi
-
-echo "== done =="
-if [ "$FAILURES" -gt 0 ]; then
-  echo "E2E RESULT: FAILED ($FAILURES assertion failure(s))"
+echo "== admin login =="
+jq -cn '{username:env.TUNNELDECK_E2E_USERNAME,password:env.TUNNELDECK_E2E_PASSWORD,captcha_id:env.TUNNELDECK_E2E_CAPTCHA_ID,captcha_text:env.TUNNELDECK_E2E_CAPTCHA_TEXT}' > "$TMP_DIR/login-request.json"
+LOGIN_CODE=$(curl -sS -o "$TMP_DIR/login.json" -w '%{http_code}' \
+  -c "$JAR" -H 'Content-Type: application/json' \
+  --data-binary "@$TMP_DIR/login-request.json" \
+  "$BASE/api/v1/auth/login")
+if [ "$LOGIN_CODE" != 200 ]; then
+  echo "login failed (HTTP $LOGIN_CODE); refresh the CAPTCHA and check the supplied test account" >&2
   exit 1
 fi
-echo "E2E RESULT: PASSED"
+CSRF=$(jq -er '.csrf_token' "$TMP_DIR/login.json")
+COOKIE=$(awk '$6 == "tunneldeck_session" {print $7}' "$JAR")
+if [ -z "$COOKIE" ]; then echo "login response did not set the session cookie" >&2; exit 1; fi
+
+echo "== enqueue certificate issuance =="
+RUN_ID="$(date -u +%Y%m%d%H%M%S)-$$"
+ISSUE_CODE=$(curl -sS -o "$TMP_DIR/issue.json" -w '%{http_code}' \
+  -b "$JAR" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -H "Idempotency-Key: staging-e2e-$RUN_ID" \
+  -d "$(jq -cn --arg name "staging-e2e-$RUN_ID" \
+    '{name:$name,platform:"other",device_description:"automated staging E2E",validity_days:30,vpn_credential_mode:"auto",policy:{mode:"full_tunnel",inherited:true}}')" \
+  "$BASE/api/v1/certificates/issue")
+if [ "$ISSUE_CODE" != 202 ]; then
+  jq -c '.error // .' "$TMP_DIR/issue.json" >&2 || true
+  echo "certificate issuance was not accepted (HTTP $ISSUE_CODE)" >&2
+  exit 1
+fi
+OP_ID=$(jq -er '.operation_id' "$TMP_DIR/issue.json")
+CERT_ID=$(jq -er '.certificate_id' "$TMP_DIR/issue.json")
+
+echo "== wait for issuance =="
+STATE=""
+for _ in $(seq 1 90); do
+  CODE=$(curl -sS -o "$TMP_DIR/operation.json" -w '%{http_code}' -b "$JAR" \
+    "$BASE/api/v1/operations/$OP_ID")
+  if [ "$CODE" != 200 ]; then echo "operation poll failed (HTTP $CODE)" >&2; exit 1; fi
+  STATE=$(jq -r '.operation.state // .state // empty' "$TMP_DIR/operation.json")
+  case "$STATE" in
+    succeeded|failed|partially_failed|manual_recovery_required|rolled_back) break ;;
+  esac
+  sleep 2
+done
+if [ "$STATE" != succeeded ]; then
+  echo "certificate issuance finished in state: ${STATE:-unknown}" >&2
+  jq -c '.operation.error_message // .error_message // empty' "$TMP_DIR/operation.json" >&2 || true
+  exit 1
+fi
+
+echo "== download generated profile =="
+PROFILE_CODE=$(curl -sS -X POST -b "$JAR" -H "X-CSRF-Token: $CSRF" \
+  -o "$PROFILE" -w '%{http_code}' "$BASE/api/v1/certificates/$CERT_ID/profile-download")
+if [ "$PROFILE_CODE" != 200 ] || [ ! -s "$PROFILE" ]; then
+  echo "profile download failed (HTTP $PROFILE_CODE)" >&2
+  exit 1
+fi
+CERT_BLOCKS=$(grep -c 'BEGIN CERTIFICATE' "$PROFILE" || true)
+if [ "$CERT_BLOCKS" -lt 1 ]; then echo "downloaded profile contains no certificate" >&2; exit 1; fi
+echo "E2E RESULT: PASSED (operation=$OP_ID, profile_bytes=$(wc -c < "$PROFILE" | tr -d ' '), certificate_blocks=$CERT_BLOCKS)"

@@ -41,6 +41,15 @@ vi.mock("../../state/ops", () => ({
   }),
 }));
 
+vi.mock("../../state/systemSettings", () => ({
+  useSystemSettings: () => ({
+    default_account_type: "long",
+    temp_account_default_days: 7,
+    certificate_limit_per_user: 7,
+    password_min_length: 6,
+  }),
+}));
+
 const admin = {
   id: "u-admin",
   login: "admin",
@@ -77,6 +86,23 @@ beforeEach(() => {
 });
 
 describe("Users admin protection", () => {
+  it("shows the configured certificate limit in the list and account details", async () => {
+    mocks.certificates = [
+      { userId: "u-user", certStatus: "valid" },
+      { userId: "u-user", certStatus: "expiring" },
+    ];
+    render(
+      <RouterProvider>
+        <Users />
+      </RouterProvider>,
+    );
+
+    expect(within(screen.getByRole("row", { name: /zhang\.san/ })).getByText("2/7")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("row", { name: /zhang\.san/ }));
+    await screen.findByText("账号详情 · zhang.san");
+    expect(screen.getAllByText("2/7")).toHaveLength(2);
+  });
+
   it("hides disable and delete actions for admin accounts", () => {
     render(
       <RouterProvider>

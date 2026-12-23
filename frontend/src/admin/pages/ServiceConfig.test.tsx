@@ -178,6 +178,24 @@ describe("ServiceConfig page", () => {
     expect(screen.getByText("proto tcp")).toBeInTheDocument();
   });
 
+  it("keeps deployment-fixed fields read-only and invalidates stale previews", async () => {
+    setup();
+    expect(await screen.findByText("服务信息")).toBeInTheDocument();
+
+    expect(screen.getByLabelText("监听端口")).toBeDisabled();
+    expect(screen.getByLabelText("拓扑")).toBeDisabled();
+    expect(screen.getByLabelText("拓扑")).toHaveValue("subnet");
+    expect(screen.getByLabelText("重复 CN")).toBeDisabled();
+
+    fireEvent.change(screen.getByLabelText("监听协议"), { target: { value: "udp" } });
+    fireEvent.click(screen.getByRole("button", { name: "预检并生成版本" }));
+    expect(await screen.findByText(/新版本已登记/)).toBeInTheDocument();
+    expect(mocks.previewServerConfig).toHaveBeenCalledWith(expect.objectContaining({ protocol: "udp", topology: "subnet" }));
+
+    fireEvent.change(screen.getByLabelText("监听协议"), { target: { value: "tcp" } });
+    expect(screen.queryByText(/新版本已登记/)).not.toBeInTheDocument();
+  });
+
   it("imports selected discovered routes from the discovery dialog", async () => {
     setup({
       probe: {

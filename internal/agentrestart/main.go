@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -17,6 +18,7 @@ const (
 	pollPeriod      = 250 * time.Millisecond
 	restartRequest  = "restart.request"
 	restartAck      = "restart.ack"
+	openVPNPID      = "openvpn.pid"
 	natRequest      = "nat-diagnostic.request"
 	natResponse     = "nat-diagnostic.response"
 	natChainComment = "tunneldeck"
@@ -49,6 +51,25 @@ func main() {
 			}
 			token := strings.TrimSpace(string(body))
 			if token == "" || token == last {
+				continue
+			}
+			pidBody, err := os.ReadFile(filepath.Join(controlDir, openVPNPID))
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot read OpenVPN PID:", err)
+				continue
+			}
+			pid, err := strconv.Atoi(strings.TrimSpace(string(pidBody)))
+			if err != nil || pid <= 0 {
+				fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: invalid OpenVPN PID")
+				continue
+			}
+			process, err := os.FindProcess(pid)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot find OpenVPN process:", err)
+				continue
+			}
+			if err := process.Signal(syscall.SIGTERM); err != nil {
+				fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot stop OpenVPN:", err)
 				continue
 			}
 			last = token
