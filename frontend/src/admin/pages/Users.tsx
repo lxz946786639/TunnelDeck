@@ -276,9 +276,7 @@ export default function Users() {
               render: (u) => (
                 <div className="flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
                   {!u.deletePending && <Button size="sm" icon={<KeyRound size={13} />} onClick={() => setResetTarget(u)}>重置密码</Button>}
-                  {u.role === "admin" ? (
-                    <Tag tone="neutral" noIcon>管理员不可停用或删除</Tag>
-                  ) : (
+                  {u.role === "admin" ? null : (
                     <>
                       {u.deletePending ? (
                         <><Tag tone="warn" noIcon>删除待处理</Tag><Button size="sm" icon={<RotateCcw size={13} />} onClick={() => void doRestore(u)}>恢复</Button></>
@@ -322,9 +320,7 @@ export default function Users() {
             {!detail.deletePending && <Button icon={<KeyRound size={14} />} onClick={() => setResetTarget(detail)}>
               重置密码
             </Button>}
-            {detail.role === "admin" ? (
-              <Tag tone="neutral" noIcon>管理员账号不可停用或删除</Tag>
-            ) : (
+            {detail.role === "admin" ? null : (
               <>
                 {detail.deletePending ? (
                   <><Tag tone="warn" noIcon>删除待处理</Tag><Button icon={<RotateCcw size={14} />} onClick={() => void doRestore(detail)}>恢复账号</Button></>
