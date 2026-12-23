@@ -178,7 +178,7 @@ foreach ($pat in @('client-packages/*.msi', 'client-packages/*.pkg', 'client-pac
 if ($LASTEXITCODE -ne 0) {
     foreach ($item in $actualPaths) {
         if (Test-Path (Join-Path $repoRoot $item)) {
-            & tar -rf $tarPath --exclude='node_modules' --exclude='.git' -- $item 2>&1 | Out-Null
+            & tar -rf $tarPath --exclude='node_modules' --exclude='.git' --exclude='client-packages/*.msi' --exclude='client-packages/*.pkg' --exclude='client-packages/*.exe' --exclude='client-packages/*.dmg' --exclude='client-packages/*.apk' --exclude='client-packages/*.xapk' --exclude='client-packages/*.zip' -- $item 2>&1 | Out-Null
         }
     }
 }
@@ -301,6 +301,10 @@ set -euo pipefail
 cd $RemoteDir
 export TUNNELDECK_DOCKER_GID=`$(stat -c '%g' /var/run/docker.sock)
 docker compose -f $ComposeFile up -d --force-recreate $ApiService tunneldeck-agent tunneldeck-openvpn
+# 绑定挂载的 client-packages 需容器用户可写（上传安装包）；best-effort，失败不阻断重启
+api_uid=`$(docker exec $ApiService id -u 2>/dev/null || echo 999)
+api_gid=`$(docker exec $ApiService id -g 2>/dev/null || echo 999)
+chown -R "$api_uid:$api_gid" $RemoteDir/client-packages 2>/dev/null || true
 touch /tmp/remote-restart.done
 "@
 $restartScriptPath = Join-Path $repoRoot ".build\remote-restart-$stamp.sh"
