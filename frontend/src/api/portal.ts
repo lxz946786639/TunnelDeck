@@ -2,6 +2,7 @@ import { apiBlob, apiFetch } from "./client";
 import type {
   ApiCertificateAsset,
   ApiSession,
+  ApiUser,
   ApiTrafficSummary,
   ApiCertificateRequest,
   ApiVpnCredential,
@@ -14,6 +15,12 @@ export const myCertificateAssets = (signal?: AbortSignal) =>
   apiFetch<{ items: ApiCertificateAsset[]; next_cursor?: string }>("/me/certificates", { signal });
 export const mySessions = (signal?: AbortSignal) =>
   apiFetch<{ items: ApiSession[]; next_cursor?: string }>("/me/sessions", { signal });
+
+export const updateMyProfile = (input: { display_name: string }) =>
+  apiFetch<{ ok: boolean; user: ApiUser }>("/me/profile", {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
 export const myTraffic = (window = "day", signal?: AbortSignal) =>
   apiFetch<{ summary: ApiTrafficSummary }>("/me/traffic?window=" + window, { signal });
 export const myCertificateRequests = (signal?: AbortSignal) =>

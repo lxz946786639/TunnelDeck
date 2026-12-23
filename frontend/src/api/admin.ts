@@ -58,7 +58,7 @@ export const updateUser = (id: string, input: UpdateUserInput) =>
   apiFetch<{ user: ApiUser }>(`/users/${id}`, { method: "PUT", body: JSON.stringify(input) });
 
 export const disableUser = (id: string) =>
-  apiFetch<{ ok: boolean; state: string }>(`/users/${id}/disable`, { method: "POST" });
+  apiFetch<{ ok: boolean; state: string; operation_id: string; operation: ApiOperation }>(`/users/${id}/disable`, { method: "POST" });
 
 export const restoreUser = (id: string) =>
   apiFetch<{ ok: boolean; state: string }>(`/users/${id}/restore`, { method: "POST" });
@@ -338,6 +338,15 @@ export const createClientPackageLink = (input: {
   description?: string;
 }) =>
   apiFetch<{ package: ApiClientPackage }>("/client-packages/link", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+
+export const updateClientPackage = (
+  id: string,
+  input: { name: string; version: string; description?: string; external_url?: string },
+) =>
+  apiFetch<{ package: ApiClientPackage }>(`/client-packages/${id}/update`, {
     method: "POST",
     body: JSON.stringify(input),
   });

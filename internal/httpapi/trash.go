@@ -69,6 +69,10 @@ func (s *Server) trashAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteUser(w http.ResponseWriter, r *http.Request, target domain.User) {
+	if target.Role == domain.RoleAdmin {
+		writeError(w, r, http.StatusConflict, "ADMIN_PROTECTED", "管理员账号不允许删除", nil)
+		return
+	}
 	if target.Role == domain.RoleAdmin && target.State != domain.AccountDisabled {
 		count, err := s.Store.CountActiveAdmins(r.Context())
 		if err != nil {

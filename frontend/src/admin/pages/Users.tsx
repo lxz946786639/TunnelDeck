@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FileUp, UserPlus, KeyRound, Ban, RotateCcw, Trash2 } from "lucide-react";
+import { FileUp, UserPlus, KeyRound, Ban, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import {
   Button,
   Card,
@@ -23,6 +23,7 @@ import {
   disableUser,
   resetUserPassword,
   restoreUser,
+  updateUser,
 } from "../../api/admin";
 import { useSystemSettings } from "../../state/systemSettings";
 import { useOps } from "../../state/ops";
@@ -44,6 +45,9 @@ export default function Users() {
   const [error, setError] = useState("");
   const [confirmDisable, setConfirmDisable] = useState<Account>();
   const [confirmDelete, setConfirmDelete] = useState<Account>();
+  const [editTarget, setEditTarget] = useState<Account>();
+  const [eName, setEName] = useState("");
+  const [eNote, setENote] = useState("");
   const [resetTarget, setResetTarget] = useState<Account>();
   const [resetPassword, setResetPassword] = useState("");
   const [cLogin, setCLogin] = useState("");
@@ -103,15 +107,48 @@ export default function Users() {
     }
   };
 
+  const openEdit = (u: Account) => {
+    setEditTarget(u);
+    setEName(u.displayName);
+    setENote(u.note);
+    setError("");
+  };
+
+  const doEdit = async () => {
+    if (!editTarget) return;
+    const name = eName.trim();
+    if (!name || Array.from(name).length > 64) {
+      setError("姓名长度必须为 1–64 位");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await updateUser(editTarget.id, { display_name: name, note: eNote });
+      setEditTarget(undefined);
+      show(undefined);
+      await refresh();
+    } catch (cause) {
+      setError(requestFailureMessage(cause, "资料更新失败"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const doDisable = async (u: Account) => {
     setBusy(true);
     setError("");
     try {
-      await disableUser(u.id);
-      await refresh();
+      const result = await disableUser(u.id);
+      const now = new Date().toISOString();
+      upsertOperation({ id: result.operation_id, title: "停用账号", category: "账号", target: u.login, initiator: "管理员", createdAt: now, updatedAt: now, status: "queued", currentStep: 0, attempts: 0, steps: [] });
+      openOp(result.operation_id);
+      setCenterOpen(true);
       setConfirmDisable(undefined);
+      show(undefined);
+      await refresh();
     } catch (cause) {
-      setError(requestFailureMessage(cause, "停用失败"));
+      setError(requestFailureMessage(cause, "停用任务创建失败"));
     } finally {
       setBusy(false);
     }
@@ -239,18 +276,24 @@ export default function Users() {
               render: (u) => (
                 <div className="flex flex-wrap gap-1.5" onClick={(e) => e.stopPropagation()}>
                   {!u.deletePending && <Button size="sm" icon={<KeyRound size={13} />} onClick={() => setResetTarget(u)}>重置密码</Button>}
-                  {u.deletePending ? (
-                    <><Tag tone="warn" noIcon>删除待处理</Tag><Button size="sm" icon={<RotateCcw size={13} />} onClick={() => void doRestore(u)}>恢复</Button></>
-                  ) : u.status === "disabled" ? (
-                    <Button size="sm" icon={<RotateCcw size={13} />} onClick={() => void doRestore(u)}>
-                      恢复
-                    </Button>
+                  {u.role === "admin" ? (
+                    <Tag tone="neutral" noIcon>管理员不可停用或删除</Tag>
                   ) : (
-                    <Button size="sm" variant="danger-outline" icon={<Ban size={13} />} onClick={() => setConfirmDisable(u)}>
-                      停用
-                    </Button>
+                    <>
+                      {u.deletePending ? (
+                        <><Tag tone="warn" noIcon>删除待处理</Tag><Button size="sm" icon={<RotateCcw size={13} />} onClick={() => void doRestore(u)}>恢复</Button></>
+                      ) : u.status === "disabled" ? (
+                        <Button size="sm" icon={<RotateCcw size={13} />} onClick={() => void doRestore(u)}>
+                          恢复
+                        </Button>
+                      ) : (
+                        <Button size="sm" variant="danger-outline" icon={<Ban size={13} />} onClick={() => setConfirmDisable(u)}>
+                          停用
+                        </Button>
+                      )}
+                      <Button size="sm" variant="danger-outline" icon={<Trash2 size={13} />} onClick={() => setConfirmDelete(u)}>{u.deletePending ? "重试删除" : "删除"}</Button>
+                    </>
                   )}
-                  <Button size="sm" variant="danger-outline" icon={<Trash2 size={13} />} onClick={() => setConfirmDelete(u)}>{u.deletePending ? "重试删除" : "删除"}</Button>
                 </div>
               ),
             },
@@ -273,21 +316,30 @@ export default function Users() {
             ]}
           />
           <div className="mt-6 flex flex-wrap gap-2 border-t border-line pt-4">
+            <Button icon={<Pencil size={14} />} onClick={() => openEdit(detail)}>
+              编辑资料
+            </Button>
             {!detail.deletePending && <Button icon={<KeyRound size={14} />} onClick={() => setResetTarget(detail)}>
               重置密码
             </Button>}
-            {detail.deletePending ? (
-              <><Tag tone="warn" noIcon>删除待处理</Tag><Button icon={<RotateCcw size={14} />} onClick={() => void doRestore(detail)}>恢复账号</Button></>
-            ) : detail.status === "disabled" ? (
-              <Button icon={<RotateCcw size={14} />} onClick={() => void doRestore(detail)}>
-                恢复账号
-              </Button>
+            {detail.role === "admin" ? (
+              <Tag tone="neutral" noIcon>管理员账号不可停用或删除</Tag>
             ) : (
-              <Button variant="danger-outline" icon={<Ban size={14} />} onClick={() => setConfirmDisable(detail)}>
-                停用账号
-              </Button>
+              <>
+                {detail.deletePending ? (
+                  <><Tag tone="warn" noIcon>删除待处理</Tag><Button icon={<RotateCcw size={14} />} onClick={() => void doRestore(detail)}>恢复账号</Button></>
+                ) : detail.status === "disabled" ? (
+                  <Button icon={<RotateCcw size={14} />} onClick={() => void doRestore(detail)}>
+                    恢复账号
+                  </Button>
+                ) : (
+                  <Button variant="danger-outline" icon={<Ban size={14} />} onClick={() => setConfirmDisable(detail)}>
+                    停用账号
+                  </Button>
+                )}
+                <Button variant="danger-outline" icon={<Trash2 size={14} />} onClick={() => setConfirmDelete(detail)}>{detail.deletePending ? "重试删除" : "删除账号"}</Button>
+              </>
             )}
-            <Button variant="danger-outline" icon={<Trash2 size={14} />} onClick={() => setConfirmDelete(detail)}>{detail.deletePending ? "重试删除" : "删除账号"}</Button>
           </div>
         </Drawer>
       )}
@@ -368,13 +420,35 @@ export default function Users() {
           </Field>
         </div>
       </Modal>
+      <Modal
+        open={!!editTarget}
+        title={"编辑资料 · " + (editTarget?.login ?? "")}
+        onClose={() => setEditTarget(undefined)}
+        footer={
+          <>
+            <Button onClick={() => setEditTarget(undefined)}>取消</Button>
+            <Button variant="primary" loading={busy} onClick={() => void doEdit()}>
+              保存
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <Field label="姓名" required hint="1–64 位">
+            <Input value={eName} maxLength={64} onChange={(e) => setEName(e.target.value)} />
+          </Field>
+          <Field label="备注" hint="留空时保留原备注">
+            <Textarea value={eNote} onChange={(e) => setENote(e.target.value)} />
+          </Field>
+        </div>
+      </Modal>
       <ConfirmDialog
         open={!!confirmDisable}
         spec={{
           title: "停用账号",
           target: confirmDisable ? confirmDisable.login + "（" + confirmDisable.displayName + "）" : "",
-          impact: ["账号立即停用，所有会话被吊销。", "名下证书不会自动吊销，可在证书页处理。", "可随时恢复。"],
-          interruption: "该用户将无法登录与连接。",
+          impact: ["账号立即停用，所有会话被吊销。", "名下所有有效证书将被后台任务逐张吊销、断开连接并发布 CRL。", "恢复账号后证书需重新申请。"],
+          interruption: "证书或 CRL 操作失败时，账号保持停用，任务可在任务中心查看。",
           danger: true,
           confirmLabel: "确认停用",
         }}

@@ -101,6 +101,8 @@ func (e *LifecycleExecutor) Execute(ctx context.Context, op domain.Operation, in
 		return e.deleteCertificateAsset(ctx, op, in)
 	case "user_delete":
 		return e.deleteUser(ctx, op, in)
+	case "user_disable":
+		return e.disableUser(ctx, op, in)
 	default:
 		return nil, fmt.Errorf("unsupported lifecycle operation: %s", op.Type)
 	}
@@ -474,6 +476,57 @@ func (e *LifecycleExecutor) deleteCertificateAsset(ctx context.Context, op domai
 		"certificate_revoked": true,
 	})
 	return map[string]any{"certificate_id": certificateID, "deleted": true, "certificate_revoked": true}, nil
+}
+
+// disableUser revokes every live certificate owned by a disabled account. The
+// account state is already disabled when the task starts (the handler claims it
+// first), so this executor only performs the PKI cleanup. It is idempotent: a
+// missing user or an account that was re-enabled mid-flight exits without
+// touching certificates.
+func (e *LifecycleExecutor) disableUser(ctx context.Context, op domain.Operation, in lifecycleInput) (any, error) {
+	if in.UserID == nil {
+		return nil, errors.New("user_id is required")
+	}
+	userID := *in.UserID
+	user, err := e.Store.FindUserAny(ctx, userID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return map[string]any{"user_id": userID, "disabled": true, "already_missing": true}, nil
+		}
+		return nil, err
+	}
+	if user.State != domain.AccountDisabled {
+		// The account was re-enabled (or its state changed) while the task was
+		// queued; revoking its certificates now would be wrong.
+		return map[string]any{"user_id": userID, "disabled": true, "skipped": true}, nil
+	}
+	certificateIDs, err := e.Store.ListUserCertificateIDs(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	revoked := 0
+	for _, certificateID := range certificateIDs {
+		active, err := e.Store.ListActiveCertificateAssetOperations(ctx, certificateID, 100)
+		if err != nil {
+			return nil, err
+		}
+		for _, other := range active {
+			if other.ID != op.ID && (other.Type == "certificate_issue" || other.Type == "certificate_renew" || other.Type == "certificate_rotate" || other.Type == "certificate_revoke" || other.Type == "certificate_delete" || other.Type == "user_delete") {
+				return nil, fmt.Errorf("user disable blocked by operation %s (%s)", other.ID, other.Type)
+			}
+		}
+		if err := e.revokeAndDisconnectCertificateAsset(ctx, op, certificateID, in.ActorID); err != nil {
+			return nil, fmt.Errorf("certificate %s cleanup failed: %w", certificateID, err)
+		}
+		revoked++
+	}
+	// The handler already disabled every certificate and VPN credential; repeat
+	// the state writes so a task that survived a restart converges to disabled.
+	if err := e.Store.SetCertificateAssetStateForUser(ctx, userID, domain.CertificateAssetDisabled); err != nil {
+		return nil, err
+	}
+	_ = e.Store.InsertAudit(ctx, in.ActorID, "user.disabled", "user", &userID, op.RequestID, "orchestrator", "succeeded", map[string]any{"certificates_revoked": revoked})
+	return map[string]any{"user_id": userID, "disabled": true, "certificates_revoked": revoked}, nil
 }
 
 func (e *LifecycleExecutor) deleteUser(ctx context.Context, op domain.Operation, in lifecycleInput) (any, error) {

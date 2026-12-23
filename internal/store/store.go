@@ -174,6 +174,13 @@ func (s *Store) UpdateUserAccount(ctx context.Context, id uuid.UUID, displayName
 	return err
 }
 
+// UpdateUserDisplayName changes only the display name. Role, validity and note
+// stay untouched; password rotation goes through SetPassword.
+func (s *Store) UpdateUserDisplayName(ctx context.Context, id uuid.UUID, displayName string) error {
+	_, err := s.DB.ExecContext(ctx, "UPDATE users SET display_name = $2, updated_at = now() WHERE id = $1 AND deleted_at IS NULL", id, displayName)
+	return err
+}
+
 // CountActiveAdmins counts enabled admin accounts, used to protect the last
 // administrator from being disabled or demoted.
 func (s *Store) CountActiveAdmins(ctx context.Context) (int, error) {

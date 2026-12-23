@@ -16,6 +16,7 @@ import {
 } from "../api/auth";
 import { setUnauthorizedHandler } from "../api/client";
 import type { ApiUser } from "../api/types";
+import { updateMyProfile } from "../api/portal";
 
 export type Session = {
   userId: string;
@@ -38,6 +39,7 @@ type Ctx = {
   retrySession: () => void;
   login: (loginName: string, password: string) => Promise<LoginResult>;
   completePasswordChange: (currentPassword?: string, newPassword?: string) => Promise<void>;
+  updateDisplayName: (displayName: string) => Promise<void>;
   logout: () => void;
 };
 
@@ -167,6 +169,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setSession({ ...session, mustChangePassword: false });
   };
 
+  const updateDisplayName = async (displayName: string) => {
+    if (!session) return;
+    await updateMyProfile({ display_name: displayName });
+    setSession({ ...session, displayName });
+  };
+
   const logout = () => {
     requestVersion.current++;
     sessionPresent.current = false;
@@ -186,6 +194,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         retrySession: () => void checkSession(true),
         login,
         completePasswordChange,
+        updateDisplayName,
         logout,
       }}
     >

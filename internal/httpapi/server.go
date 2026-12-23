@@ -54,6 +54,7 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("POST /api/v1/auth/logout", s.logout)
 	protected.HandleFunc("GET /api/v1/me", s.me)
 	protected.HandleFunc("POST /api/v1/me/password", s.changePassword)
+	protected.HandleFunc("PATCH /api/v1/me/profile", s.updateMyProfile)
 	protected.HandleFunc("GET /api/v1/me/certificates", s.myCertificateAssets)
 	protected.Handle("GET /api/v1/audit-events", requireRole(domain.RoleAdmin, http.HandlerFunc(s.auditEvents)))
 	protected.Handle("GET /api/v1/operations", requireRole(domain.RoleAdmin, http.HandlerFunc(s.operationList)))
@@ -302,6 +303,38 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "csrf_token": rotated.CSRFToken})
 }
 
+// updateMyProfile lets a signed-in user change only their own display name.
+// Role, validity and note stay administrator-managed.
+func (s *Server) updateMyProfile(w http.ResponseWriter, r *http.Request) {
+	session, ok := sessionFromContext(r.Context())
+	if !ok {
+		writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
+		return
+	}
+	var input struct {
+		DisplayName string `json:"display_name"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	displayName := strings.TrimSpace(input.DisplayName)
+	if len(displayName) < 1 || len(displayName) > 64 {
+		writeError(w, r, http.StatusBadRequest, "USER_INVALID", "姓名长度必须为 1–64 位", nil)
+		return
+	}
+	if err := s.Store.UpdateUserDisplayName(r.Context(), session.User.ID, displayName); err != nil {
+		writeError(w, r, http.StatusInternalServerError, "USER_UPDATE_FAILED", "资料更新失败", nil)
+		return
+	}
+	s.audit(r, &session.User.ID, "user.profile_updated", "user", &session.User.ID, "succeeded", map[string]any{"display_name": displayName})
+	updated, err := s.Store.FindUser(r.Context(), session.User.ID)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": updated})
+}
+
 func (s *Server) myCertificateAssets(w http.ResponseWriter, r *http.Request) {
 	session, _ := sessionFromContext(r.Context())
 	certificates, err := s.Store.ListCertificateAssets(r.Context(), &session.User.ID, queryLimit(r))
@@ -429,31 +462,70 @@ func (s *Server) userAction(w http.ResponseWriter, r *http.Request) {
 	}
 	switch action {
 	case "disable":
-		if target.Role == domain.RoleAdmin && target.State != domain.AccountDisabled {
-			admins, countErr := s.Store.CountActiveAdmins(r.Context())
-			if countErr != nil {
-				writeError(w, r, 500, "INTERNAL", "管理员数量核验失败", nil)
-				return
-			}
-			if admins <= 1 {
-				writeError(w, r, 409, "LAST_ADMIN_PROTECTED", "不能停用最后一个管理员", nil)
-				return
-			}
+		if target.Role == domain.RoleAdmin {
+			writeError(w, r, http.StatusConflict, "ADMIN_PROTECTED", "管理员账号不允许停用", nil)
+			return
 		}
 		if err := s.Store.SetUserState(r.Context(), id, domain.AccountDisabled); err != nil {
 			writeError(w, r, 500, "USER_UPDATE_FAILED", "账号停用失败", nil)
 			return
 		}
 		_ = s.Store.RevokeUserSessions(r.Context(), id)
-		s.audit(r, &session.User.ID, "user.disable", "user", &id, "disabled", map[string]any{"username": target.Username})
-		writeJSON(w, 202, map[string]any{"ok": true, "state": domain.AccountDisabled})
+		// Certificates and VPN credentials are disabled before the PKI cleanup
+		// task starts, so a partial failure never leaves usable downloads behind.
+		if err := s.Store.SetCertificateAssetStateForUser(r.Context(), id, domain.CertificateAssetDisabled); err != nil {
+			writeError(w, r, 500, "USER_UPDATE_FAILED", "证书停用失败", nil)
+			return
+		}
+		session, ok := sessionFromContext(r.Context())
+		if !ok {
+			writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
+			return
+		}
+		now := time.Now().UTC()
+		idempotency := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+		if idempotency == "" {
+			idempotency = "user-disable:" + id.String() + ":" + requestIDFromContext(r.Context())
+		}
+		if existing, err := s.Store.FindOperationByIdempotencyKey(r.Context(), idempotency); err == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"operation_id": existing.ID, "operation": existing, "replayed": true})
+			return
+		}
+		if active, err := s.Store.HasActiveUserDisable(r.Context(), id); err != nil {
+			writeError(w, r, http.StatusInternalServerError, "USER_DISABLE_CHECK_FAILED", "停用任务状态读取失败", nil)
+			return
+		} else if active {
+			writeError(w, r, http.StatusConflict, "USER_DISABLE_PENDING", "停用任务正在执行", nil)
+			return
+		}
+		op := domain.Operation{ID: uuid.New(), Type: "user_disable", TargetType: "user", TargetID: &id, State: "queued", RequestID: requestIDFromContext(r.Context()), CreatedAt: now, UpdatedAt: now}
+		if err := s.Store.CreateOperationWithInput(r.Context(), op, idempotency, &session.User.ID, map[string]any{"user_id": target.ID, "actor_id": session.User.ID}); err != nil {
+			writeError(w, r, http.StatusConflict, "OPERATION_CREATE_FAILED", "停用任务创建失败", nil)
+			return
+		}
+		s.audit(r, &session.User.ID, "user.disable", "user", &id, "disabled", map[string]any{"username": target.Username, "operation_id": op.ID})
+		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "state": domain.AccountDisabled, "operation_id": op.ID, "operation": op})
 	case "restore":
+		if active, err := s.Store.HasActiveUserDisable(r.Context(), id); err != nil {
+			writeError(w, r, http.StatusInternalServerError, "USER_DISABLE_CHECK_FAILED", "停用任务状态读取失败", nil)
+			return
+		} else if active {
+			writeError(w, r, http.StatusConflict, "USER_DISABLE_PENDING", "停用任务仍在执行，完成或失败后再恢复账号", nil)
+			return
+		}
 		if err := s.Store.SetUserState(r.Context(), id, domain.AccountActive); err != nil {
 			writeError(w, r, 500, "USER_UPDATE_FAILED", "账号恢复失败", nil)
 			return
 		}
-		s.audit(r, &session.User.ID, "user.restore", "user", &id, "succeeded", map[string]any{"username": target.Username})
-		writeJSON(w, 202, map[string]any{"ok": true, "state": domain.AccountActive})
+		// Restored accounts must request a new certificate: every certificate of
+		// the user is reset to a disabled, not-ready state with no current CN.
+		certificatesReset, err := s.Store.ResetUserCertificatesForReissue(r.Context(), id)
+		if err != nil {
+			writeError(w, r, 500, "USER_RESTORE_FAILED", "账号恢复失败", nil)
+			return
+		}
+		s.audit(r, &session.User.ID, "user.restore", "user", &id, "succeeded", map[string]any{"username": target.Username, "certificates_reset": certificatesReset})
+		writeJSON(w, 202, map[string]any{"ok": true, "state": domain.AccountActive, "certificates_reset": certificatesReset})
 	case "password-reset":
 		var input struct {
 			Password string `json:"password"`
