@@ -15,6 +15,7 @@ import { Tag } from "../../ds/status";
 import { Banner, EmptyState } from "../../ds/feedback";
 import { Drawer, Modal, ConfirmDialog } from "../../ds/overlay";
 import { fmtDateTime, daysUntil, fmtDate, requestFailureMessage } from "../../lib/format";
+import { accountSourceLabel } from "../../lib/account";
 import { Filter, Status, useInventory, type Account } from "../Inventory";
 import ImportUsers from "./ImportUsers";
 import {
@@ -72,7 +73,7 @@ export default function Users() {
 
   const rows = users.filter(
     (u) =>
-      (!q || (u.login + u.displayName + (u.realName || "") + u.note).toLowerCase().includes(q.trim().toLowerCase())) &&
+      (!q || (u.login + u.displayName + (u.realName || "") + accountSourceLabel(u.source) + u.note).toLowerCase().includes(q.trim().toLowerCase())) &&
       (!role || u.role === role) &&
       (!state || u.status === state),
   );
@@ -218,7 +219,7 @@ export default function Users() {
     <>
       <PageHeader
         title="用户管理"
-        desc="管理 TunnelDeck 本地账号、角色、长期 / 临时账号与停用恢复"
+        desc="管理 TunnelDeck 本地账号、账号来源、角色、长期 / 临时账号与停用恢复"
         actions={
           <>
             <Button icon={<FileUp size={15} />} onClick={() => setImportOpen(true)}>
@@ -233,7 +234,7 @@ export default function Users() {
       {error && <Banner tone="bad" className="mb-4">{error}</Banner>}
       <Card>
         <FilterBar>
-          <SearchInput className="w-56" placeholder="搜索用户名 / 姓名 / 备注" value={q} onChange={setQ} />
+          <SearchInput className="w-64" placeholder="搜索用户名 / 姓名 / 来源 / 备注" value={q} onChange={setQ} />
           <Filter label="全部角色" value={role} set={setRole} options={["admin", "user"]} />
           <Filter
             label="全部状态"
@@ -264,6 +265,7 @@ export default function Users() {
                 {u.role === "admin" ? "管理员" : "普通用户"}
               </Tag>
             ) },
+            { key: "source", title: "账号来源", render: (u) => accountSourceLabel(u.source) },
             { key: "verified", title: "认证", render: (u) => (
               <Tag tone={u.verified ? "ok" : "neutral"} noIcon>
                 {u.verified ? "已认证" : "未认证"}
@@ -323,7 +325,7 @@ export default function Users() {
               { label: "显示姓名", value: detail.displayName },
               { label: "真实姓名", value: detail.realName || "—" },
               { label: "认证状态", value: detail.verified ? "已认证" : "未认证" },
-              { label: "账号来源", value: detail.source === "registration" ? "用户注册" : "管理员创建" },
+              { label: "账号来源", value: accountSourceLabel(detail.source) },
               { label: "角色", value: detail.role === "admin" ? "管理员" : "普通用户" },
               { label: "账号类型", value: detail.accountType === "temp" ? "临时账号" : "长期账号" },
               { label: "状态", value: <Status user={detail} /> },

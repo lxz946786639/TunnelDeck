@@ -6,6 +6,7 @@ import { Modal } from "../../ds/overlay";
 import { useSession } from "../../state/session";
 import { requestFailureMessage, fmtDateTime } from "../../lib/format";
 import { accountTypeLabel, myProfile } from "../portalApi";
+import { accountSourceLabel } from "../../lib/account";
 import { myVerificationRequest, submitVerification } from "../../api/portal";
 import type { ApiUserVerificationRequest } from "../../api/types";
 import ChangePasswordModal from "../../shared/ChangePasswordModal";
@@ -144,7 +145,7 @@ export default function Security() {
                 items={[
                   { label: "登录名", value: me.login },
                   { label: "角色", value: "普通用户" },
-                  { label: "账号来源", value: me.source === "registration" ? "用户注册" : "管理员创建" },
+                  { label: "账号来源", value: accountSourceLabel(me.source) },
                   { label: "账号类型", value: accountTypeLabel(me.accountType) },
                   { label: "认证状态", value: verificationLabel },
                   { label: "有效期", value: me.expiresAt ? fmtDateTime(me.expiresAt) : "长期" },
