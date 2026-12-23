@@ -80,7 +80,7 @@ export function PolicyEditor({
                 name="policy-mode"
                 className="mt-0.5 accent-brand"
                 checked={draft.mode === m.key}
-                onChange={() => set({ mode: m.key })}
+                onChange={() => set({ mode: m.key, ...(m.key === "inherit" ? { routes: [], dhcp: false } : draft.mode === "inherit" ? { routes: defaults?.routes ?? [], dhcp: false } : {}) })}
               />
               <span>
                 <span className="block font-medium">{m.title}</span>
@@ -112,7 +112,7 @@ export function PolicyEditor({
           />
         </div>
       )}
-      {resolvedMode === "split_tunnel" && (
+      {draft.mode !== "inherit" && resolvedMode === "split_tunnel" && (
         <Field
           label="推送网段（IPv4 CIDR，每行一个）"
           error={errors.find(Boolean) ?? null}
