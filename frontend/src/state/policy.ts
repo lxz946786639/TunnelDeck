@@ -27,7 +27,7 @@ export type PolicyDraft = {
   dns: string[];
   dhcp: boolean;
 };
-export type Defaults = { mode: PolicyMode; routes: string[]; dns: string[] } | null;
+export type Defaults = { mode: PolicyMode; routes: string[]; dns: string[]; allowedRoutes: string[] } | null;
 export type Resolved = Pick<
   Policy,
   "mode" | "inherited" | "routes" | "dns" | "dnsInherited" | "dhcp" | "source"
@@ -235,6 +235,7 @@ export function defaultsFrom(
       ? (defaults.default_routes?.length ? [...defaults.default_routes] : [...routes])
       : [],
     dns: [...dnsServers],
+    allowedRoutes: defaults.allowed_routes ?? [],
   };
 }
 
