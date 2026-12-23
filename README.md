@@ -8,7 +8,7 @@ TunnelDeck 使用 Go API、PostgreSQL、低权限 PKI Agent、OpenVPN 和 React/
 
 | 模块 | 当前职责 |
 |---|---|
-| API 与认证 | `/api/v1`、一次性图片验证码、会话/CSRF、角色授权、用户注册/实名认证、审计和统一任务 API |
+| API 与认证 | `/api/v1`、一次性图片验证码、会话/CSRF、角色授权、用户注册/实名认证与通知联动、临时账号到期提醒/续期、审计和统一任务 API |
 | 证书业务 | 以稳定证书资产和不可变签发版本为模型；支持申请审批、签发、续期、轮换、吊销、凭据、路由策略、固定 IP 和配置下载 |
 | 操作任务 | PostgreSQL operation 队列、幂等键、步骤结果和后台 worker；外部 PKI/CRL/CCD 操作失败时保留任务状态供重试或人工恢复 |
 | Agent | UID/GID 999 的低权限服务，通过 Unix socket 接受固定 RPC；负责 Easy-RSA 与受限文件操作，不接受任意 shell 命令 |

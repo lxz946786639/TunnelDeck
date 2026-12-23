@@ -27,15 +27,16 @@ func TestSystemSettingsGetReturnsDefaultsWhenUnprimed(t *testing.T) {
 	}
 	var resp struct {
 		Settings struct {
-			CertificateAssetLimitPerUser     int    `json:"certificate_limit_per_user"`
-			PasswordMinLength      int    `json:"password_min_length"`
-			SessionAbsoluteMinutes int    `json:"session_absolute_minutes"`
+			CertificateAssetLimitPerUser int `json:"certificate_limit_per_user"`
+			AccountExpiryWarnDays        int `json:"account_expiry_warn_days"`
+			PasswordMinLength            int `json:"password_min_length"`
+			SessionAbsoluteMinutes       int `json:"session_absolute_minutes"`
 		} `json:"settings"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode: %v (%s)", err, rec.Body.String())
 	}
-	if resp.Settings.CertificateAssetLimitPerUser != 3 || resp.Settings.PasswordMinLength != 6 || resp.Settings.SessionAbsoluteMinutes != 720 {
+	if resp.Settings.CertificateAssetLimitPerUser != 3 || resp.Settings.PasswordMinLength != 6 || resp.Settings.SessionAbsoluteMinutes != 720 || resp.Settings.AccountExpiryWarnDays != 3 {
 		t.Fatalf("unexpected defaults: %+v", resp.Settings)
 	}
 }

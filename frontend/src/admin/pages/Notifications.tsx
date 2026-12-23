@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Bell, Inbox, ListChecks, MonitorSmartphone, RefreshCw } from "lucide-react";
+import { BadgeCheck, Bell, Inbox, ListChecks, MonitorSmartphone, RefreshCw } from "lucide-react";
 import { PageHeader, Button, Tabs } from "../../ds/primitives";
 import { EmptyState, ErrorState } from "../../ds/feedback";
 import { Tag } from "../../ds/status";
@@ -13,6 +13,7 @@ import type { ApiNotification } from "../../api/types";
 
 const kindMeta: Record<NotificationKind, { label: string; icon: typeof Bell; tone: "brand" | "warn" | "bad" }> = {
   certificate_request: { label: "签发申请", icon: MonitorSmartphone, tone: "brand" },
+  user_verification: { label: "认证申请", icon: BadgeCheck, tone: "brand" },
   alert: { label: "告警", icon: Bell, tone: "warn" },
   operation: { label: "任务", icon: ListChecks, tone: "bad" },
 };
@@ -24,7 +25,7 @@ export default function Notifications() {
   const [filter, setFilter] = useState<"all" | NotificationKind>("all");
 
   const counts = useMemo(() => {
-    const result = { all: items.length, certificate_request: 0, alert: 0, operation: 0 } as Record<"all" | NotificationKind, number>;
+    const result = { all: items.length, certificate_request: 0, user_verification: 0, alert: 0, operation: 0 } as Record<"all" | NotificationKind, number>;
     for (const item of items) result[notificationKind(item.type)] += 1;
     return result;
   }, [items]);
@@ -48,7 +49,7 @@ export default function Notifications() {
     <>
       <PageHeader
         title="通知中心"
-        desc="待审批签发申请、未处理告警与需关注任务的聚合通知 · 点击通知前往对应业务页面"
+        desc="待审批签发申请、认证申请、未处理告警与需关注任务的聚合通知 · 点击通知前往对应业务页面"
         meta={
           <div className="flex items-center gap-2">
             <Tag tone={unreadCount > 0 ? "bad" : "neutral"}>
@@ -72,6 +73,7 @@ export default function Notifications() {
         tabs={[
           { key: "all", label: "全部", count: counts.all },
           { key: "certificate_request", label: "签发申请", count: counts.certificate_request },
+          { key: "user_verification", label: "认证申请", count: counts.user_verification },
           { key: "alert", label: "告警", count: counts.alert },
           { key: "operation", label: "任务", count: counts.operation },
         ]}

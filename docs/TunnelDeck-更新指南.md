@@ -117,8 +117,8 @@ Agent、OpenVPN 入口或 Dockerfile 变更必须一并重建对应镜像（`age
 
 - 新增 `017_system_settings.sql`：单例行 `system_settings`（`id = true`），首次迁移自动播种默认值；API 启动时预热缓存并运行迁移，无需手工写入初始行。
 - 管理端 `GET/PUT /api/v1/system/settings`（仅管理员）提供完整策略的读写，严格校验入参并写 `system.settings_updated` 审计；门户 `GET /api/v1/me/system-settings` 仅返回密码最小长度供输入校验。
-- 可编辑项及默认值：默认账号类型 `long`、临时账号默认 7 天、每用户证书上限 3、密码最小长度 6（范围 6–128）、证书提醒梯度 `[30,14,7,1]`、会话空闲 30 / 绝对 720 分钟、登录失败 5 次锁定 15 分钟、审计/连接/备份保留 180/90/30 天（0 表示禁用清理）、RPO/RTO 说明（仅保存展示）。
-- 证书上限、密码最小长度、会话时长、登录锁定、证书提醒梯度全部从缓存读取并即时生效；不再使用 `TUNNELDECK_SESSION_*` / `TUNNELDECK_LOGIN_*` 环境变量作为第二配置源。
+- 可编辑项及默认值：默认账号类型 `long`、临时账号默认 7 天、每用户证书上限 3、密码最小长度 6（范围 6–128）、证书提醒梯度 `[30,14,7,1]`、账号到期提醒 3 天、会话空闲 30 / 绝对 720 分钟、登录失败 5 次锁定 15 分钟、审计/连接/备份保留 180/90/30 天（0 表示禁用清理）、RPO/RTO 说明（仅保存展示）。
+- 证书上限、密码最小长度、会话时长、登录锁定、证书提醒梯度、账号到期提醒全部从缓存读取并即时生效；不再使用 `TUNNELDECK_SESSION_*` / `TUNNELDECK_LOGIN_*` 环境变量作为第二配置源。
 - `RetentionWorker` 每小时按保留期清理过期 `audit_events`、`vpn_sessions`（级联连接事件/流量样本）以及超期且非 `running` 的 `backup_records` 与 `BackupPath/<id>/` 归档目录，并写 `system.retention_cleanup` 审计；将保留期设为 0 可禁用对应清理。
 - 前端「系统管理 → 全局策略」以及「网络管理」「服务配置」「客户端接入」页统一使用底部全局操作栏 `FormActionBar`（左侧状态提示 + 右侧重置/主操作）；通过 Dockerfile 重建前端时记得同步 `frontend/src`，不能只复制 `frontend/static`。
 - 「服务配置」预检只生成草稿，不会修改 OpenVPN 运行文件；确认应用或回滚会自动受控重启 OpenVPN，并等待 management 恢复后才算任务成功。容器内端口固定为 `1194`，topology 固定为 `subnet`，重复 CN 固定关闭；页面不再提供这些不可用开关，API、Agent、profile 生成和环境变量校验也会拒绝其他 topology。
@@ -139,6 +139,14 @@ Agent、OpenVPN 入口或 Dockerfile 变更必须一并重建对应镜像（`age
 - 后台新增「账号与接入 → 用户认证」页，支持按待审批/已通过/已拒绝筛选并执行通过或拒绝；通过后以事务写入真实姓名、认证状态、长期账号并清除有效期。后台「用户管理」同时支持管理员直接维护真实姓名与认证状态。
 - 主要接口：`GET /api/v1/auth/captcha`、`POST /api/v1/auth/register`、`POST /api/v1/auth/login`（均需验证码字段）、`GET/POST /api/v1/me/verification`、`GET /api/v1/user-verifications`、`POST /api/v1/user-verifications/{id}/approve|reject`。
 - 数据库迁移 `migrations/026_user_registration_verification.sql` 会在 API 容器启动时自动应用；永久清理用户时同步删除其认证申请并清除匿名化用户上的真实姓名与认证字段。
+
+## 用户认证过滤、通知联动与临时账号续期（迁移 027）
+
+- 用户认证审批页新增「用户名」「真实姓名」输入过滤，短防抖后与申请状态组合查询；筛选为忽略大小写的字面子串匹配，`%`、`_` 不作为通配符。通知中心支持 `?request=<申请ID>` 深链进入待审批确认。
+- 通知中心新增「认证申请」类型。待审批实名认证申请会派生通知，包含显示名、申请真实姓名与提交时间，支持单条/全部已读；审批通过或拒绝后通知自动消失。管理台共享库存由通知流和审批成功回调刷新，认证通过后的用户列表、详情、认证状态、账号类型与有效期立即更新。
+- 全局策略「账号与证书」新增「账号到期提醒（天）」，默认 3，范围 1–3650。`ExpiryWorker` 每分钟为距离 `valid_until` 不超过阈值的有效临时账号生成独立 `account.expiring` 告警和系统通知，告警可跳转到 `/admin/users?user=<用户ID>` 打开账号详情；续期、认证转长期、停用、到期、删除或调小提醒天数后自动解决。
+- 用户管理对状态为 `active`/`first_login` 且尚未到期的临时账号显示「续期」按钮，弹窗按天输入并预览新的到期时间。`POST /api/v1/users/{id}/renew` 在数据库行锁内按 `valid_until + days` 累加，默认天数为全局「临时账号默认期限」；到期或停用账号仍走现有恢复流程，不直接续期。
+- 迁移 `migrations/027_account_expiry_warn_days.sql` 为 `system_settings` 增加 `account_expiry_warn_days` 字段，API 启动时自动应用。
 
 ## 内置客户端安装包
 

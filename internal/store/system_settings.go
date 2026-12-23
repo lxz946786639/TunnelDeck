@@ -18,22 +18,23 @@ import (
 // All fields are business configuration and intentionally live in PostgreSQL,
 // not in process environment variables.
 type SystemSettings struct {
-	DefaultAccountType      string    `json:"default_account_type"`
-	TempAccountDefaultDays  int       `json:"temp_account_default_days"`
-	CertificateAssetLimitPerUser      int       `json:"certificate_limit_per_user"`
-	PasswordMinLength       int       `json:"password_min_length"`
-	CertExpiryWarnDays      []int     `json:"cert_expiry_warn_days"`
-	SessionIdleMinutes      int       `json:"session_idle_minutes"`
-	SessionAbsoluteMinutes  int       `json:"session_absolute_minutes"`
-	LoginLimit              int       `json:"login_limit"`
-	LoginLockMinutes        int       `json:"login_lock_minutes"`
-	AuditRetentionDays      int       `json:"audit_retention_days"`
-	ConnectionRetentionDays int       `json:"connection_retention_days"`
-	BackupRetentionDays     int       `json:"backup_retention_days"`
-	RPOTarget               string    `json:"rpo_target"`
-	RTOTarget               string    `json:"rto_target"`
-	UpdatedBy               *uuid.UUID `json:"updated_by,omitempty"`
-	UpdatedAt               time.Time `json:"updated_at"`
+	DefaultAccountType           string     `json:"default_account_type"`
+	TempAccountDefaultDays       int        `json:"temp_account_default_days"`
+	CertificateAssetLimitPerUser int        `json:"certificate_limit_per_user"`
+	PasswordMinLength            int        `json:"password_min_length"`
+	CertExpiryWarnDays           []int      `json:"cert_expiry_warn_days"`
+	AccountExpiryWarnDays        int        `json:"account_expiry_warn_days"`
+	SessionIdleMinutes           int        `json:"session_idle_minutes"`
+	SessionAbsoluteMinutes       int        `json:"session_absolute_minutes"`
+	LoginLimit                   int        `json:"login_limit"`
+	LoginLockMinutes             int        `json:"login_lock_minutes"`
+	AuditRetentionDays           int        `json:"audit_retention_days"`
+	ConnectionRetentionDays      int        `json:"connection_retention_days"`
+	BackupRetentionDays          int        `json:"backup_retention_days"`
+	RPOTarget                    string     `json:"rpo_target"`
+	RTOTarget                    string     `json:"rto_target"`
+	UpdatedBy                    *uuid.UUID `json:"updated_by,omitempty"`
+	UpdatedAt                    time.Time  `json:"updated_at"`
 }
 
 const (
@@ -42,23 +43,24 @@ const (
 	MaxSystemTextLength     = 120
 )
 
-// DefaultSystemSettings must stay aligned with migrations/017_system_settings.sql.
+// DefaultSystemSettings must stay aligned with migrations/017_system_settings.sql and 027_account_expiry_warn_days.sql.
 func DefaultSystemSettings() SystemSettings {
 	return SystemSettings{
-		DefaultAccountType:      "long",
-		TempAccountDefaultDays:  7,
-		CertificateAssetLimitPerUser:      3,
-		PasswordMinLength:       6,
-		CertExpiryWarnDays:      []int{30, 14, 7, 1},
-		SessionIdleMinutes:      30,
-		SessionAbsoluteMinutes:  720,
-		LoginLimit:              5,
-		LoginLockMinutes:        15,
-		AuditRetentionDays:      180,
-		ConnectionRetentionDays: 90,
-		BackupRetentionDays:     30,
-		RPOTarget:               "",
-		RTOTarget:               "",
+		DefaultAccountType:           "long",
+		TempAccountDefaultDays:       7,
+		CertificateAssetLimitPerUser: 3,
+		PasswordMinLength:            6,
+		CertExpiryWarnDays:           []int{30, 14, 7, 1},
+		AccountExpiryWarnDays:        3,
+		SessionIdleMinutes:           30,
+		SessionAbsoluteMinutes:       720,
+		LoginLimit:                   5,
+		LoginLockMinutes:             15,
+		AuditRetentionDays:           180,
+		ConnectionRetentionDays:      90,
+		BackupRetentionDays:          30,
+		RPOTarget:                    "",
+		RTOTarget:                    "",
 	}
 }
 
@@ -95,6 +97,9 @@ func (s SystemSettings) validate() error {
 	}
 	if s.CertificateAssetLimitPerUser < 1 || s.CertificateAssetLimitPerUser > 100 {
 		return errors.New("每用户证书上限必须在 1–100 张之间")
+	}
+	if s.AccountExpiryWarnDays < 1 || s.AccountExpiryWarnDays > 3650 {
+		return errors.New("账号到期提醒天数必须在 1–3650 天之间")
 	}
 	if s.PasswordMinLength < MinSystemPasswordLength || s.PasswordMinLength > MaxSystemPasswordLength {
 		return fmt.Errorf("密码最小长度必须在 %d–%d 位之间", MinSystemPasswordLength, MaxSystemPasswordLength)
@@ -186,13 +191,13 @@ func (s *Store) GetSystemSettings(ctx context.Context) (SystemSettings, error) {
 	var warnDays []byte
 	err := s.DB.QueryRowContext(ctx, `
 		SELECT default_account_type, temp_account_default_days, certificate_limit_per_user,
-		       password_min_length, cert_expiry_warn_days, session_idle_minutes,
+		       password_min_length, cert_expiry_warn_days, account_expiry_warn_days, session_idle_minutes,
 		       session_absolute_minutes, login_limit, login_lock_minutes,
 		       audit_retention_days, connection_retention_days, backup_retention_days,
 		       rpo_target, rto_target, updated_by, updated_at
 		FROM system_settings WHERE id = true`).Scan(
 		&value.DefaultAccountType, &value.TempAccountDefaultDays, &value.CertificateAssetLimitPerUser,
-		&value.PasswordMinLength, &warnDays, &value.SessionIdleMinutes,
+		&value.PasswordMinLength, &warnDays, &value.AccountExpiryWarnDays, &value.SessionIdleMinutes,
 		&value.SessionAbsoluteMinutes, &value.LoginLimit, &value.LoginLockMinutes,
 		&value.AuditRetentionDays, &value.ConnectionRetentionDays, &value.BackupRetentionDays,
 		&value.RPOTarget, &value.RTOTarget, &value.UpdatedBy, &value.UpdatedAt,
@@ -245,20 +250,21 @@ func (s *Store) SaveSystemSettings(ctx context.Context, input SystemSettings, ac
 		  certificate_limit_per_user = $3,
 		  password_min_length = $4,
 		  cert_expiry_warn_days = $5,
-		  session_idle_minutes = $6,
-		  session_absolute_minutes = $7,
-		  login_limit = $8,
-		  login_lock_minutes = $9,
-		  audit_retention_days = $10,
-		  connection_retention_days = $11,
-		  backup_retention_days = $12,
-		  rpo_target = $13,
-		  rto_target = $14,
-		  updated_by = $15,
-		  updated_at = $16
+		  account_expiry_warn_days = $6,
+		  session_idle_minutes = $7,
+		  session_absolute_minutes = $8,
+		  login_limit = $9,
+		  login_lock_minutes = $10,
+		  audit_retention_days = $11,
+		  connection_retention_days = $12,
+		  backup_retention_days = $13,
+		  rpo_target = $14,
+		  rto_target = $15,
+		  updated_by = $16,
+		  updated_at = $17
 		WHERE id = true`,
 		input.DefaultAccountType, input.TempAccountDefaultDays, input.CertificateAssetLimitPerUser,
-		input.PasswordMinLength, warnDays, input.SessionIdleMinutes, input.SessionAbsoluteMinutes,
+		input.PasswordMinLength, warnDays, input.AccountExpiryWarnDays, input.SessionIdleMinutes, input.SessionAbsoluteMinutes,
 		input.LoginLimit, input.LoginLockMinutes, input.AuditRetentionDays,
 		input.ConnectionRetentionDays, input.BackupRetentionDays, input.RPOTarget,
 		input.RTOTarget, updatedBy, input.UpdatedAt)
@@ -285,4 +291,3 @@ func SystemSettingsDiff(oldValue, newValue SystemSettings) map[string]any {
 	}
 	return diff
 }
-

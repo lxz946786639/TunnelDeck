@@ -94,6 +94,9 @@ func (w *ExpiryWorker) RunOnce(ctx context.Context) error {
 			return err
 		}
 	}
+	if err := w.reconcileAccountExpiryAlerts(ctx); err != nil {
+		return err
+	}
 	accounts, err := w.Store.ExpiringAccounts(ctx)
 	if err != nil {
 		return err
@@ -104,6 +107,52 @@ func (w *ExpiryWorker) RunOnce(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+func (w *ExpiryWorker) reconcileAccountExpiryAlerts(ctx context.Context) error {
+	warnDays := w.Store.SystemSettingsValue().AccountExpiryWarnDays
+	if warnDays < 1 {
+		warnDays = store.DefaultSystemSettings().AccountExpiryWarnDays
+	}
+	accounts, err := w.Store.ListExpiringTemporaryAccounts(ctx, warnDays)
+	if err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	due := make(map[string]struct{}, len(accounts))
+	for _, account := range accounts {
+		fingerprint := store.AccountExpiringFingerprintPrefix + account.ID.String()
+		due[fingerprint] = struct{}{}
+		daysLeft := int(account.ValidUntil.Sub(now).Hours()/24 + 0.999999)
+		if daysLeft < 1 {
+			daysLeft = 1
+		}
+		label := strings.TrimSpace(account.DisplayName)
+		if label == "" {
+			label = account.Username
+		}
+		expiresAt := account.ValidUntil.UTC().Format("2006-01-02 15:04 UTC")
+		if _, _, err := w.Store.UpsertAlert(ctx, "account.expiring", "warning", fingerprint, "user", &account.ID,
+			"临时账号即将到期",
+			fmt.Sprintf("账号「%s」将在约 %d 天内到期（%s），请及时续期或完成实名认证。", label, daysLeft, expiresAt),
+			map[string]any{"label": "查看账号", "to": "/admin/users?user=" + account.ID.String()},
+			map[string]any{"user_id": account.ID, "username": account.Username, "days": daysLeft, "valid_until": account.ValidUntil.UTC()},
+		); err != nil {
+			return err
+		}
+	}
+	open, err := w.Store.ListOpenAlertFingerprints(ctx, store.AccountExpiringFingerprintPrefix)
+	if err != nil {
+		return err
+	}
+	stale := make([]string, 0)
+	for _, fingerprint := range open {
+		if _, ok := due[fingerprint]; !ok {
+			stale = append(stale, fingerprint)
+		}
+	}
+	_, err = w.Store.ResolveAlerts(ctx, stale, "条件已消失，系统自动解决")
+	return err
 }
 
 func (w *ExpiryWorker) expireAccount(ctx context.Context, userID uuid.UUID) error {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,6 +44,7 @@ func TestVerificationLifecycleWithDB(t *testing.T) {
 		}
 	}
 	t.Cleanup(func() {
+		_, _ = st.DB.ExecContext(context.Background(), "DELETE FROM alerts WHERE fingerprint = $1", AccountExpiringFingerprintPrefix+registered.ID.String())
 		_, _ = st.DB.ExecContext(context.Background(), "DELETE FROM user_verification_requests WHERE user_id = ANY($1)", ids)
 		_, _ = st.DB.ExecContext(context.Background(), "DELETE FROM users WHERE id = ANY($1)", ids)
 	})
@@ -71,12 +73,23 @@ func TestVerificationLifecycleWithDB(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reapply after rejection: %v", err)
 	}
+	fingerprint := AccountExpiringFingerprintPrefix + registered.ID.String()
+	if _, _, err := st.UpsertAlert(ctx, "account.expiring", "warning", fingerprint, "user", &registered.ID, "临时账号即将到期", "测试提醒", map[string]any{"to": "/admin/users?user=" + registered.ID.String()}, map[string]any{"user_id": registered.ID}); err != nil {
+		t.Fatalf("seed account expiry alert: %v", err)
+	}
 	approved, err := st.ReviewVerificationRequest(ctx, second.ID, reviewer.ID, true)
 	if err != nil {
 		t.Fatalf("approve application: %v", err)
 	}
 	if !approved.Verified || approved.AccountType != "long" || approved.Temporary || approved.ValidUntil != nil || approved.RealName != "李四" {
 		t.Fatalf("approved user mismatch: %+v", approved)
+	}
+	var alertState, alertNote string
+	if err := st.DB.QueryRowContext(ctx, `SELECT state, resolution_note FROM alerts WHERE fingerprint = $1`, fingerprint).Scan(&alertState, &alertNote); err != nil {
+		t.Fatalf("select resolved account alert: %v", err)
+	}
+	if alertState != "resolved" || alertNote != "条件已消失，系统自动解决" {
+		t.Fatalf("account alert after approval state=%q note=%q", alertState, alertNote)
 	}
 	if _, err := st.CreateVerificationRequest(ctx, registered.ID, "王五"); !errors.Is(err, ErrVerificationNotEligible) {
 		t.Fatalf("verified user reapply err=%v, want ErrVerificationNotEligible", err)
@@ -85,7 +98,7 @@ func TestVerificationLifecycleWithDB(t *testing.T) {
 	if err != nil || latest == nil || latest.State != "approved" || latest.RealName != "李四" {
 		t.Fatalf("latest request=%+v err=%v", latest, err)
 	}
-	list, err := st.ListVerificationRequests(ctx, "approved", 100)
+	list, err := st.ListVerificationRequests(ctx, VerificationFilter{State: "approved", Limit: 100})
 	if err != nil {
 		t.Fatalf("list approved: %v", err)
 	}
@@ -98,5 +111,27 @@ func TestVerificationLifecycleWithDB(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("approved request missing from list")
+	}
+	filtered, err := st.ListVerificationRequests(ctx, VerificationFilter{
+		State: "approved", Username: strings.ToUpper(registered.Username[:7]), RealName: "李", Limit: 100,
+	})
+	if err != nil {
+		t.Fatalf("filtered verification list: %v", err)
+	}
+	found = false
+	for _, item := range filtered {
+		if item.ID == second.ID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("combined verification filters did not find approved request: %+v", filtered)
+	}
+	literal, err := st.ListVerificationRequests(ctx, VerificationFilter{RealName: "%", Limit: 100})
+	if err != nil {
+		t.Fatalf("literal wildcard verification filter: %v", err)
+	}
+	if len(literal) != 0 {
+		t.Fatalf("literal %% filter should not match: %+v", literal)
 	}
 }

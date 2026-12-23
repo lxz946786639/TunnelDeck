@@ -64,7 +64,7 @@ func (s *Server) notificationsMarkRead(w http.ResponseWriter, r *http.Request) {
 	}
 	prefix, id, ok := strings.Cut(key, ":")
 	switch prefix {
-	case store.NotificationTypeCertificateRequest, store.NotificationTypeAlert, store.NotificationTypeOperation:
+	case store.NotificationTypeCertificateRequest, store.NotificationTypeUserVerification, store.NotificationTypeAlert, store.NotificationTypeOperation:
 	default:
 		writeError(w, r, http.StatusBadRequest, "NOTIFICATION_KEY_INVALID", "通知标识无效", nil)
 		return

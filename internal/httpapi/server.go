@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"net/http"
@@ -452,6 +453,24 @@ func (s *Server) userAction(w http.ResponseWriter, r *http.Request) {
 	if len(parts) > 1 {
 		action = parts[1]
 	}
+	var renewDays *int
+	if action == "renew" {
+		if r.Method != http.MethodPost {
+			writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+			return
+		}
+		var input struct {
+			Days int `json:"days"`
+		}
+		if !decodeJSON(w, r, &input) {
+			return
+		}
+		if input.Days < 1 || input.Days > 3650 {
+			writeError(w, r, http.StatusBadRequest, "USER_RENEW_DAYS_INVALID", "续期天数必须在 1–3650 天之间", nil)
+			return
+		}
+		renewDays = &input.Days
+	}
 	target, err := s.Store.FindUser(r.Context(), id)
 	if err != nil {
 		writeError(w, r, 404, "USER_NOT_FOUND", "用户不存在", nil)
@@ -522,6 +541,23 @@ func (s *Server) userAction(w http.ResponseWriter, r *http.Request) {
 		}
 		s.audit(r, &session.User.ID, "user.disable", "user", &id, "disabled", map[string]any{"username": target.Username, "operation_id": op.ID})
 		writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "state": domain.AccountDisabled, "operation_id": op.ID, "operation": op})
+	case "renew":
+		if renewDays == nil {
+			writeError(w, r, http.StatusBadRequest, "USER_RENEW_DAYS_INVALID", "续期天数必须在 1–3650 天之间", nil)
+			return
+		}
+		now := time.Now().UTC()
+		updatedUser, renewErr := s.Store.RenewTemporaryAccount(r.Context(), id, *renewDays, now)
+		if renewErr != nil {
+			if errors.Is(renewErr, store.ErrTemporaryAccountRenewalNotAllowed) {
+				writeError(w, r, http.StatusConflict, "USER_RENEW_NOT_ALLOWED", "仅有效临时账号可以续期", nil)
+			} else {
+				writeError(w, r, http.StatusInternalServerError, "USER_RENEW_FAILED", "账号续期失败", nil)
+			}
+			return
+		}
+		s.audit(r, &session.User.ID, "user.renew", "user", &id, "succeeded", map[string]any{"username": target.Username, "days": *renewDays, "valid_until_before": target.ValidUntil, "valid_until_after": updatedUser.ValidUntil})
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": updatedUser})
 	case "restore":
 		if active, err := s.Store.HasActiveUserDisable(r.Context(), id); err != nil {
 			writeError(w, r, http.StatusInternalServerError, "USER_DISABLE_CHECK_FAILED", "停用任务状态读取失败", nil)

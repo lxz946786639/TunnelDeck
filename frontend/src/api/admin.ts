@@ -54,11 +54,23 @@ export type UpdateUserInput = {
   verified?: boolean;
 };
 
-export const listVerificationRequests = (state = "", signal?: AbortSignal) =>
-  apiFetch<{ items: import("./types").ApiUserVerificationRequest[]; next_cursor?: string }>(
-    "/user-verifications" + (state ? "?state=" + encodeURIComponent(state) : ""),
+export type VerificationRequestFilters = {
+  state?: string;
+  username?: string;
+  real_name?: string;
+};
+
+export const listVerificationRequests = (filters: VerificationRequestFilters = {}, signal?: AbortSignal) => {
+  const params = new URLSearchParams();
+  if (filters.state) params.set("state", filters.state);
+  if (filters.username?.trim()) params.set("username", filters.username.trim());
+  if (filters.real_name?.trim()) params.set("real_name", filters.real_name.trim());
+  const query = params.toString();
+  return apiFetch<{ items: import("./types").ApiUserVerificationRequest[]; next_cursor?: string }>(
+    "/user-verifications" + (query ? "?" + query : ""),
     { signal },
   );
+};
 export const reviewVerificationRequest = (id: string, action: "approve" | "reject") =>
   apiFetch<{ ok: boolean; user: ApiUser; state: "approved" | "rejected" }>(
     `/user-verifications/${id}/${action}`,
@@ -76,6 +88,12 @@ export const disableUser = (id: string) =>
 
 export const restoreUser = (id: string) =>
   apiFetch<{ ok: boolean; state: string }>(`/users/${id}/restore`, { method: "POST" });
+
+export const renewUser = (id: string, days: number) =>
+  apiFetch<{ ok: boolean; user: ApiUser }>(`/users/${id}/renew`, {
+    method: "POST",
+    body: JSON.stringify({ days }),
+  });
 
 export const resetUserPassword = (id: string, password: string) =>
   apiFetch<{ ok: boolean }>(`/users/${id}/password-reset`, {
@@ -226,6 +244,7 @@ export type ApiSystemSettings = {
   certificate_limit_per_user: number;
   password_min_length: number;
   cert_expiry_warn_days: number[];
+  account_expiry_warn_days: number;
   session_idle_minutes: number;
   session_absolute_minutes: number;
   login_limit: number;
@@ -249,6 +268,7 @@ export const saveSystemSettings = (settings: ApiSystemSettings) =>
       certificate_limit_per_user: settings.certificate_limit_per_user,
       password_min_length: settings.password_min_length,
       cert_expiry_warn_days: settings.cert_expiry_warn_days,
+      account_expiry_warn_days: settings.account_expiry_warn_days,
       session_idle_minutes: settings.session_idle_minutes,
       session_absolute_minutes: settings.session_absolute_minutes,
       login_limit: settings.login_limit,

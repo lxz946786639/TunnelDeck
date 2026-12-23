@@ -219,7 +219,7 @@ export default function Alerts() {
         />
       </Card>
       <p className="mt-4 text-xs text-ink-2">
-        证书 / CA 到期提醒：{settings.cert_expiry_warn_days.join("、")} 天 · 登录锁定阈值：{settings.login_limit} 次 / {settings.login_lock_minutes} 分钟 · 异常流量阈值：待确认
+        证书 / CA 到期提醒：{settings.cert_expiry_warn_days.join("、")} 天 · 账号到期提醒：{settings.account_expiry_warn_days} 天 · 登录锁定阈值：{settings.login_limit} 次 / {settings.login_lock_minutes} 分钟 · 异常流量阈值：待确认
       </p>
       {a && (
         <Drawer

@@ -12,6 +12,7 @@ export const SYSTEM_SETTINGS_DEFAULTS: ApiSystemSettings = {
   certificate_limit_per_user: 3,
   password_min_length: 6,
   cert_expiry_warn_days: [30, 14, 7, 1],
+  account_expiry_warn_days: 3,
   session_idle_minutes: 30,
   session_absolute_minutes: 720,
   login_limit: 5,

@@ -61,6 +61,7 @@ type SettingsFormState = {
   certificate_limit_per_user: string;
   password_min_length: string;
   cert_expiry_warn_days: string;
+  account_expiry_warn_days: string;
   session_idle_minutes: string;
   session_absolute_minutes: string;
   login_limit: string;
@@ -81,6 +82,7 @@ function formFrom(s: ApiSystemSettings): SettingsFormState {
     certificate_limit_per_user: int(s.certificate_limit_per_user),
     password_min_length: int(s.password_min_length),
     cert_expiry_warn_days: warnDaysText(s.cert_expiry_warn_days),
+    account_expiry_warn_days: int(s.account_expiry_warn_days),
     session_idle_minutes: int(s.session_idle_minutes),
     session_absolute_minutes: int(s.session_absolute_minutes),
     login_limit: int(s.login_limit),
@@ -100,6 +102,7 @@ function editableKey(s: ApiSystemSettings): string {
     certificate_limit_per_user: s.certificate_limit_per_user,
     password_min_length: s.password_min_length,
     cert_expiry_warn_days: s.cert_expiry_warn_days,
+    account_expiry_warn_days: s.account_expiry_warn_days,
     session_idle_minutes: s.session_idle_minutes,
     session_absolute_minutes: s.session_absolute_minutes,
     login_limit: s.login_limit,
@@ -120,6 +123,7 @@ function formToSettings(form: SettingsFormState): ApiSystemSettings {
     certificate_limit_per_user: Number(form.certificate_limit_per_user),
     password_min_length: Number(form.password_min_length),
     cert_expiry_warn_days: parseWarnDays(form.cert_expiry_warn_days).value,
+    account_expiry_warn_days: Number(form.account_expiry_warn_days),
     session_idle_minutes: Number(form.session_idle_minutes),
     session_absolute_minutes: Number(form.session_absolute_minutes),
     login_limit: Number(form.login_limit),
@@ -141,6 +145,7 @@ function validateForm(form: SettingsFormState): string {
     return "默认账号类型必须为长期或临时";
   for (const [key, min, max, label] of [
     ["temp_account_default_days", 1, 3650, "临时账号默认期限"],
+    ["account_expiry_warn_days", 1, 3650, "账号到期提醒"],
     ["certificate_limit_per_user", 1, 100, "每用户证书上限"],
     ["session_idle_minutes", 1, 1440, "会话空闲时长"],
     ["session_absolute_minutes", 1, 14400, "会话绝对时长"],
@@ -253,6 +258,9 @@ function Policies() {
               </Field>
               <Field label="临时账号默认期限（天）" hint="1–3650">
                 <Input inputMode="numeric" value={form.temp_account_default_days} onChange={(e) => set({ temp_account_default_days: e.target.value })} />
+              </Field>
+              <Field label="账号到期提醒（天）" hint="1–3650；有效临时账号剩余有效期不超过该天数时生成告警">
+                <Input inputMode="numeric" value={form.account_expiry_warn_days} onChange={(e) => set({ account_expiry_warn_days: e.target.value })} />
               </Field>
               <Field label="每用户证书上限（台）" hint="1–100；影响签发与申请的额度校验">
                 <Input inputMode="numeric" value={form.certificate_limit_per_user} onChange={(e) => set({ certificate_limit_per_user: e.target.value })} />

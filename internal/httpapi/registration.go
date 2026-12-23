@@ -127,12 +127,21 @@ func (s *Server) verificationList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
 		return
 	}
-	state := strings.TrimSpace(r.URL.Query().Get("state"))
+	query := r.URL.Query()
+	state := strings.TrimSpace(query.Get("state"))
 	if state != "" && state != "pending" && state != "approved" && state != "rejected" {
 		writeError(w, r, http.StatusBadRequest, "STATE_INVALID", "申请状态无效", nil)
 		return
 	}
-	items, err := s.Store.ListVerificationRequests(r.Context(), state, queryLimit(r))
+	username := strings.TrimSpace(query.Get("username"))
+	realName := strings.TrimSpace(query.Get("real_name"))
+	if utf8.RuneCountInString(username) > 64 || utf8.RuneCountInString(realName) > 64 {
+		writeError(w, r, http.StatusBadRequest, "FILTER_INVALID", "过滤条件长度不能超过 64 位", nil)
+		return
+	}
+	items, err := s.Store.ListVerificationRequests(r.Context(), store.VerificationFilter{
+		State: state, Username: username, RealName: realName, Limit: queryLimit(r),
+	})
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, "VERIFICATION_LIST_FAILED", "认证申请列表读取失败", nil)
 		return
