@@ -86,8 +86,19 @@ func (s *Server) certificateRequestAction(w http.ResponseWriter, r *http.Request
 			return
 		}
 		if certificate.State == domain.CertificateAssetDisabled {
-			writeError(w, r, http.StatusConflict, "CERTIFICATE_REQUEST_TARGET_DISABLED", "申请关联的设备已停用", nil)
-			return
+			// A revoked certificate may still be reissued: the user's reissue
+			// request replaces the dead certificate with a fresh one. Any other
+			// disable reason (administrator disable, account expiry) keeps
+			// blocking approval until the certificate is restored.
+			revoked, err := s.latestCertificateRevoked(r.Context(), *request.CertificateID)
+			if err != nil {
+				writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_STATE_CHECK_FAILED", "证书状态读取失败", nil)
+				return
+			}
+			if !revoked {
+				writeError(w, r, http.StatusConflict, "CERTIFICATE_REQUEST_TARGET_DISABLED", "申请关联的设备已停用", nil)
+				return
+			}
 		}
 	}
 	if state == "approved" {

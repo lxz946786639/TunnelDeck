@@ -135,6 +135,12 @@ func (s *Store) QueueCertificateIssuance(ctx context.Context, op domain.Operatio
 			review.ID, op.TargetID, actor, review.CertificateName, review.Platform, review.Reason, review.ValidityDays, review.FixedIP, stringPolicy(review.Policy), review.CoverageExceptionNote); err != nil {
 			return op, err
 		}
+		// A reissue approval may rename the certificate: synchronize the reviewed
+		// name onto the asset row in the same transaction. New-certificate approvals
+		// already inserted the row with this name, so this is a no-op there.
+		if _, err := tx.ExecContext(ctx, "UPDATE certificates SET name = $2 WHERE id = $1 AND deleted_at IS NULL", op.TargetID, review.CertificateName); err != nil {
+			return op, err
+		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO operations(id,idempotency_key,type,target_type,target_id,state,actor_id,request_id,input)
   VALUES($1,$2,$3,'certificate',$4,'queued',$5,$6,$7)`, op.ID, key, op.Type, op.TargetID, actor, op.RequestID, raw); err != nil {

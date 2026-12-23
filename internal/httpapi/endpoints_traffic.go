@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -115,6 +117,21 @@ func (s *Server) myCertificateAssetCertificates(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": nil})
 }
 
+// latestCertificateRevoked reports whether the certificate's newest issuance
+// row is revoked. Revoking marks the certificate asset disabled, so the portal
+// must consult the version history to tell "revoked" (delete/reissue allowed,
+// credential operations closed) apart from an administrator-disabled asset.
+func (s *Server) latestCertificateRevoked(ctx context.Context, certificateID uuid.UUID) (bool, error) {
+	latest, err := s.Store.FindLatestCertificateByCertificateAsset(ctx, certificateID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		return false, err
+	}
+	return latest.State == domain.CertificateRevoked, nil
+}
+
 // myCertificateAssetDelete allows a normal user to remove only their own certificate when it
 // has never received a certificate. It uses the same eligibility gate, audit and
 // asynchronous certificate_delete worker as the administrator delete flow.
@@ -129,8 +146,17 @@ func (s *Server) myCertificateAssetDelete(w http.ResponseWriter, r *http.Request
 		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在或不属于当前账号", nil)
 		return
 	}
-	if certificate.State != domain.CertificateAssetPending && certificate.State != domain.CertificateAssetRejected {
-		writeError(w, r, http.StatusConflict, "CERTIFICATE_DELETE_BLOCKED", "仅待审批或已拒绝的申请可删除", nil)
+	deletable := certificate.State == domain.CertificateAssetPending || certificate.State == domain.CertificateAssetRejected
+	if !deletable {
+		revoked, err := s.latestCertificateRevoked(r.Context(), id)
+		if err != nil {
+			writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_STATE_CHECK_FAILED", "证书状态读取失败", nil)
+			return
+		}
+		deletable = revoked
+	}
+	if !deletable {
+		writeError(w, r, http.StatusConflict, "CERTIFICATE_DELETE_BLOCKED", "仅待审批、已拒绝或已吊销的证书可删除", nil)
 		return
 	}
 	if !s.verifyCertificateAssetDeleteQueueable(w, r, id) {
@@ -189,6 +215,15 @@ func (s *Server) myCertificateAssetRename(w http.ResponseWriter, r *http.Request
 	}
 	if _, err := s.Store.FindOwnedCertificateAsset(r.Context(), session.User.ID, id); err != nil {
 		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在或不属于当前账号", nil)
+		return
+	}
+	revoked, err := s.latestCertificateRevoked(r.Context(), id)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_STATE_CHECK_FAILED", "证书状态读取失败", nil)
+		return
+	}
+	if revoked {
+		writeError(w, r, http.StatusConflict, "CERTIFICATE_REVOKED", "证书已吊销，名称与凭据只能通过重签更新", nil)
 		return
 	}
 	description := strings.TrimSpace(input.DeviceDescription)

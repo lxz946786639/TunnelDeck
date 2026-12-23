@@ -760,9 +760,20 @@ func (s *Server) myCertificateRequests(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
 			return
 		}
+		// A reissue may rename the certificate: the submitted name wins, the
+		// current name is the fallback. Approval synchronizes the new name onto
+		// the certificate record (UpdateCertificateRequestReview).
+		reissueName := certificateName
+		if reissueName == "" {
+			reissueName = owned.Name
+		}
+		if len(reissueName) < 2 || len(reissueName) > 64 {
+			writeError(w, r, http.StatusBadRequest, "CERTIFICATE_REQUEST_INVALID", "证书名称长度必须为 2–64 位", nil)
+			return
+		}
 		req = store.CertificateRequest{
 			ID: requestID, UserID: session.User.ID, Kind: input.Kind, CertificateID: &owned.ID,
-			CertificateName: owned.Name, Platform: owned.Platform, Reason: input.Reason,
+			CertificateName: reissueName, Platform: owned.Platform, Reason: input.Reason,
 			ValidityDays: days, FixedIP: fixedIP, RequestedFixedIP: fixedIP,
 			RequestedRouteCIDRs: requestedRoutes, Policy: policy,
 			VpnCredentialMode: mode, VpnPasswordEncrypted: passwordCipher,
@@ -874,6 +885,20 @@ func (s *Server) myCertificateRequestAction(w http.ResponseWriter, r *http.Reque
 	if request.State != "approved" || !request.CredentialDeliveryReady || request.VpnUsername == "" || request.PasswordRevealedAt != nil {
 		writeError(w, r, http.StatusConflict, "PASSWORD_NOT_AVAILABLE", "密码尚未就绪或已被读取", nil)
 		return
+	}
+	// A revoked certificate's credential is dead: the one-time password of the
+	// old issuance must never be readable. Reissue replaces the certificate and
+	// delivers a fresh credential instead.
+	if request.CertificateID != nil {
+		revoked, err := s.latestCertificateRevoked(r.Context(), *request.CertificateID)
+		if err != nil {
+			writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_STATE_CHECK_FAILED", "证书状态读取失败", nil)
+			return
+		}
+		if revoked {
+			writeError(w, r, http.StatusConflict, "PASSWORD_NOT_AVAILABLE", "证书已吊销，凭据不可读取，请申请重签", nil)
+			return
+		}
 	}
 	ciphertext, err := s.Store.RevealRequestPassword(r.Context(), id)
 	if err != nil {

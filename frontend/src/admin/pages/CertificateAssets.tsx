@@ -739,17 +739,22 @@ export default function CertificateAssets() {
                       </Button>
                     ) : (
                       <>
-                    <Button
-                      size="sm"
-                      icon={<Download size={13} />}
-                      disabled={!d.configReady || d.vpnCredentialState === "uninitialized" || !d.vpnUsername}
-                      onClick={() => void doDownload(d)}
-                    >
-                      下载证书
-                    </Button>
-                    <Button size="sm" icon={<Settings2 size={13} />} onClick={() => void openPolicy(d)}>
-                      路由策略
-                    </Button>
+                    {/* 已吊销证书只保留重新签发与删除；配置下载与策略调整对死证书无意义。 */}
+                    {d.certStatus !== "revoked" && (
+                      <Button
+                        size="sm"
+                        icon={<Download size={13} />}
+                        disabled={!d.configReady || d.vpnCredentialState === "uninitialized" || !d.vpnUsername}
+                        onClick={() => void doDownload(d)}
+                      >
+                        下载证书
+                      </Button>
+                    )}
+                    {d.certStatus !== "revoked" && (
+                      <Button size="sm" icon={<Settings2 size={13} />} onClick={() => void openPolicy(d)}>
+                        路由策略
+                      </Button>
+                    )}
                     {/* 未签发 / 已吊销 / 签发中：可（重新）签发 */}
                     {(d.unissued || d.certStatus === "revoked" || d.certStatus === "pending") && (
                       <Button size="sm" variant="primary" icon={<Plus size={13} />} onClick={() => setIssue({ kind: "existing", certificateId: d.id })}>
@@ -921,7 +926,8 @@ export default function CertificateAssets() {
                 </div>
               </Banner>
             )}
-            {credential?.exists && (
+            {/* 已吊销证书的凭据已禁用：读取/重置/解锁全部关闭，新凭据随重新签发产生。 */}
+            {credential?.exists && detail.certStatus !== "revoked" && (
             <div className="flex flex-wrap gap-2">
               {credential.password_status === "initial" && (
                 <Button size="sm" loading={credBusy} onClick={() => void revealInitialPassword(detail)}>
@@ -950,9 +956,11 @@ export default function CertificateAssets() {
               </Button>
             ) : (
               <>
-                <Button icon={<Download size={14} />} disabled={!detail.configReady || !detail.vpnUsername || credential?.password_status === "uninitialized"} onClick={() => void doDownload(detail)}>
-                  下载证书
-                </Button>
+                {detail.certStatus !== "revoked" && (
+                  <Button icon={<Download size={14} />} disabled={!detail.configReady || !detail.vpnUsername || credential?.password_status === "uninitialized"} onClick={() => void doDownload(detail)}>
+                    下载证书
+                  </Button>
+                )}
                 <Button icon={<Settings2 size={14} />} onClick={() => void openPolicy(detail)}>
                   路由策略
                 </Button>
@@ -971,7 +979,11 @@ export default function CertificateAssets() {
                     吊销
                   </Button>
                 )}
-                {!detail.unissued && detail.certStatus !== "revoked" ? (
+                {detail.certStatus === "revoked" ? (
+                  <Button variant="primary" icon={<Plus size={14} />} onClick={() => setIssue({ kind: "existing", certificateId: detail.id })}>
+                    重新签发
+                  </Button>
+                ) : !detail.unissued ? (
                   <Button variant="danger-outline" onClick={() => setConfirmDisable(detail)}>
                     停用证书
                   </Button>
