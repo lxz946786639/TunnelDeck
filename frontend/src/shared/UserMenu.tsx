@@ -41,16 +41,6 @@ export default function UserMenu({ compact }: { compact?: boolean }) {
             <KeyRound className="size-4 text-ink-3" />
             修改登录密码
           </button>
-          <button
-            className={item}
-            onClick={() => {
-              setOpen(false)
-              logout()
-              navigate('/login?switch=1')
-            }}
-          >
-            <KeyRound className="size-4 text-ink-3" />
-            切换账号          </button>
         </div>
         <div className="border-t border-line pt-1">
           <button
