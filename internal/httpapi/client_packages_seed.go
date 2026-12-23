@@ -2,12 +2,9 @@ package httpapi
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/url"
 	"os"
@@ -21,7 +18,7 @@ import (
 	"ovpn-admin/internal/store"
 )
 
-// bundledClientPackage is one entry of client-installers/seed.json. It maps a
+// bundledClientPackage is one entry of client-packages/seed.json. It maps a
 // bundled installer file (or an external link) to its client_packages metadata.
 // source_url is provenance only and is never persisted.
 type bundledClientPackage struct {
@@ -40,9 +37,12 @@ type bundledClientPackageManifest struct {
 }
 
 // SeedBundledClientPackages seeds the client_packages table from the bundled
-// client-installers directory on first start only: when the table already has
-// any row the call is a no-op, so later deployments never mutate operator
-// data. Seeding failures are logged and never fail API startup.
+// seed.json in the client-package directory on first start only: when the
+// table already has any row the call is a no-op, so later deployments never
+// mutate operator data. Seeding failures are logged and never fail API
+// startup. Bundled installer files are never checked, copied or hashed here:
+// they live in the same directory as operator uploads (bind-mounted at
+// deploy time) and downloads resolve them by storage_ref.
 func SeedBundledClientPackages(ctx context.Context, db *store.Store, cfg config.Config) error {
 	var count int
 	if err := db.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM client_packages").Scan(&count); err != nil {
@@ -51,15 +51,15 @@ func SeedBundledClientPackages(ctx context.Context, db *store.Store, cfg config.
 	if count > 0 {
 		return nil
 	}
-	installerRoot := filepath.Clean(cfg.ClientInstallerPath)
-	if !filepath.IsAbs(installerRoot) {
-		abs, err := filepath.Abs(installerRoot)
+	packageRoot := filepath.Clean(cfg.ClientPackagePath)
+	if !filepath.IsAbs(packageRoot) {
+		abs, err := filepath.Abs(packageRoot)
 		if err != nil {
-			return fmt.Errorf("resolve client installer path: %w", err)
+			return fmt.Errorf("resolve client package path: %w", err)
 		}
-		installerRoot = abs
+		packageRoot = abs
 	}
-	manifestPath := filepath.Join(installerRoot, "seed.json")
+	manifestPath := filepath.Join(packageRoot, "seed.json")
 	raw, err := os.ReadFile(manifestPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -78,7 +78,7 @@ func SeedBundledClientPackages(ctx context.Context, db *store.Store, cfg config.
 	}
 	seeded, skipped := 0, 0
 	for _, item := range manifest.Packages {
-		if err := seedBundledClientPackage(ctx, db, cfg, installerRoot, item); err != nil {
+		if err := seedBundledClientPackage(ctx, db, packageRoot, item); err != nil {
 			skipped++
 			log.Printf("client installers: seed %s %s skipped: %v", item.Platform, item.Name, err)
 			continue
@@ -89,7 +89,7 @@ func SeedBundledClientPackages(ctx context.Context, db *store.Store, cfg config.
 	return nil
 }
 
-func seedBundledClientPackage(ctx context.Context, db *store.Store, cfg config.Config, installerRoot string, item bundledClientPackage) error {
+func seedBundledClientPackage(ctx context.Context, db *store.Store, packageRoot string, item bundledClientPackage) error {
 	if strings.TrimSpace(item.Platform) == "" || strings.TrimSpace(item.Name) == "" || strings.TrimSpace(item.Version) == "" {
 		return errors.New("platform, name and version are required")
 	}
@@ -112,7 +112,7 @@ func seedBundledClientPackage(ctx context.Context, db *store.Store, cfg config.C
 		if strings.TrimSpace(item.File) == "" {
 			return errors.New("file is required for kind=package")
 		}
-		if err := seedBundledClientPackageFile(ctx, db, cfg, installerRoot, item, &pkg); err != nil {
+		if err := seedBundledClientPackageFile(ctx, db, packageRoot, item, &pkg); err != nil {
 			return err
 		}
 	default:
@@ -121,39 +121,20 @@ func seedBundledClientPackage(ctx context.Context, db *store.Store, cfg config.C
 	return db.CreateClientPackagePublished(ctx, pkg)
 }
 
-func seedBundledClientPackageFile(ctx context.Context, db *store.Store, cfg config.Config, installerRoot string, item bundledClientPackage, pkg *store.ClientPackage) error {
-	source, err := pathsafe.Within(installerRoot, filepath.Join(installerRoot, filepath.FromSlash(item.File)))
-	if err != nil {
+func seedBundledClientPackageFile(ctx context.Context, db *store.Store, packageRoot string, item bundledClientPackage, pkg *store.ClientPackage) error {
+	// Validate the declared file name stays inside the package directory;
+	// existence is intentionally not checked because bundled installers are
+	// supplied by deploy staff into the same (bind-mounted) directory.
+	if _, err := pathsafe.Within(packageRoot, filepath.Join(packageRoot, filepath.FromSlash(item.File))); err != nil {
 		return fmt.Errorf("installer file path invalid: %w", err)
 	}
-	info, err := os.Stat(source)
-	if err != nil {
-		return fmt.Errorf("installer file: %w", err)
-	}
-	if info.IsDir() || info.Size() == 0 {
-		return errors.New("installer file missing or empty")
-	}
-	uploadRoot, err := pathsafe.EnsureDir(cfg.ClientPackagePath)
-	if err != nil {
-		return fmt.Errorf("client package storage: %w", err)
-	}
-	extension := strings.ToLower(filepath.Ext(source))
-	if extension == "" {
-		extension = ".zip"
-	}
-	relative := "client-packages/" + pkg.ID.String() + extension
-	target, err := pathsafe.Join(uploadRoot, pkg.ID.String()+extension)
-	if err != nil {
-		return fmt.Errorf("target path invalid: %w", err)
-	}
-	digest, err := copyFileSHA256(source, target)
-	if err != nil {
-		_ = os.Remove(target)
-		return fmt.Errorf("copy installer: %w", err)
+	base := filepath.Base(filepath.FromSlash(item.File))
+	if strings.ToLower(filepath.Ext(base)) == "" {
+		base += ".zip"
 	}
 	pkg.Kind = "package"
-	pkg.StorageRef = relative
-	pkg.SHA256 = digest
+	pkg.StorageRef = "client-packages/" + base
+	pkg.SHA256 = ""
 	return nil
 }
 
@@ -169,23 +150,3 @@ func normalizeBundledExternalURL(raw string) (string, error) {
 	return trimmed, nil
 }
 
-func copyFileSHA256(source, target string) (string, error) {
-	in, err := os.Open(source)
-	if err != nil {
-		return "", err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
-	if err != nil {
-		return "", err
-	}
-	defer out.Close()
-	digest := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(out, digest), in); err != nil {
-		return "", err
-	}
-	if err := out.Sync(); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(digest.Sum(nil)), nil
-}
