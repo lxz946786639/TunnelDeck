@@ -58,7 +58,7 @@ export function PolicyEditor({
   defaults: Defaults;
 }) {
   const set = (patch: Partial<PolicyDraft>) => onChange({ ...draft, ...patch });
-  const allowed = defaults ? defaults.routes : [];
+  const allowed = defaults?.allowedRoutes ?? [];
   const errors = routeErrors(draft.routes, allowed);
   const available = allowed.filter((r) => !draft.routes.includes(r));
   const resolvedMode = draft.mode === "inherit" ? defaults?.mode : draft.mode;
