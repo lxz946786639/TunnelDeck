@@ -97,3 +97,59 @@ describe("Security real-name verification", () => {
     expect(within(dialog).queryByRole("button", { name: "提交认证申请" })).not.toBeInTheDocument();
   });
 });
+
+
+describe("Security verification review notes", () => {
+  it("shows the rejection review note in the verification dialog", async () => {
+    mocks.session.accountType = "temp";
+    mocks.session.source = "registration";
+    mocks.session.verified = false;
+    mocks.myVerificationRequest.mockResolvedValue({
+      request: {
+        id: "v-reject",
+        user_id: "u-1",
+        username: "zhang.san",
+        display_name: "张三",
+        source: "registration",
+        role: "user",
+        account_type: "temp",
+        account_state: "active",
+        valid_until: "2026-12-30T00:00:00Z",
+        real_name: "李四",
+        state: "rejected",
+        review_note: "真实姓名与资料不一致",
+        created_at: "2026-01-02T00:00:00Z",
+      },
+    });
+    render(<Security />);
+    fireEvent.click(await screen.findByRole("button", { name: "认证" }));
+    const dialog = await screen.findByRole("dialog", { name: "实名认证" });
+    expect(await within(dialog).findByText(/审批意见：真实姓名与资料不一致/)).toBeInTheDocument();
+  });
+
+  it("shows an optional approval note on the verified profile", async () => {
+    mocks.session.accountType = "long";
+    mocks.session.source = "registration";
+    mocks.session.verified = true;
+    mocks.session.realName = "李四";
+    mocks.myVerificationRequest.mockResolvedValue({
+      request: {
+        id: "v-approved",
+        user_id: "u-1",
+        username: "zhang.san",
+        display_name: "张三",
+        source: "registration",
+        role: "user",
+        account_type: "long",
+        account_state: "active",
+        real_name: "李四",
+        state: "approved",
+        review_note: "身份信息核对一致",
+        created_at: "2026-01-02T00:00:00Z",
+      },
+    });
+    render(<Security />);
+    expect(await screen.findByText(/实名认证审批意见：身份信息核对一致/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "认证" })).not.toBeInTheDocument();
+  });
+});

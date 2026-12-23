@@ -73,10 +73,10 @@ export const listVerificationRequests = (filters: VerificationRequestFilters = {
     { signal },
   );
 };
-export const reviewVerificationRequest = (id: string, action: "approve" | "reject") =>
-  apiFetch<{ ok: boolean; user: ApiUser; state: "approved" | "rejected" }>(
+export const reviewVerificationRequest = (id: string, action: "approve" | "reject", reviewNote: string) =>
+  apiFetch<{ ok: boolean; user: ApiUser; state: "approved" | "rejected"; review_note: string }>(
     `/user-verifications/${id}/${action}`,
-    { method: "POST" },
+    { method: "POST", body: JSON.stringify({ review_note: reviewNote }) },
   );
 
 export const createUser = (input: CreateUserInput) =>

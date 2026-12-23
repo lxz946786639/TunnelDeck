@@ -278,6 +278,6 @@ describe("Users admin protection", () => {
         <Users />
       </RouterProvider>,
     );
-    expect(await screen.findByRole("dialog", { name: "通过实名认证" })).toBeInTheDocument();
+    expect(await screen.findByRole("dialog", { name: "实名认证审批" })).toBeInTheDocument();
   });
 });

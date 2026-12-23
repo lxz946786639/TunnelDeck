@@ -175,7 +175,22 @@ func (s *Server) verificationAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
 		return
 	}
-	updated, err := s.Store.ReviewVerificationRequest(r.Context(), id, session.User.ID, approve)
+	var input struct {
+		ReviewNote string `json:"review_note"`
+	}
+	if !decodeJSON(w, r, &input) {
+		return
+	}
+	reviewNote := strings.TrimSpace(input.ReviewNote)
+	if !approve && reviewNote == "" {
+		writeError(w, r, http.StatusBadRequest, "VERIFICATION_REVIEW_NOTE_REQUIRED", "拒绝认证申请时必须填写审批意见", nil)
+		return
+	}
+	if utf8.RuneCountInString(reviewNote) > store.MaxVerificationReviewNoteLength {
+		writeError(w, r, http.StatusBadRequest, "VERIFICATION_REVIEW_NOTE_TOO_LONG", "审批意见不能超过 500 个字符", nil)
+		return
+	}
+	updated, err := s.Store.ReviewVerificationRequest(r.Context(), id, session.User.ID, approve, reviewNote)
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrVerificationNotPending):
@@ -193,6 +208,6 @@ func (s *Server) verificationAction(w http.ResponseWriter, r *http.Request) {
 	if approve {
 		action = "user.verification_approve"
 	}
-	s.audit(r, &session.User.ID, action, "user_verification", &id, "succeeded", map[string]any{"user_id": updated.ID, "username": updated.Username, "real_name": updated.RealName, "verified": updated.Verified})
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": updated, "state": map[bool]string{true: "approved", false: "rejected"}[approve]})
+	s.audit(r, &session.User.ID, action, "user_verification", &id, "succeeded", map[string]any{"user_id": updated.ID, "username": updated.Username, "real_name": updated.RealName, "verified": updated.Verified, "review_note": reviewNote})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "user": updated, "state": map[bool]string{true: "approved", false: "rejected"}[approve], "review_note": reviewNote})
 }

@@ -6,16 +6,21 @@ import (
 	"errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"ovpn-admin/internal/domain"
 )
 
 var (
-	ErrVerificationNotEligible = errors.New("account is not eligible for verification")
-	ErrVerificationPending     = errors.New("verification request is already pending")
-	ErrVerificationNotPending  = errors.New("verification request is not pending")
+	ErrVerificationNotEligible        = errors.New("account is not eligible for verification")
+	ErrVerificationPending            = errors.New("verification request is already pending")
+	ErrVerificationNotPending         = errors.New("verification request is not pending")
+	ErrVerificationReviewNoteRequired = errors.New("verification review note is required")
+	ErrVerificationReviewNoteTooLong  = errors.New("verification review note is too long")
 )
+
+const MaxVerificationReviewNoteLength = 500
 
 // CreateVerificationRequest submits a real-name review request. Only accounts
 // created through self-registration that are still temporary and unverified
@@ -55,14 +60,19 @@ func (s *Store) CreateVerificationRequest(ctx context.Context, userID uuid.UUID,
 
 func (s *Store) LatestVerificationRequest(ctx context.Context, userID uuid.UUID) (*domain.UserVerificationRequest, error) {
 	var req domain.UserVerificationRequest
+	var role, accountState string
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT r.id, r.user_id, u.username, r.real_name, r.state, r.reviewed_by, r.reviewed_at, r.created_at
+		SELECT r.id, r.user_id, u.username, u.display_name, u.source, u.role, u.account_type, u.state,
+		       u.valid_until, r.real_name, r.state, r.reviewed_by, r.reviewed_at, r.review_note, r.created_at
 		FROM user_verification_requests r JOIN users u ON u.id = r.user_id
 		WHERE r.user_id = $1 ORDER BY r.created_at DESC, r.id DESC LIMIT 1`, userID).Scan(
-		&req.ID, &req.UserID, &req.Username, &req.RealName, &req.State, &req.ReviewedBy, &req.ReviewedAt, &req.CreatedAt)
+		&req.ID, &req.UserID, &req.Username, &req.DisplayName, &req.Source, &role, &req.AccountType, &accountState,
+		&req.ValidUntil, &req.RealName, &req.State, &req.ReviewedBy, &req.ReviewedAt, &req.ReviewNote, &req.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
+	req.Role = domain.Role(role)
+	req.AccountState = domain.AccountState(accountState)
 	return &req, err
 }
 
@@ -81,7 +91,8 @@ func (s *Store) ListVerificationRequests(ctx context.Context, filter Verificatio
 	filter.Username = strings.TrimSpace(filter.Username)
 	filter.RealName = strings.TrimSpace(filter.RealName)
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT r.id, r.user_id, u.username, r.real_name, r.state, r.reviewed_by, r.reviewed_at, r.created_at
+		SELECT r.id, r.user_id, u.username, u.display_name, u.source, u.role, u.account_type, u.state,
+		       u.valid_until, r.real_name, r.state, r.reviewed_by, r.reviewed_at, r.review_note, r.created_at
 		FROM user_verification_requests r JOIN users u ON u.id = r.user_id
 		WHERE ($1 = '' OR r.state = $1)
 		  AND ($2 = '' OR strpos(lower(u.username), lower($2)) > 0)
@@ -96,15 +107,26 @@ func (s *Store) ListVerificationRequests(ctx context.Context, filter Verificatio
 	items := make([]domain.UserVerificationRequest, 0)
 	for rows.Next() {
 		var req domain.UserVerificationRequest
-		if err := rows.Scan(&req.ID, &req.UserID, &req.Username, &req.RealName, &req.State, &req.ReviewedBy, &req.ReviewedAt, &req.CreatedAt); err != nil {
+		var role, accountState string
+		if err := rows.Scan(&req.ID, &req.UserID, &req.Username, &req.DisplayName, &req.Source, &role, &req.AccountType, &accountState,
+			&req.ValidUntil, &req.RealName, &req.State, &req.ReviewedBy, &req.ReviewedAt, &req.ReviewNote, &req.CreatedAt); err != nil {
 			return nil, err
 		}
+		req.Role = domain.Role(role)
+		req.AccountState = domain.AccountState(accountState)
 		items = append(items, req)
 	}
 	return items, rows.Err()
 }
 
-func (s *Store) ReviewVerificationRequest(ctx context.Context, requestID, reviewerID uuid.UUID, approve bool) (domain.User, error) {
+func (s *Store) ReviewVerificationRequest(ctx context.Context, requestID, reviewerID uuid.UUID, approve bool, reviewNote string) (domain.User, error) {
+	reviewNote = strings.TrimSpace(reviewNote)
+	if !approve && reviewNote == "" {
+		return domain.User{}, ErrVerificationReviewNoteRequired
+	}
+	if utf8.RuneCountInString(reviewNote) > MaxVerificationReviewNoteLength {
+		return domain.User{}, ErrVerificationReviewNoteTooLong
+	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return domain.User{}, err
@@ -140,7 +162,7 @@ func (s *Store) ReviewVerificationRequest(ctx context.Context, requestID, review
 			return domain.User{}, err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE user_verification_requests SET state = $2, reviewed_by = $3, reviewed_at = $4 WHERE id = $1`, requestID, nextState, reviewerID, now); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE user_verification_requests SET state = $2, reviewed_by = $3, reviewed_at = $4, review_note = $5 WHERE id = $1`, requestID, nextState, reviewerID, now, reviewNote); err != nil {
 		return domain.User{}, err
 	}
 	if err := tx.Commit(); err != nil {
