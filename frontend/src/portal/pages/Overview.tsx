@@ -6,6 +6,7 @@ import { Link } from "../../lib/router";
 import { TZ_LABEL, daysUntil, fmtDateTime, fmtDuration } from "../../lib/format";
 
 import { useSession } from "../../state/session";
+import { accountTypeLabel, myProfile } from "../portalApi";
 
 import Contact from "../Contact";
 
@@ -20,7 +21,7 @@ export default function Overview() {
   const { stale, sample: statusAt, error: loadError } = personal;
   const certificates: PortalCertificateAsset[] = personal.certificates;
   const requests = personal.requests;
-  const me = { login: session!.login, displayName: session!.displayName, status: "active" as const };
+  const me = myProfile(session!);
   const conns = personal.sessions;
   const live = conns.find((c) => !c.endedAt);
   const liveDev = live && certificates.find((d) => d.id === live.certificateId);
@@ -163,7 +164,7 @@ export default function Overview() {
                 cols={1}
                 items={[
                   { label: "登录名", value: <Mono>{me.login}</Mono> },
-                  { label: "账号类型", value: "长期账号" },
+                  { label: "账号类型", value: accountTypeLabel(me.accountType) },
                   {
                     label: "账号状态",
                     value: (

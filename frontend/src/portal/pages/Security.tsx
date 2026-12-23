@@ -4,7 +4,7 @@ import { Button, Card, CardHeader, PageHeader, DescList, Field, Input } from "..
 import { Banner } from "../../ds/feedback";
 import { useSession } from "../../state/session";
 import { requestFailureMessage, fmtDateTime } from "../../lib/format";
-import { myProfile } from "../portalApi";
+import { accountTypeLabel, myProfile } from "../portalApi";
 import { myVerificationRequest, submitVerification } from "../../api/portal";
 import type { ApiUserVerificationRequest } from "../../api/types";
 import ChangePasswordModal from "../../shared/ChangePasswordModal";
@@ -131,7 +131,7 @@ export default function Security() {
                   { label: "登录名", value: me.login },
                   { label: "角色", value: "普通用户" },
                   { label: "账号来源", value: me.source === "registration" ? "用户注册" : "管理员创建" },
-                  { label: "账号类型", value: me.accountType === "temp" ? "临时账号" : "长期账号" },
+                  { label: "账号类型", value: accountTypeLabel(me.accountType) },
                   { label: "有效期", value: me.expiresAt ? fmtDateTime(me.expiresAt) : "长期" },
                   { label: "账号状态", value: me.status === "active" ? "正常" : "受限" },
                 ]}
