@@ -304,6 +304,41 @@ func TestRevokedCertificateRevealBlockedWithDB(t *testing.T) {
 	}
 }
 
+// TestReissueRequestedRoutesForcedEmpty verifies that a reissue request
+// submitted with requested_route_cidrs has them forcibly cleared by the
+// backend, so the approval-time coverage gate never triggers.
+func TestReissueRequestedRoutesForcedEmptyWithDB(t *testing.T) {
+	s, st := userManagementServer(t)
+	ctx := context.Background()
+	userID, certID, _ := seedRevokedCertificate(t, st)
+
+	if _, err := st.DB.ExecContext(ctx,
+		"INSERT INTO network_config_revisions(id, version, values, state) "+
+			"VALUES ($1, 900002, '{\"mode\":\"split_tunnel\",\"dns_servers\":[\"114.114.114.114\"],\"allowed_routes\":[\"172.16.30.0/24\"],\"allowed_dns\":[]}'::jsonb, 'applied')",
+		uuid.New()); err != nil {
+		t.Fatalf("seed network defaults: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = st.DB.ExecContext(ctx, "DELETE FROM network_config_revisions WHERE version = 900002")
+	})
+
+	// Submit a reissue request with malicious requested_route_cidrs.
+	reqBody := "{\"kind\":\"reissue\",\"certificate_id\":\"" + certID.String() + "\",\"certificate_name\":\"重签测试\",\"platform\":\"Windows\",\"reason\":\"test\",\"validity_days\":365,\"vpn_credential_mode\":\"auto\",\"requested_route_cidrs\":[\"10.0.0.0/8\",\"192.168.0.0/16\"]}"
+	rec := callHandlerAsUser(t, s, s.myCertificateRequests, userID, http.MethodPost, "/api/v1/me/certificate-requests", reqBody)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("reissue submit status=%d, want 202 (body=%s)", rec.Code, rec.Body.String())
+	}
+	var submitResp struct {
+		Request store.CertificateRequest `json:"request"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &submitResp); err != nil {
+		t.Fatalf("decode submit: %v", err)
+	}
+	if len(submitResp.Request.RequestedRouteCIDRs) != 0 {
+		t.Fatalf("requested_route_cidrs=%v, want empty (backend must force-clear for reissue)", submitResp.Request.RequestedRouteCIDRs)
+	}
+}
+
 // compile-time guard: keep imports used even if a test above is adjusted.
 var (
 	_ = sql.ErrNoRows

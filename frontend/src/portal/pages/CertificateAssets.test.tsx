@@ -142,4 +142,19 @@ describe("CertificateAssets page", () => {
     expect(screen.getByRole("button", { name: "申请重签" })).toBeInTheDocument();
     expect(screen.getByText("已停用 · 请重新申请")).toBeInTheDocument();
   });
-});
+
+  it("hides route editor in reissue dialog", async () => {
+    const { fireEvent } = await import("@testing-library/react");
+    mocks.certificates = [{ ...base, certStatus: "revoked", current_cn: "td-dev-1" }];
+    render(
+      <RouterProvider>
+        <CertificateAssets id="" />
+      </RouterProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "申请重签" }));
+    // The reissue dialog should NOT contain the route editor section.
+    expect(screen.queryByText("访问网段（业务需求）")).not.toBeInTheDocument();
+    // But it should contain the certificate name field and policy note.
+    expect(screen.getByText("证书名称")).toBeInTheDocument();
+    expect(screen.getByText(/路由策略沿用证书现有配置/)).toBeInTheDocument();
+  });});
