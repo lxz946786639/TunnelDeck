@@ -40,8 +40,8 @@ $SyncPaths = @(
     'cmd'
     'internal'
     'migrations'
-    'deploy/conf'
-    'deploy/hooks'
+    'conf'
+    'deploy'
     $ComposeFile
     'Dockerfile.tunneldeck'
     'Dockerfile.tunneldeck-agent'
@@ -198,7 +198,8 @@ if (-not $SkipBuild) {
 # -- 3. backup + extract ---------------------------------------------------
 Write-Step 'Remote backup'
 $backupDir = "$RemoteDir/.backup-$stamp"
-Invoke-Remote "mkdir -p $backupDir && cp -a $RemoteDir/migrations $RemoteDir/internal $RemoteDir/cmd $RemoteDir/.env $RemoteDir/$ComposeFile $RemoteDir/Dockerfile.tunneldeck $RemoteDir/frontend $backupDir/ 2>/dev/null; echo backup_done" | Out-Null
+Invoke-Remote "set -euo pipefail; mkdir -p $backupDir; cp -a $RemoteDir/migrations $RemoteDir/internal $RemoteDir/cmd $RemoteDir/.env $RemoteDir/$ComposeFile $RemoteDir/Dockerfile.tunneldeck $RemoteDir/Dockerfile.tunneldeck-agent $RemoteDir/frontend $backupDir/; echo backup_done" | Out-Null
+Invoke-Remote "docker exec tunneldeck-postgres pg_dump -U tunneldeck -d tunneldeck -Fc > $backupDir/tunneldeck.dump && docker cp tunneldeck-agent:/var/lib/tunneldeck/pki $backupDir/pki && docker cp tunneldeck-agent:/var/lib/tunneldeck/ccd $backupDir/ccd" | Out-Null
 Write-Ok "Backup at $backupDir"
 
 Write-Step 'Remote extract'
@@ -213,14 +214,71 @@ set -euo pipefail
 cd $RemoteDir
 export TUNNELDECK_DOCKER_GID=`$(stat -c '%g' /var/run/docker.sock)
 export DOCKER_BUILDKIT=1
-docker compose -f $ComposeFile build $ApiService
+docker compose -f $ComposeFile build $ApiService tunneldeck-agent
 "@
 $buildScriptPath = Join-Path $repoRoot ".build\remote-build-$stamp.sh"
 $buildScript | Set-Content -Encoding ascii -NoNewline $buildScriptPath
 scp $buildScriptPath "${RemoteHost}:/tmp/remote-build.sh" | Out-Null
-$buildOutput = Invoke-Remote "bash /tmp/remote-build.sh 2>&1 | tail -10; rm -f /tmp/remote-build.sh"
+$buildOutput = Invoke-Remote 'bash /tmp/remote-build.sh'
+Invoke-Remote 'rm -f /tmp/remote-build.sh' | Out-Null
 Write-Host $buildOutput
 Write-Ok 'Image built'
+
+# Retire old client identities only after taking DB, PKI and CCD snapshots,
+# and before the replacement API starts migration 020.
+Write-Step 'Retire legacy client certificates and CCD'
+$retireScript = @'
+#!/bin/bash
+set -euo pipefail
+cd __REMOTE_DIR__
+version=$(docker exec tunneldeck-postgres psql -U tunneldeck -d tunneldeck -tA -c 'select coalesce(max(version),0) from schema_migrations')
+active=$(docker exec tunneldeck-postgres psql -U tunneldeck -d tunneldeck -tA -c "select count(*) from operations where state in ('queued','running','rollback_running')")
+if [ "$active" != 0 ]; then
+  echo "refusing PKI cutover with $active active operation(s)"
+  exit 1
+fi
+docker compose -f __COMPOSE__ stop tunneldeck-api
+docker exec tunneldeck-agent sh -lc 'mkdir -p /var/lib/tunneldeck/pki/tmp'
+server_cn=$(docker exec tunneldeck-agent sh -lc 'openssl x509 -in /var/lib/tunneldeck/pki/issued/server.crt -noout -subject -nameopt RFC2253 | sed -n "s/^subject=CN=\([^,]*\).*$/\1/p"')
+if [ -z "$server_cn" ]; then echo 'could not identify the OpenVPN server certificate CN' >&2; exit 1; fi
+cat > /tmp/remote-retire.awk <<'AWK'
+BEGIN { FS="\t"; OFS="\t" }
+$1 == "V" && $6 != ("/CN=" server_cn) { $1 = "R"; $3 = now }
+{ print }
+AWK
+docker cp /tmp/remote-retire.awk tunneldeck-agent:/tmp/remote-retire.awk
+docker exec tunneldeck-agent sh -lc 'now=$(date -u +%y%m%d%H%M%SZ); server_cn=$(openssl x509 -in /var/lib/tunneldeck/pki/issued/server.crt -noout -subject -nameopt RFC2253 | sed -n "s/^subject=CN=\([^,]*\).*$/\1/p"); test -n "$server_cn"; awk -v now="$now" -v server_cn="$server_cn" -f /tmp/remote-retire.awk /var/lib/tunneldeck/pki/index.txt > /var/lib/tunneldeck/pki/index.txt.tmp && mv /var/lib/tunneldeck/pki/index.txt.tmp /var/lib/tunneldeck/pki/index.txt && rm -f /tmp/remote-retire.awk' -u root
+rm -f /tmp/remote-retire.awk
+docker exec tunneldeck-agent sh -lc 'EASYRSA_BATCH=1 EASYRSA=/var/lib/tunneldeck EASYRSA_PKI=/var/lib/tunneldeck/pki EASYRSA_TEMP_DIR=/var/lib/tunneldeck/pki/tmp /usr/local/bin/easyrsa --pki-dir=/var/lib/tunneldeck/pki --tmp-dir=/var/lib/tunneldeck/pki/tmp gen-crl'
+docker exec tunneldeck-agent sh -lc 'find /var/lib/tunneldeck/ccd -maxdepth 1 -type f -delete'
+docker compose -f __COMPOSE__ restart tunneldeck-openvpn
+echo 'legacy certificates revoked, CRL regenerated, OpenVPN restarted, and CCD files removed'
+touch /tmp/remote-retire.done
+'@
+$retireScript = $retireScript.Replace('__REMOTE_DIR__', $RemoteDir).Replace('__COMPOSE__', $ComposeFile)
+$retireScriptPath = Join-Path $repoRoot ('.build/remote-retire-' + $stamp + '.sh')
+$retireScript | Set-Content -Encoding ascii -NoNewline $retireScriptPath
+scp $retireScriptPath ($RemoteHost + ':/tmp/remote-retire.sh') | Out-Null
+Invoke-Remote 'rm -f /tmp/remote-retire.awk /tmp/remote-retire.log /tmp/remote-retire.done /tmp/remote-retire.pid' | Out-Null
+Invoke-Remote 'nohup bash /tmp/remote-retire.sh > /tmp/remote-retire.log 2>&1 < /dev/null & echo $! > /tmp/remote-retire.pid' | Out-Null
+$retireOutput = $null
+$retireDeadline = (Get-Date).AddSeconds(300)
+while ((Get-Date) -lt $retireDeadline) {
+    Start-Sleep -Seconds 3
+    $retireStatus = Invoke-Remote 'if [ -f /tmp/remote-retire.done ]; then cat /tmp/remote-retire.log; echo __RETIRE_DONE__; elif [ -f /tmp/remote-retire.pid ] && kill -0 $(cat /tmp/remote-retire.pid) 2>/dev/null; then echo __RETIRE_RUNNING__; else cat /tmp/remote-retire.log 2>/dev/null || true; echo __RETIRE_FAILED__; fi' -IgnoreError
+    if ($retireStatus -match '__RETIRE_DONE__') {
+        $retireOutput = $retireStatus
+        break
+    }
+    if ($retireStatus -match '__RETIRE_FAILED__') {
+        Invoke-Remote 'rm -f /tmp/remote-retire.sh /tmp/remote-retire.awk /tmp/remote-retire.log /tmp/remote-retire.done /tmp/remote-retire.pid' | Out-Null
+        throw "remote certificate retirement failed: $($retireStatus -join [Environment]::NewLine)"
+    }
+}
+if (-not $retireOutput) { throw 'remote certificate retirement timed out; inspect /tmp/remote-retire.log on 227' }
+Write-Host $retireOutput
+Invoke-Remote 'rm -f /tmp/remote-retire.sh /tmp/remote-retire.awk /tmp/remote-retire.log /tmp/remote-retire.done /tmp/remote-retire.pid' | Out-Null
+Write-Ok 'Legacy PKI and CCD retired'
 
 # -- 5. restart -------------------------------------------------------------
 Write-Step "Restart service ($ApiService)"
@@ -229,12 +287,13 @@ $restartScript = @"
 set -euo pipefail
 cd $RemoteDir
 export TUNNELDECK_DOCKER_GID=`$(stat -c '%g' /var/run/docker.sock)
-docker compose -f $ComposeFile up -d --force-recreate $ApiService
+docker compose -f $ComposeFile up -d --force-recreate $ApiService tunneldeck-agent tunneldeck-openvpn
 "@
 $restartScriptPath = Join-Path $repoRoot ".build\remote-restart-$stamp.sh"
 $restartScript | Set-Content -Encoding ascii -NoNewline $restartScriptPath
 scp $restartScriptPath "${RemoteHost}:/tmp/remote-restart.sh" | Out-Null
-$restartOutput = Invoke-Remote "bash /tmp/remote-restart.sh 2>&1; rm -f /tmp/remote-restart.sh"
+$restartOutput = Invoke-Remote 'bash /tmp/remote-restart.sh'
+Invoke-Remote 'rm -f /tmp/remote-restart.sh' | Out-Null
 Write-Host $restartOutput
 Write-Ok 'Service restarted'
 
@@ -258,6 +317,8 @@ echo '=== external ==='
 curl -sf -o /dev/null -w 'HTTP %{http_code}' $HealthUrlExt && echo ' OK' || echo ' FAIL'
 echo '=== migration ==='
 docker exec tunneldeck-postgres psql -U tunneldeck -d tunneldeck -tA -c 'select max(version) from schema_migrations'
+echo '=== active legacy issuances ==='
+docker exec tunneldeck-postgres psql -U tunneldeck -d tunneldeck -tA -c "select count(*) from certificate_versions where state in ('valid','expiring','revoking')"
 echo '=== api log tail ==='
 docker logs $ApiService 2>&1 | tail -5
 "@
@@ -267,7 +328,7 @@ docker logs $ApiService 2>&1 | tail -5
     $verifyOutput = Invoke-Remote "bash /tmp/remote-verify.sh 2>&1; rm -f /tmp/remote-verify.sh"
     Write-Host $verifyOutput
     if ($verifyOutput -match 'HTTP 200') { Write-Ok 'External health OK' }
-    else { Write-Warn 'External health check failed; verify manually' }
+    else { throw 'Post-deploy API health verification failed' }
 }
 
 # -- 7. cleanup -------------------------------------------------------------
@@ -276,6 +337,7 @@ Remove-Item $tarPath -Force -ErrorAction SilentlyContinue
 Remove-Item (Join-Path $repoRoot ".build\remote-build-$stamp.sh") -Force -ErrorAction SilentlyContinue
 Remove-Item (Join-Path $repoRoot ".build\remote-restart-$stamp.sh") -Force -ErrorAction SilentlyContinue
 Remove-Item (Join-Path $repoRoot ".build\remote-verify-$stamp.sh") -Force -ErrorAction SilentlyContinue
+Remove-Item (Join-Path $repoRoot ('.build/remote-retire-' + $stamp + '.sh')) -Force -ErrorAction SilentlyContinue
 Write-Ok 'Cleanup done'
 
 Write-Host ''
