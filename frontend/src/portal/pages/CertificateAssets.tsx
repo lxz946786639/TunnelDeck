@@ -164,7 +164,7 @@ export default function CertificateAssets({ id }: { id: string }) {
     const detailSessionCredential = !revoked
       ? oneTimeCredentials.find((cr) => {
           const request = requests.find((r) => r.id === cr.requestId);
-          return request?.certificateId === d.id;
+          return request?.certificateId === d.id && !cr.saved;
         })
       : undefined;
     const detailInitialCredential = !revoked
@@ -399,7 +399,7 @@ export default function CertificateAssets({ id }: { id: string }) {
                 );
                 const sessionCredential = oneTimeCredentials.find((cr) => {
                   const request = requests.find((r) => r.id === cr.requestId);
-                  return request?.certificateId === d.id;
+                  return request?.certificateId === d.id && !cr.saved;
                 });
                 return (
                   <Card key={d.id} className="flex h-full flex-col">
