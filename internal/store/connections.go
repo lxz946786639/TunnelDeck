@@ -90,7 +90,7 @@ func (s *Store) UpsertVPNSession(ctx context.Context, session VPNSession) error 
 func (s *Store) FindVPNSessionByID(ctx context.Context, id uuid.UUID) (*VPNSession, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, certificate_id, certificate_version_id, server_epoch, connection_id, common_name,
-			COALESCE(source_ip::text, ''), COALESCE(vpn_ip::text, ''), started_at, ended_at,
+			COALESCE(host(source_ip), ''), COALESCE(host(vpn_ip), ''), started_at, ended_at,
 			last_sampled_at, bytes_in, bytes_out, COALESCE(end_reason, ''), source, confidence
 		FROM vpn_sessions WHERE id = $1`, id)
 	if err != nil {
@@ -139,7 +139,7 @@ func (s *Store) ActiveVPNSessions(ctx context.Context, limit int) ([]VPNSession,
 	}
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, certificate_id, certificate_version_id, server_epoch, connection_id, common_name,
-			COALESCE(source_ip::text, ''), COALESCE(vpn_ip::text, ''), started_at, ended_at,
+			COALESCE(host(source_ip), ''), COALESCE(host(vpn_ip), ''), started_at, ended_at,
 			last_sampled_at, bytes_in, bytes_out, COALESCE(end_reason, ''), source, confidence
 		FROM vpn_sessions WHERE ended_at IS NULL
 		ORDER BY started_at DESC LIMIT $1`, limit)
@@ -151,7 +151,7 @@ func (s *Store) ActiveVPNSessions(ctx context.Context, limit int) ([]VPNSession,
 }
 
 func (s *Store) ActiveVPNSessionsByCommonName(ctx context.Context, commonName string) ([]VPNSession, error) {
-	query := "SELECT id, certificate_id, certificate_version_id, server_epoch, connection_id, common_name, COALESCE(source_ip::text, ''), COALESCE(vpn_ip::text, ''), started_at, ended_at, last_sampled_at, bytes_in, bytes_out, COALESCE(end_reason, ''), source, confidence FROM vpn_sessions WHERE ended_at IS NULL AND common_name=$1 ORDER BY started_at DESC"
+	query := "SELECT id, certificate_id, certificate_version_id, server_epoch, connection_id, common_name, COALESCE(host(source_ip), ''), COALESCE(host(vpn_ip), ''), started_at, ended_at, last_sampled_at, bytes_in, bytes_out, COALESCE(end_reason, ''), source, confidence FROM vpn_sessions WHERE ended_at IS NULL AND common_name=$1 ORDER BY started_at DESC"
 	rows, err := s.DB.QueryContext(ctx, query, commonName)
 	if err != nil {
 		return nil, err
@@ -169,7 +169,7 @@ func (s *Store) HistoryVPNSessions(ctx context.Context, limit int) ([]VPNSession
 	}
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, certificate_id, certificate_version_id, server_epoch, connection_id, common_name,
-			COALESCE(source_ip::text, ''), COALESCE(vpn_ip::text, ''), started_at, ended_at,
+			COALESCE(host(source_ip), ''), COALESCE(host(vpn_ip), ''), started_at, ended_at,
 			last_sampled_at, bytes_in, bytes_out, COALESCE(end_reason, ''), source, confidence
 		FROM vpn_sessions WHERE ended_at IS NOT NULL ORDER BY COALESCE(started_at, last_sampled_at) DESC LIMIT $1`, limit)
 	if err != nil {
@@ -211,7 +211,7 @@ func (s *Store) RecordConnectionEvent(ctx context.Context, sessionID uuid.UUID, 
 func (s *Store) FindLatestSessionByCN(ctx context.Context, cn string) (*VPNSession, error) {
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, certificate_id, certificate_version_id, server_epoch, connection_id, common_name,
-			COALESCE(source_ip::text, ''), COALESCE(vpn_ip::text, ''), started_at, ended_at,
+			COALESCE(host(source_ip), ''), COALESCE(host(vpn_ip), ''), started_at, ended_at,
 			last_sampled_at, bytes_in, bytes_out, COALESCE(end_reason, ''), source, confidence
 		FROM vpn_sessions WHERE common_name = $1
 		ORDER BY COALESCE(started_at, last_sampled_at) DESC LIMIT 1`, cn)
