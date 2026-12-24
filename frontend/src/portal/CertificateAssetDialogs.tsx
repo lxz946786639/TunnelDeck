@@ -341,18 +341,25 @@ export function RevealPasswordDialog({ request, onClose }: { request: PortalRequ
       setBusy(false);
     }
   };
+  // Any dismissal after the credential was shown counts as acknowledged:
+  // the one-time password is gone server-side, so the portal must stop
+  // nagging about an unsaved credential the user can no longer retrieve.
+  const dismiss = () => {
+    if (request && phase === "show") markCredentialSaved(request.id);
+    onClose();
+  };
   return (
     <Modal
       open={!!request}
-      onClose={onClose}
+      onClose={dismiss}
       title={showCredential ? "一次性 VPN 凭据" : "查看一次性 VPN 凭据"}
       desc={showCredential ? "请立即保存：关闭或刷新后无法再次查看。" : "凭据仅可读取一次，请立即保存。"}
       width={480}
       footer={
         showCredential ? (
           <>
-            <Button onClick={onClose}>关闭</Button>
-            <Button variant="primary" onClick={() => { markCredentialSaved(request!.id); onClose(); }}>
+            <Button onClick={dismiss}>关闭</Button>
+            <Button variant="primary" onClick={dismiss}>
               我已保存，关闭
             </Button>
           </>

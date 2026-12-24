@@ -157,4 +157,50 @@ describe("CertificateAssets page", () => {
     // But it should contain the certificate name field and policy note.
     expect(screen.getByText("证书名称")).toBeInTheDocument();
     expect(screen.getByText(/路由策略沿用证书现有配置/)).toBeInTheDocument();
+  });
+  it("hides credential button after one-time credential is acknowledged", () => {
+    mocks.certificates = [{ ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" }];
+    mocks.requests = [
+      {
+        id: "r-3",
+        certificateId: "c-1",
+        kind: "reissue",
+        status: "approved",
+        credentialDeliveryReady: false,
+        passwordRevealedAt: "2026-12-23T00:00:00Z",
+      },
+    ];
+    // saved=true: credential acknowledged, button must disappear
+    mocks.oneTimeCredentials = [{ requestId: "r-3", saved: true }];
+    render(
+      <RouterProvider>
+        <CertificateAssets id="" />
+      </RouterProvider>,
+    );
+    expect(screen.queryByRole("button", { name: "查看初始凭据" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "查看一次性凭据" })).not.toBeInTheDocument();
+    expect(screen.queryByText("有一次性 VPN 凭据尚未保存")).not.toBeInTheDocument();
+  });
+
+  it("shows credential button for unsaved session credential", () => {
+    mocks.certificates = [{ ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" }];
+    mocks.requests = [
+      {
+        id: "r-4",
+        certificateId: "c-1",
+        kind: "reissue",
+        status: "approved",
+        credentialDeliveryReady: false,
+        passwordRevealedAt: "2026-12-23T00:00:00Z",
+      },
+    ];
+    // saved=false: credential shown but not yet acknowledged
+    mocks.oneTimeCredentials = [{ requestId: "r-4", saved: false }];
+    render(
+      <RouterProvider>
+        <CertificateAssets id="" />
+      </RouterProvider>,
+    );
+    expect(screen.getByRole("button", { name: "查看一次性凭据" })).toBeInTheDocument();
+    expect(screen.getByText("有一次性 VPN 凭据尚未保存")).toBeInTheDocument();
   });});
