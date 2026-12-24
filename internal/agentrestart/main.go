@@ -19,16 +19,18 @@ const (
 	restartRequest  = "restart.request"
 	restartAck      = "restart.ack"
 	openVPNPID      = "openvpn.pid"
-	natRequest      = "nat-diagnostic.request"
-	natResponse     = "nat-diagnostic.response"
-	natChainComment = "tunneldeck"
+	namespaceRequest      = "namespace-diagnostic.request"
+	namespaceResponse     = "namespace-diagnostic.response"
+	natChainComment       = "tunneldeck"
+	tunDevicePath         = "/dev/net/tun"
+	ipForwardProcPath     = "/proc/sys/net/ipv4/ip_forward"
 )
 
 func main() {
 	request := filepath.Join(controlDir, restartRequest)
 	ack := filepath.Join(controlDir, restartAck)
-	natRequestPath := filepath.Join(controlDir, natRequest)
-	natResponsePath := filepath.Join(controlDir, natResponse)
+	namespaceRequestPath := filepath.Join(controlDir, namespaceRequest)
+	namespaceResponsePath := filepath.Join(controlDir, namespaceResponse)
 	done := make(chan os.Signal, 1)
 	signal.Notify(done, os.Interrupt, syscall.SIGTERM)
 	_ = os.MkdirAll(controlDir, 0700)
@@ -42,7 +44,7 @@ func main() {
 			fmt.Fprintln(os.Stdout, "tunneldeck-openvpn-restart: stopping")
 			return
 		case <-ticker.C:
-			if handleNATDiagnostic(natRequestPath, natResponsePath) {
+			if handleNamespaceDiagnostic(namespaceRequestPath, namespaceResponsePath) {
 				continue
 			}
 			body, err := os.ReadFile(request)
@@ -90,52 +92,82 @@ func main() {
 	}
 }
 
-func handleNATDiagnostic(requestPath, responsePath string) bool {
+func handleNamespaceDiagnostic(requestPath, responsePath string) bool {
 	_ = os.Remove(responsePath)
 	body, err := os.ReadFile(requestPath)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return false
 		}
-		fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot read NAT request:", err)
+		fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot read namespace request:", err)
 		return false
 	}
-	fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: NAT diagnostic requested")
-	token := strings.TrimSpace(string(body))
-	if token == "" {
-		return false
-	}
+	fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: namespace diagnostic requested")
 	defer func() { _ = os.Remove(requestPath) }()
-	output, err := exec.Command("iptables", "-t", "nat", "-S", "POSTROUTING").CombinedOutput()
-	status := "ok"
-	details := map[string]any{"chain": "POSTROUTING", "comment": natChainComment}
-	if err != nil {
-		status = "failed"
-		details["error"] = strings.TrimSpace(string(output))
-	} else if !strings.Contains(string(output), "--comment "+natChainComment) {
-		status = "failed"
-		details["error"] = "tunneldeck NAT rule is not present"
+
+	// The request file contains the check name on the first line (e.g. "nat_chain",
+	// "tun_forwarding") and a unique token on the second line. Parse the check name
+	// from the first line; the token is not used for correlation here.
+	lines := strings.Split(string(body), "\n")
+	check := strings.TrimSpace(lines[0])
+	if check == "" {
+		return false
 	}
-	result := map[string]any{"check": "nat_chain", "status": status, "details": details}
+
+	var status string
+	details := map[string]any{}
+
+	switch check {
+	case "nat_chain":
+		output, err := exec.Command("iptables", "-t", "nat", "-S", "POSTROUTING").CombinedOutput()
+		status = "ok"
+		details["chain"] = "POSTROUTING"
+		details["comment"] = natChainComment
+		if err != nil {
+			status = "failed"
+			details["error"] = strings.TrimSpace(string(output))
+		} else if !strings.Contains(string(output), "--comment "+natChainComment) {
+			status = "failed"
+			details["error"] = "tunneldeck NAT rule is not present"
+		}
+	case "tun_forwarding":
+		// Check IPv4 forwarding in this namespace.
+		ipForwardData, err := os.ReadFile(ipForwardProcPath)
+		if err != nil || strings.TrimSpace(string(ipForwardData)) != "1" {
+			status = "failed"
+			details["error"] = "IPv4 forwarding is disabled"
+		} else if _, err := os.Stat(tunDevicePath); err != nil {
+			status = "failed"
+			details["error"] = "/dev/net/tun is unavailable"
+		} else {
+			status = "ok"
+			details["ip_forward"] = 1
+			details["tun_device"] = true
+		}
+	default:
+		status = "failed"
+		details["error"] = "unsupported namespace diagnostic check"
+	}
+
+	result := map[string]any{"check": check, "status": status, "details": details}
 	encoded, err := json.Marshal(result)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot encode NAT diagnostic:", err)
+		fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot encode namespace diagnostic:", err)
 		return true
 	}
 	temp := responsePath + ".tmp"
 	if err := os.WriteFile(temp, encoded, 0666); err != nil {
-		fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot write NAT diagnostic:", err)
+		fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot write namespace diagnostic:", err)
 		return true
 	}
 	if err := os.Rename(temp, responsePath); err != nil {
 		_ = os.Remove(temp)
-		fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot publish NAT diagnostic:", err)
+		fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot publish namespace diagnostic:", err)
 		return true
 	}
-	fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: NAT diagnostic published")
-	// Keep the response for a short window so the agent can pick it up even
-	// when it polls slightly later than the helper's 250ms tick. The next
-	// request removes the stale file before writing a new one.
-	time.Sleep(5 * time.Second)
+	fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: namespace diagnostic published")
+	// Return immediately so the next diagnostic request can be processed.
+	// The agent polls the response file at 100ms intervals and removes both
+	// files after reading, so no sleep is needed here.
 	return true
 }

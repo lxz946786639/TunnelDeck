@@ -15,6 +15,15 @@ import (
 	"ovpn-admin/internal/domain"
 )
 
+func withNotificationAdminSession(r *http.Request) *http.Request {
+	session := auth.Session{
+		ID:   uuid.New(),
+		User: domain.User{ID: uuid.New(), Username: "notification-admin", Role: domain.RoleAdmin},
+	}
+	ctx := context.WithValue(r.Context(), sessionKey, session)
+	ctx = context.WithValue(ctx, requestIDKey, "req-notification-test")
+	return r.WithContext(ctx)
+}
 func TestNotificationsHandlerRejectsNonGET(t *testing.T) {
 	s := newTestServer(t)
 	rec := callHandler(t, s, s.notifications, http.MethodPost, "/api/v1/notifications", "")
@@ -37,38 +46,36 @@ func TestNotificationsMarkReadRejectsInvalidBody(t *testing.T) {
 	}
 }
 
-func TestNotificationsMarkReadRejectsMissingKey(t *testing.T) {
+func TestNotificationsMarkReadRejectsMissingID(t *testing.T) {
 	s := newTestServer(t)
 	rec := callHandler(t, s, s.notificationsMarkRead, http.MethodPost, "/api/v1/notifications/read", `{}`)
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 for missing key, got %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("expected 400 for missing id, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if code := decodeError(t, rec).Code; code != "NOTIFICATION_KEY_REQUIRED" {
-		t.Fatalf("expected NOTIFICATION_KEY_REQUIRED, got %s", code)
+	if code := decodeError(t, rec).Code; code != "NOTIFICATION_ID_INVALID" {
+		t.Fatalf("expected NOTIFICATION_ID_INVALID, got %s", code)
 	}
 }
 
-func TestNotificationsMarkReadRejectsUnknownKey(t *testing.T) {
+func TestNotificationsMarkReadRejectsUnknownID(t *testing.T) {
 	s := newTestServer(t)
-	for _, key := range []string{"bogus:123", "certificate_request:not-a-uuid", "alert:", "operation:xyz"} {
-		rec := callHandler(t, s, s.notificationsMarkRead, http.MethodPost, "/api/v1/notifications/read", `{"key":"`+key+`"}`)
+	for _, id := range []string{"bogus", "alert:not-a-uuid", ""} {
+		rec := callHandler(t, s, s.notificationsMarkRead, http.MethodPost, "/api/v1/notifications/read", `{"id":"`+id+`"}`)
 		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("expected 400 for key %q, got %d: %s", key, rec.Code, rec.Body.String())
+			t.Fatalf("expected 400 for id %q, got %d: %s", id, rec.Code, rec.Body.String())
 		}
-		if code := decodeError(t, rec).Code; code != "NOTIFICATION_KEY_INVALID" {
-			t.Fatalf("expected NOTIFICATION_KEY_INVALID for %q, got %s", key, code)
+		if code := decodeError(t, rec).Code; code != "NOTIFICATION_ID_INVALID" {
+			t.Fatalf("expected NOTIFICATION_ID_INVALID for %q, got %s", id, code)
 		}
 	}
 }
 
-func TestNotificationsMarkReadAcceptsValidKey(t *testing.T) {
+func TestNotificationsMarkReadAcceptsValidID(t *testing.T) {
 	s := newTestServer(t)
 	id := uuid.NewString()
-	rec := callHandler(t, s, s.notificationsMarkRead, http.MethodPost, "/api/v1/notifications/read", `{"key":"alert:`+id+`"}`)
-	// The store uses an unreachable DSN, so the handler must fail at the DB
-	// layer (500), proving validation passed before any write.
+	rec := callHandler(t, s, s.notificationsMarkRead, http.MethodPost, "/api/v1/notifications/read", `{"id":"`+id+`"}`)
 	if rec.Code != http.StatusInternalServerError {
-		t.Fatalf("expected 500 from unreachable DB for valid key, got %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("expected 500 from unreachable DB for valid id, got %d: %s", rec.Code, rec.Body.String())
 	}
 	if code := decodeError(t, rec).Code; code != "NOTIFICATIONS_READ_FAILED" {
 		t.Fatalf("expected NOTIFICATIONS_READ_FAILED, got %s", code)
@@ -83,6 +90,46 @@ func TestNotificationsMarkReadAllAccepts(t *testing.T) {
 	}
 	if code := decodeError(t, rec).Code; code != "NOTIFICATIONS_READ_FAILED" {
 		t.Fatalf("expected NOTIFICATIONS_READ_FAILED, got %s", code)
+	}
+}
+
+func TestNotificationsDeleteRejectsInvalidID(t *testing.T) {
+	s := newTestServer(t)
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/notifications/not-a-uuid", nil)
+	rec := httptest.NewRecorder()
+	s.notificationSub(rec, withNotificationAdminSession(req))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if code := decodeError(t, rec).Code; code != "NOTIFICATION_ID_INVALID" {
+		t.Fatalf("expected NOTIFICATION_ID_INVALID, got %s", code)
+	}
+}
+
+func TestNotificationsDeleteAcceptsValidID(t *testing.T) {
+	s := newTestServer(t)
+	id := uuid.NewString()
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/notifications/"+id, nil)
+	rec := httptest.NewRecorder()
+	s.notificationSub(rec, withNotificationAdminSession(req))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 from unreachable DB, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if code := decodeError(t, rec).Code; code != "NOTIFICATIONS_DELETE_FAILED" {
+		t.Fatalf("expected NOTIFICATIONS_DELETE_FAILED, got %s", code)
+	}
+}
+
+func TestNotificationsDeleteResolvedAccepts(t *testing.T) {
+	s := newTestServer(t)
+	req := httptest.NewRequest(http.MethodDelete, "/api/v1/notifications/resolved", nil)
+	rec := httptest.NewRecorder()
+	s.notificationSub(rec, withNotificationAdminSession(req))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 from unreachable DB, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if code := decodeError(t, rec).Code; code != "NOTIFICATIONS_DELETE_FAILED" {
+		t.Fatalf("expected NOTIFICATIONS_DELETE_FAILED, got %s", code)
 	}
 }
 
@@ -137,7 +184,7 @@ func TestRequireRoleRejectsNonAdminNotifications(t *testing.T) {
 
 func TestNotificationsResponseShape(t *testing.T) {
 	// Verify the JSON envelope shape expected by the frontend.
-	payload := map[string]any{"items": []any{}, "unread_count": 0}
+	payload := map[string]any{"items": []any{}, "unread_count": 0, "total": 0, "counts": map[string]int{"all": 0}}
 	body, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatalf("marshal: %v", err)
@@ -148,6 +195,12 @@ func TestNotificationsResponseShape(t *testing.T) {
 	}
 	if _, ok := decoded["items"]; !ok {
 		t.Fatalf("missing items")
+	}
+	if _, ok := decoded["total"]; !ok {
+		t.Fatalf("missing total")
+	}
+	if _, ok := decoded["counts"]; !ok {
+		t.Fatalf("missing counts")
 	}
 	if _, ok := decoded["unread_count"]; !ok {
 		t.Fatalf("missing unread_count")
@@ -233,5 +286,31 @@ func TestNotificationsStreamSSEHeadersBeforeStore(t *testing.T) {
 	}
 	if got := rec.Header().Get("X-Accel-Buffering"); got != "no" {
 		t.Fatalf("expected X-Accel-Buffering=no, got %q", got)
+	}
+}
+
+func TestNotificationsRejectsInvalidFilters(t *testing.T) {
+	s := newTestServer(t)
+	for _, path := range []string{
+		"/api/v1/notifications?type=bogus",
+		"/api/v1/notifications?status=bogus",
+	} {
+		rec := callHandler(t, s, s.notifications, http.MethodGet, path, "")
+		if rec.Code != http.StatusBadRequest || decodeError(t, rec).Code != "NOTIFICATION_FILTER_INVALID" {
+			t.Fatalf("path %s: expected NOTIFICATION_FILTER_INVALID, got %d %s", path, rec.Code, rec.Body.String())
+		}
+	}
+	rec := callHandler(t, s, s.notifications, http.MethodGet, "/api/v1/notifications?offset=bad", "")
+	if rec.Code != http.StatusBadRequest || decodeError(t, rec).Code != "NOTIFICATION_OFFSET_INVALID" {
+		t.Fatalf("expected NOTIFICATION_OFFSET_INVALID, got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestNotificationsAcceptsValidFilters(t *testing.T) {
+	s := newTestServer(t)
+	path := "/api/v1/notifications?type=alert&status=resolved&limit=20&offset=20&priority=true"
+	rec := callHandler(t, s, s.notifications, http.MethodGet, path, "")
+	if rec.Code != http.StatusInternalServerError || decodeError(t, rec).Code != "NOTIFICATIONS_FAILED" {
+		t.Fatalf("expected store failure after valid filters, got %d %s", rec.Code, rec.Body.String())
 	}
 }

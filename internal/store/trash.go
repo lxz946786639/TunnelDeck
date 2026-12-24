@@ -215,7 +215,7 @@ func (s *Store) PurgeTrash(ctx context.Context, typ string, id uuid.UUID) error 
 		}
 		for _, q := range []string{
 			"DELETE FROM alerts WHERE target_type='user' AND target_id=$1",
-			"DELETE FROM notification_reads WHERE user_id=$1",
+			"DELETE FROM notification_user_states WHERE user_id=$1",
 			"UPDATE alerts SET acknowledged_by=NULL WHERE acknowledged_by=$1",
 			"UPDATE alerts SET resolved_by=NULL WHERE resolved_by=$1",
 			"UPDATE certificate_requests SET reviewed_by=NULL WHERE reviewed_by=$1",

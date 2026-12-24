@@ -2,12 +2,14 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 )
 
-// Notification types surfaced by the admin notification center.
 const (
 	NotificationTypeCertificateRequest = "certificate_request"
 	NotificationTypeUserVerification   = "user_verification"
@@ -15,173 +17,255 @@ const (
 	NotificationTypeOperation          = "operation"
 )
 
-// The operation states below mirror the TaskCenter "attention" tab and
-// exclude successful and cancelled terminal states.
-// Notification is one derived inbox entry. Notifications are computed live
-// from certificate_requests, alerts and operations; only the read marker is
-// persisted (notification_reads), keyed by Key.
+const (
+	NotificationStatusActive   = "active"
+	NotificationStatusResolved = "resolved"
+)
+
+var (
+	ErrNotificationNotFound = errors.New("notification not found")
+	ErrNotificationActive   = errors.New("notification is still active")
+)
+
 type Notification struct {
-	Key       string     `json:"key"`
-	Type      string     `json:"type"`
-	Title     string     `json:"title"`
-	Summary   string     `json:"summary"`
-	Severity  string     `json:"severity"`
-	State     string     `json:"state"`
-	TargetID  *uuid.UUID `json:"target_id,omitempty"`
-	CreatedAt time.Time  `json:"created_at"`
-	ReadAt    *time.Time `json:"read_at,omitempty"`
+	ID         uuid.UUID  `json:"id"`
+	Key        string     `json:"key"`
+	Type       string     `json:"type"`
+	Title      string     `json:"title"`
+	Summary    string     `json:"summary"`
+	Severity   string     `json:"severity"`
+	State      string     `json:"state"`
+	Status     string     `json:"status"`
+	TargetID   *uuid.UUID `json:"target_id,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	ActivityAt time.Time  `json:"activity_at"`
+	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
+	ReadAt     *time.Time `json:"read_at,omitempty"`
 }
 
-const notificationDerivedCTE = `
-WITH derived AS (
-	SELECT 'certificate_request' AS kind, r.id::text AS id,
-		'签发申请 · ' || COALESCE(NULLIF(u.display_name, ''), NULLIF(u.username, ''), '用户') AS title,
-		CASE r.kind
-			WHEN 'reissue' THEN '证书重签申请（' || COALESCE(NULLIF(r.certificate_name, ''), '未命名证书') || '）等待审批'
-			ELSE '新证书申请（' || COALESCE(NULLIF(r.certificate_name, ''), '未命名证书') || '）等待审批'
-		END AS summary,
-		'brand' AS severity,
-		r.state,
-		r.id AS target_id,
-		r.created_at AS created_at
-	FROM certificate_requests r
-	JOIN users u ON u.id = r.user_id
-	WHERE r.state = 'pending'
-	  AND u.deleted_at IS NULL
-	  AND u.deleted_state IS NULL
-	  AND (r.certificate_id IS NULL OR EXISTS (SELECT 1 FROM certificates d WHERE d.id = r.certificate_id AND d.deleted_at IS NULL))
-	UNION ALL
-	SELECT 'user_verification', r.id::text,
-		'实名认证申请 · ' || COALESCE(NULLIF(u.display_name, ''), NULLIF(u.username, ''), '用户'),
-		'申请真实姓名：' || r.real_name || '，等待审批',
-		'brand', r.state, r.id, r.created_at
-	FROM user_verification_requests r
-	JOIN users u ON u.id = r.user_id
-	WHERE r.state = 'pending'
-	  AND u.deleted_at IS NULL
-	  AND u.deleted_state IS NULL
-	UNION ALL
-	SELECT 'alert', a.id::text,
-		CASE
-			WHEN a.title <> '' THEN CASE a.level
-				WHEN 'critical' THEN '严重 · '
-				WHEN 'warning' THEN '警告 · '
-				ELSE '提示 · '
-			END || a.title
-			ELSE CASE a.level
-				WHEN 'critical' THEN '严重告警'
-				WHEN 'warning' THEN '警告'
-				ELSE '提示'
-			END || ' · ' || a.code
-		END,
-		CASE
-			WHEN a.summary <> '' THEN a.summary || ' · 累计 ' || a.count::text || ' 次'
-			ELSE '目标：' || COALESCE(a.target_type, '系统') || ' · 累计 ' || a.count::text || ' 次'
-		END,
-		a.level,
-		a.state,
-		a.target_id,
-		a.last_seen_at
-	FROM alerts a
-	WHERE a.state IN ('open', 'reopened')
-	UNION ALL
-	SELECT 'operation', o.id::text,
-		'任务需关注 · ' || COALESCE(NULLIF(o.type, ''), '后台任务'),
-		COALESCE(
-			NULLIF(o.error_message, ''),
-			NULLIF(o.error_code, ''),
-			'任务状态：' || o.state || '，请前往任务中心查看')
-			|| '（目标：' || COALESCE(NULLIF(o.target_type, ''), '系统') || '）',
-		CASE WHEN o.state IN ('failed', 'manual_recovery_required') THEN 'critical' ELSE 'warning' END,
-		o.state,
-		o.target_id,
-		o.updated_at
-	FROM operations o
-	WHERE o.state IN ('failed', 'partially_failed', 'manual_recovery_required', 'rolled_back', 'rollback_running')
-)
-`
+type NotificationFilter struct {
+	Type     string
+	Status   string
+	Limit    int
+	Offset   int
+	Priority bool
+}
 
-// ListNotifications derives the inbox for userID, newest first. Items whose
-// derived key matches a notification_reads row are returned with ReadAt set;
-// unread_count is the number of derived notifications without a read marker.
-func (s *Store) ListNotifications(ctx context.Context, userID uuid.UUID, limit int) ([]Notification, int, error) {
-	if limit <= 0 || limit > 100 {
-		limit = 50
+type NotificationCounts struct {
+	All                int `json:"all"`
+	CertificateRequest int `json:"certificate_request"`
+	UserVerification   int `json:"user_verification"`
+	Alert              int `json:"alert"`
+	Operation          int `json:"operation"`
+}
+
+type NotificationPage struct {
+	Items       []Notification     `json:"items"`
+	UnreadCount int                `json:"unread_count"`
+	Total       int                `json:"total"`
+	Counts      NotificationCounts `json:"counts"`
+}
+
+// ListNotifications returns the current admin's undeleted notification history.
+func (s *Store) ListNotifications(ctx context.Context, userID uuid.UUID, filter NotificationFilter) (NotificationPage, error) {
+	if filter.Limit <= 0 || filter.Limit > 100 {
+		filter.Limit = 50
 	}
-	query := notificationDerivedCTE + `
-SELECT d.kind, d.id, d.title, d.summary, d.severity, d.state, d.target_id, d.created_at, nr.read_at
-FROM derived d
-LEFT JOIN notification_reads nr ON nr.user_id = $1 AND nr.notification_key = d.kind || ':' || d.id
-ORDER BY d.created_at DESC, d.id DESC
-LIMIT ` + itoa(limit)
-	rows, err := s.DB.QueryContext(ctx, query, userID)
+	if filter.Offset < 0 {
+		filter.Offset = 0
+	}
+
+	where := []string{"ns.deleted_at IS NULL"}
+	args := []any{userID}
+	statusWhere := []string{"ns.deleted_at IS NULL"}
+	statusArgs := []any{userID}
+	switch filter.Status {
+	case NotificationStatusActive:
+		where = append(where, "n.resolved_at IS NULL")
+		statusWhere = append(statusWhere, "n.resolved_at IS NULL")
+	case NotificationStatusResolved:
+		where = append(where, "n.resolved_at IS NOT NULL")
+		statusWhere = append(statusWhere, "n.resolved_at IS NOT NULL")
+	}
+	if filter.Type != "" && filter.Type != "all" {
+		args = append(args, filter.Type)
+		where = append(where, "n.type = $"+itoa(len(args)))
+	}
+
+	order := "n.activity_at DESC, n.id DESC"
+	if filter.Priority {
+		order = "CASE WHEN n.resolved_at IS NULL THEN 0 ELSE 1 END, CASE WHEN ns.read_at IS NULL THEN 0 ELSE 1 END, n.activity_at DESC, n.id DESC"
+	}
+	args = append(args, filter.Limit, filter.Offset)
+	limitArg := itoa(len(args) - 1)
+	offsetArg := itoa(len(args))
+	query := `
+SELECT n.id, n.notification_key, n.type, n.title, n.summary, n.severity, n.state,
+       n.target_id, n.created_at, n.activity_at, n.resolved_at, ns.read_at
+FROM notifications n
+LEFT JOIN notification_user_states ns ON ns.user_id = $1 AND ns.notification_id = n.id
+WHERE ` + strings.Join(where, " AND ") + `
+ORDER BY ` + order + `
+LIMIT $` + limitArg + ` OFFSET $` + offsetArg
+
+	rows, err := s.DB.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, 0, err
+		return NotificationPage{}, err
 	}
 	defer rows.Close()
-	items := make([]Notification, 0, limit)
+
+	items := make([]Notification, 0, filter.Limit)
 	for rows.Next() {
 		var n Notification
-		var kind, id string
 		var targetID []byte
-		var readAt *time.Time
-		if err := rows.Scan(&kind, &id, &n.Title, &n.Summary, &n.Severity, &n.State, &targetID, &n.CreatedAt, &readAt); err != nil {
-			return nil, 0, err
+		if err := rows.Scan(
+			&n.ID, &n.Key, &n.Type, &n.Title, &n.Summary, &n.Severity, &n.State,
+			&targetID, &n.CreatedAt, &n.ActivityAt, &n.ResolvedAt, &n.ReadAt,
+		); err != nil {
+			return NotificationPage{}, err
 		}
-		if _, err := uuid.Parse(id); err != nil {
-			continue
-		}
-		n.Key = kind + ":" + id
-		n.Type = kind
 		if len(targetID) > 0 {
-			target, err := uuid.ParseBytes(targetID)
-			if err == nil {
+			if target, parseErr := uuid.ParseBytes(targetID); parseErr == nil {
 				n.TargetID = &target
 			}
 		}
-		n.ReadAt = readAt
+		if n.ResolvedAt == nil {
+			n.Status = NotificationStatusActive
+		} else {
+			n.Status = NotificationStatusResolved
+		}
 		items = append(items, n)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, err
+		return NotificationPage{}, err
 	}
-	unread, err := s.countUnreadNotifications(ctx, userID)
-	if err != nil {
-		return nil, 0, err
+	totalArgs := []any{userID}
+	if filter.Type != "" && filter.Type != "all" {
+		totalArgs = append(totalArgs, filter.Type)
 	}
-	return items, unread, nil
-}
+	countWhere := "WHERE " + strings.Join(where, " AND ")
+	var page NotificationPage
+	page.Items = items
+	if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM notifications n
+LEFT JOIN notification_user_states ns ON ns.user_id = $1 AND ns.notification_id = n.id `+countWhere, totalArgs...).Scan(&page.Total); err != nil {
+		return NotificationPage{}, err
+	}
 
-func (s *Store) countUnreadNotifications(ctx context.Context, userID uuid.UUID) (int, error) {
-	query := notificationDerivedCTE + `
-SELECT count(*) FROM derived d
-LEFT JOIN notification_reads nr ON nr.user_id = $1 AND nr.notification_key = d.kind || ':' || d.id
-WHERE nr.notification_key IS NULL`
-	var count int
-	if err := s.DB.QueryRowContext(ctx, query, userID).Scan(&count); err != nil {
+	countsWhere := "WHERE " + strings.Join(statusWhere, " AND ")
+	countsQuery := `
+SELECT count(*),
+       count(*) FILTER (WHERE n.type = 'certificate_request'),
+       count(*) FILTER (WHERE n.type = 'user_verification'),
+       count(*) FILTER (WHERE n.type = 'alert'),
+       count(*) FILTER (WHERE n.type = 'operation')
+FROM notifications n
+LEFT JOIN notification_user_states ns ON ns.user_id = $1 AND ns.notification_id = n.id ` + countsWhere
+	if err := s.DB.QueryRowContext(ctx, countsQuery, statusArgs...).Scan(
+		&page.Counts.All, &page.Counts.CertificateRequest, &page.Counts.UserVerification,
+		&page.Counts.Alert, &page.Counts.Operation,
+	); err != nil {
+		return NotificationPage{}, err
+	}
+
+	if err := s.DB.QueryRowContext(ctx, `
+SELECT count(*)
+FROM notifications n
+LEFT JOIN notification_user_states ns ON ns.user_id = $1 AND ns.notification_id = n.id
+WHERE ns.deleted_at IS NULL AND ns.read_at IS NULL`, userID).Scan(&page.UnreadCount); err != nil {
+		return NotificationPage{}, err
+	}
+	return page, nil
+}
+func (s *Store) MarkNotificationRead(ctx context.Context, userID, id uuid.UUID) error {
+	res, err := s.DB.ExecContext(ctx, `
+		INSERT INTO notification_user_states(user_id, notification_id, read_at)
+		SELECT $1, n.id, now()
+		FROM notifications n
+		WHERE n.id = $2
+		ON CONFLICT (user_id, notification_id) DO UPDATE
+		SET read_at = COALESCE(notification_user_states.read_at, EXCLUDED.read_at)
+		WHERE notification_user_states.deleted_at IS NULL`, userID, id)
+	if err != nil {
+		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		return ErrNotificationNotFound
+	}
+	return nil
+}
+func (s *Store) MarkAllNotificationsRead(ctx context.Context, userID uuid.UUID) error {
+	_, err := s.DB.ExecContext(ctx, `
+		INSERT INTO notification_user_states(user_id, notification_id, read_at)
+		SELECT $1, n.id, now()
+		FROM notifications n
+		WHERE NOT EXISTS (
+			SELECT 1 FROM notification_user_states st
+			WHERE st.user_id = $1 AND st.notification_id = n.id AND st.deleted_at IS NOT NULL
+		)
+		ON CONFLICT (user_id, notification_id) DO UPDATE
+		SET read_at = COALESCE(notification_user_states.read_at, EXCLUDED.read_at)`, userID)
+	return err
+}
+func (s *Store) DeleteNotification(ctx context.Context, userID, id uuid.UUID) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var resolved sql.NullTime
+	err = tx.QueryRowContext(ctx, `SELECT resolved_at FROM notifications WHERE id = $1 FOR UPDATE`, id).Scan(&resolved)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotificationNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if !resolved.Valid {
+		return ErrNotificationActive
+	}
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO notification_user_states(user_id, notification_id, deleted_at)
+		VALUES ($1, $2, now())
+		ON CONFLICT (user_id, notification_id) DO UPDATE
+		SET deleted_at = COALESCE(notification_user_states.deleted_at, EXCLUDED.deleted_at)`,
+		userID, id)
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+func (s *Store) DeleteResolvedNotifications(ctx context.Context, userID uuid.UUID) (int64, error) {
+	res, err := s.DB.ExecContext(ctx, `
+		INSERT INTO notification_user_states(user_id, notification_id, deleted_at)
+		SELECT $1, n.id, now()
+		FROM notifications n
+		WHERE n.resolved_at IS NOT NULL
+		  AND NOT EXISTS (
+			SELECT 1 FROM notification_user_states st
+			WHERE st.user_id = $1 AND st.notification_id = n.id AND st.deleted_at IS NOT NULL
+		  )
+		ON CONFLICT (user_id, notification_id) DO UPDATE
+		SET deleted_at = COALESCE(notification_user_states.deleted_at, EXCLUDED.deleted_at)`, userID)
+	if err != nil {
 		return 0, err
 	}
-	return count, nil
+	return res.RowsAffected()
 }
 
-// MarkNotificationRead records a read marker for a single derived key.
-func (s *Store) MarkNotificationRead(ctx context.Context, userID uuid.UUID, key string) error {
-	_, err := s.DB.ExecContext(ctx, `
-		INSERT INTO notification_reads(user_id, notification_key)
-		VALUES ($1, $2)
-		ON CONFLICT (user_id, notification_key) DO UPDATE SET read_at = now()`,
-		userID, key)
-	return err
-}
-
-// MarkAllNotificationsRead records read markers for every currently derived
-// notification key, so the inbox badge drops to zero even for entries the
-// caller never listed.
-func (s *Store) MarkAllNotificationsRead(ctx context.Context, userID uuid.UUID) error {
-	query := notificationDerivedCTE + `
-INSERT INTO notification_reads(user_id, notification_key)
-SELECT $1, d.kind || ':' || d.id FROM derived d
-ON CONFLICT (user_id, notification_key) DO UPDATE SET read_at = now()`
-	_, err := s.DB.ExecContext(ctx, query, userID)
-	return err
+func (s *Store) DeleteExpiredNotifications(ctx context.Context, retentionDays int) (int64, error) {
+	if retentionDays <= 0 {
+		return 0, nil
+	}
+	res, err := s.DB.ExecContext(ctx, `
+		DELETE FROM notifications
+		WHERE resolved_at IS NOT NULL
+		  AND resolved_at < now() - make_interval(days => $1)`, retentionDays)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }

@@ -59,21 +59,26 @@ var errNoPool = errors.New("no active address pool")
 
 // broadcastAddr computes the broadcast address of an IPv4 prefix.
 func broadcastAddr(prefix netip.Prefix) netip.Addr {
-	if prefix.Addr().Is4() {
-		mask := prefix.Bits()
-		addr := prefix.Addr().As4()
-		broadcast := make([]byte, 4)
-		for i := range broadcast {
-			shift := uint(mask - 8*i - 8)
-			if shift < 32 {
-				broadcast[i] = addr[i] | (0xFF >> shift)
-			} else {
-				broadcast[i] = 0xFF
-			}
-		}
-		return netip.AddrFrom4([4]byte{broadcast[0], broadcast[1], broadcast[2], broadcast[3]})
+	if !prefix.Addr().Is4() {
+		return netip.Addr{}
 	}
-	return netip.Addr{}
+	mask := prefix.Bits()
+	addr := prefix.Addr().As4()
+	var broadcast [4]byte
+	for i := range broadcast {
+		// 该 octet 中的主机位数：完整位于主机部的 octet 为 8，
+		// 含网络位的首个混合 octet 为 1..7，完整位于网络部的 octet 为 0。
+		hostBits := 8*i + 8 - mask
+		switch {
+		case hostBits >= 8:
+			broadcast[i] = 0xFF
+		case hostBits > 0:
+			broadcast[i] = addr[i] | byte(0xFF>>(8-hostBits))
+		default:
+			broadcast[i] = addr[i]
+		}
+	}
+	return netip.AddrFrom4(broadcast)
 }
 
 // FindPolicyRevisionByDigest returns an existing revision for a certificate with
@@ -248,7 +253,7 @@ func (s *Store) MarkPolicyRevisionFailed(ctx context.Context, revisionID uuid.UU
 func (s *Store) FindDefaultPool(ctx context.Context) (IssueAddressPool, error) {
 	var pool IssueAddressPool
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT id, name, cidr::text, server_address::text, dynamic_start::text, dynamic_end::text
+		SELECT id, name, cidr::text, host(server_address), host(dynamic_start), host(dynamic_end)
 		FROM address_pools WHERE state = 'active' ORDER BY created_at LIMIT 1`).
 		Scan(&pool.ID, &pool.Name, &pool.CIDR, &pool.ServerIP, &pool.DynStart, &pool.DynEnd)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -261,8 +266,10 @@ func (s *Store) FindDefaultPool(ctx context.Context) (IssueAddressPool, error) {
 }
 
 // ReserveIPAllocation reserves or activates an IP for a certificate inside the
-// default pool. Fixed addresses are validated against the pool CIDR and
-// reserved network/broadcast addresses.
+// default pool. Fixed addresses are validated against the pool CIDR, reserved
+// network/broadcast/server addresses, other active allocations and addresses
+// leased by online sessions. Re-reserving the address a certificate already
+// holds is a no-op that returns the existing address (operation retries).
 func (s *Store) ReserveIPAllocation(ctx context.Context, certificateID uuid.UUID, address string) (string, error) {
 	pool, err := s.FindDefaultPool(ctx)
 	if err != nil {
@@ -284,6 +291,18 @@ func (s *Store) ReserveIPAllocation(ctx context.Context, certificateID uuid.UUID
 	broadcast := broadcastAddr(masked)
 	if parsed == networkAddr || (broadcast.IsValid() && parsed == broadcast) {
 		return "", fmt.Errorf("address is reserved network or broadcast address")
+	}
+	// 同一证书重复保留（任务重试/重签）直接返回既有地址，避免撞唯一索引。
+	if holder, occupied, err := s.FindActiveAllocationByAddress(ctx, parsed.String()); err != nil {
+		return "", err
+	} else if occupied {
+		if holder == certificateID {
+			return parsed.String(), nil
+		}
+		return "", fmt.Errorf("address is already allocated")
+	}
+	if err := s.validateFixedIPAgainstOccupants(ctx, pool, parsed, &certificateID); err != nil {
+		return "", err
 	}
 	id := uuid.New()
 	_, err = s.DB.ExecContext(ctx, `
@@ -308,7 +327,7 @@ func (s *Store) ReleaseIPAllocation(ctx context.Context, certificateID uuid.UUID
 func (s *Store) FindActiveIPAllocation(ctx context.Context, certificateID uuid.UUID) (string, bool, error) {
 	var address string
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT address::text FROM ip_allocations
+		SELECT host(address) FROM ip_allocations
 		WHERE certificate_id = $1 AND state IN ('reserved', 'active') LIMIT 1`, certificateID).Scan(&address)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil

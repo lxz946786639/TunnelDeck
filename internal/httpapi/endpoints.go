@@ -2116,8 +2116,6 @@ func (s *Server) diagnostics(w http.ResponseWriter, r *http.Request) {
 	var result any
 	var err error
 	switch check {
-	case "openvpn_status":
-		result, err = s.Agent.ReadStatus(r.Context(), requestIDFromContext(r.Context()))
 	case "database_backup_status":
 		// Database connectivity is checked by the API; the agent checks only the
 		// read-only backup mount aggregate. Both results are returned together.

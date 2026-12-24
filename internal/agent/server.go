@@ -33,8 +33,8 @@ var agentStartTime = time.Now()
 
 type Server struct{ Config config.Config }
 
-const natDiagnosticRequest = "nat-diagnostic.request"
-const natDiagnosticResponse = "nat-diagnostic.response"
+const namespaceDiagnosticRequest = "namespace-diagnostic.request"
+const namespaceDiagnosticResponse = "namespace-diagnostic.response"
 
 type ccdPayload struct {
 	CommonName string   `json:"common_name"`
@@ -596,14 +596,14 @@ func (s Server) runDiagnostic(ctx context.Context, check string) (any, error) {
 		_ = conn.Close()
 		return diagnosticResult(check, "ok", map[string]any{"address": net.JoinHostPort(host, port)}), nil
 	case "tun_forwarding":
-		data, err := os.ReadFile("/proc/sys/net/ipv4/ip_forward")
-		if err != nil || strings.TrimSpace(string(data)) != "1" {
-			return diagnosticResult(check, "failed", map[string]any{"error": "IPv4 forwarding is disabled"}), nil
+		// The agent is deliberately isolated from the OpenVPN network
+		// namespace. Ask the OpenVPN container's fixed supervisor to inspect
+		// its own namespace; no command or arguments are supplied by the API.
+		result, err := s.requestOpenVPNNamespaceDiagnostic(ctx, check)
+		if err != nil {
+			return diagnosticResult(check, "failed", map[string]any{"error": err.Error()}), nil
 		}
-		if _, err := os.Stat("/dev/net/tun"); err != nil {
-			return diagnosticResult(check, "failed", map[string]any{"error": "/dev/net/tun is unavailable"}), nil
-		}
-		return diagnosticResult(check, "ok", map[string]any{"ip_forward": 1, "tun_device": true}), nil
+		return result, nil
 	case "nat_chain":
 		// The agent is deliberately isolated from the OpenVPN network
 		// namespace. Ask the OpenVPN container's fixed supervisor to inspect
@@ -645,6 +645,21 @@ func (s Server) runDiagnostic(ctx context.Context, check string) (any, error) {
 			return diagnosticResult(check, "failed", map[string]any{"invalid": invalid}), nil
 		}
 		return diagnosticResult(check, "ok", map[string]any{"ccd_files": count}), nil
+	case "openvpn_status":
+		// Read the management snapshot and return it in the standard
+		// diagnostic envelope so the frontend can display status/details/time.
+		client := openvpn.Client{Address: s.Config.OpenVPNManagement, Timeout: 3 * time.Second}
+		snapshot, err := client.Status(ctx)
+		if err != nil {
+			return diagnosticResult(check, "failed", map[string]any{"error": err.Error()}), nil
+		}
+		return diagnosticResult(check, "ok", map[string]any{
+			"online":      true,
+			"epoch":       snapshot.Epoch,
+			"version":     snapshot.Version,
+			"sessions":    len(snapshot.Sessions),
+			"captured_at": snapshot.CapturedAt,
+		}), nil
 	case "database_backup_status":
 		// This fixed check is intentionally read-only. The agent validates the
 		// mounted backup directory and reports only aggregate metadata; it never
@@ -684,10 +699,14 @@ func (s Server) requestOpenVPNNamespaceDiagnostic(ctx context.Context, check str
 		return nil, err
 	}
 	token := uuid.NewString()
-	request := filepath.Join(controlDir, natDiagnosticRequest)
-	response := filepath.Join(controlDir, natDiagnosticResponse)
+	request := filepath.Join(controlDir, namespaceDiagnosticRequest)
+	response := filepath.Join(controlDir, namespaceDiagnosticResponse)
 	_ = os.Remove(response)
-	if err := os.WriteFile(request, []byte(token+"\n"), 0600); err != nil {
+	// Write the check name on the first line so the OpenVPN container's
+	// supervisor knows which diagnostic to execute in its own namespace.
+	// The token on the second line is a unique id for correlating request/response.
+	content := check + "\n" + token + "\n"
+	if err := os.WriteFile(request, []byte(content), 0600); err != nil {
 		return nil, err
 	}
 	deadline := time.Now().Add(5 * time.Second)
