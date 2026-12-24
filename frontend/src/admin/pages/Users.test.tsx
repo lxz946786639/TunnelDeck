@@ -239,6 +239,17 @@ describe("Users admin protection", () => {
     expect(screen.getByRole("button", { name: "新建账号" })).toBeInTheDocument();
   });
 
+  it("opens the operations recycle bin from the header shortcut", () => {
+    render(
+      <RouterProvider>
+        <Users />
+      </RouterProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "回收站" }));
+    expect(window.location.hash).toBe("#/admin/ops?tab=trash");
+  });
+
   it("switches to the verification tab via URL and refreshes only the active tab", async () => {
     render(
       <RouterProvider>

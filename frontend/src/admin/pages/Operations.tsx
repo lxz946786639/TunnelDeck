@@ -14,6 +14,7 @@ import { useRouter } from "../../lib/router";
 import { useInventory } from "../Inventory";
 import { listLogs, runDiagnostic } from "../../api/admin";
 import Backups, { MaintenanceAction } from "./Maintenance";
+import { TrashPanel } from "./Trash";
 import type { ApiDiagnostic, ApiLogEntry } from "../../api/types";
 
 const diagnosticChecks: [string, string][] = [
@@ -32,6 +33,15 @@ const logSources = [
   ["openvpn", "OpenVPN"],
   ["audit", "审计日志"],
 ] as const;
+
+type OperationsTab = "服务健康" | "服务日志" | "操作任务" | "回收站" | "备份与恢复" | "只读诊断";
+
+function initialOperationsTab(path: string): OperationsTab {
+  const tab = new URLSearchParams(path.split("?")[1] ?? "").get("tab");
+  if (tab === "tasks") return "操作任务";
+  if (tab === "trash") return "回收站";
+  return "服务健康";
+}
 
 function Records({ tasks }: { tasks: boolean }) {
   const { ops, openOp } = useOps();
@@ -294,9 +304,7 @@ export default function Operations() {
   const { path } = useRouter();
   const { sample, stale } = useInventory();
   const { openOp } = useOps();
-  const [tab, set] = useState<"服务健康" | "服务日志" | "操作任务" | "备份与恢复" | "只读诊断">(
-    () => (new URLSearchParams(path.split("?")[1] ?? "").get("tab") === "tasks" ? "操作任务" : "服务健康"),
-  );
+  const [tab, set] = useState<OperationsTab>(() => initialOperationsTab(path));
   const [restart, show] = useState(false);
   const lock = changeLock(useOps().ops);
 
@@ -304,7 +312,7 @@ export default function Operations() {
     <>
       <PageHeader
         title="运维管理"
-        desc="后台任务、服务日志、只读诊断与备份恢复。"
+        desc="后台任务、服务日志、回收站、只读诊断与备份恢复。"
         meta={<span className="text-xs text-ink-2">{TZ_LABEL}</span>}
         actions={
           tab === "服务健康" ? (
@@ -334,7 +342,7 @@ export default function Operations() {
         <div className="overflow-x-auto">
           <Tabs
             className="min-w-max"
-            tabs={["服务健康", "服务日志", "操作任务", "备份与恢复", "只读诊断"].map((key) => ({
+            tabs={["服务健康", "服务日志", "操作任务", "回收站", "备份与恢复", "只读诊断"].map((key) => ({
               key,
               label: key,
             }))}
@@ -381,6 +389,8 @@ export default function Operations() {
               详细健康状态请使用下方“只读诊断”逐项检查；日志请在“服务日志”查看。
             </Banner>
           </>
+        ) : tab === "回收站" ? (
+          <TrashPanel />
         ) : tab === "只读诊断" ? (
           <Diagnostics />
         ) : tab === "备份与恢复" ? (

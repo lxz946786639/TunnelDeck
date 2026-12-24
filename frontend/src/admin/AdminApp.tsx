@@ -21,7 +21,6 @@ const Network = lazy(() => import("./pages/Network"));
 const ServiceConfig = lazy(() => import("./pages/ServiceConfig"));
 const Connections = lazy(() => import("./pages/Connections"));
 const Users = lazy(() => import("./pages/Users"));
-const Trash = lazy(() => import("./pages/Trash"));
 const CertificateAssets = lazy(() => import("./pages/CertificateAssets"));
 const DesignSystem = lazy(() => import("./pages/DesignSystem"));
 const System = lazy(() => import("./pages/System"));
@@ -55,8 +54,6 @@ export default function AdminApp({ path }: { path: string }) {
         <Dashboard />
       ) : item.path === "/admin/users" ? (
         <Users />
-      ) : item.path === "/admin/trash" ? (
-        <Trash />
       ) : item.path === "/admin/connections" ? (
         <Connections />
       ) : item.path === "/admin/certificates" ? (

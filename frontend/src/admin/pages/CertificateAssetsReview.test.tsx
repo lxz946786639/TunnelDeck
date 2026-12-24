@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import CertificateAssets from "./CertificateAssets";
+import { RouterProvider } from "../../lib/router";
 
 const mocks = vi.hoisted(() => ({
   certificates: [] as Array<Record<string, unknown>>,
@@ -110,6 +111,19 @@ async function openRejectModal() {
 }
 
 describe("admin certificate request review modal", () => {
+  it("opens the operations recycle bin from the header shortcut", () => {
+    window.location.hash = "#/admin/certificates";
+
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "回收站" }));
+    expect(window.location.hash).toBe("#/admin/ops?tab=trash");
+  });
+
   it("opens the reject modal with read-only request information", async () => {
     await openRejectModal();
     expect(screen.getByText("拒绝后证书将标记为「已拒绝签发」且不可使用；管理员可在证书列表对该证书重新签发。拒绝必须填写审批信息。")).toBeInTheDocument();
