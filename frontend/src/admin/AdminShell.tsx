@@ -1,4 +1,4 @@
-import { Popover, useLayer } from "../ds/overlay";
+import { Popover, useLayer, useToast } from "../ds/overlay";
 import { useState, useEffect, type ReactNode } from "react";
 import { Bell, Menu, X, ListChecks, Palette, Inbox } from "lucide-react";
 import { adminNav } from "./nav";
@@ -107,11 +107,7 @@ export default function AdminShell({ crumbs, children }: { crumbs: Crumb[]; chil
             <Palette className="size-3.5" />
             组件规范
           </Link>
-          <p className="text-[11px] leading-relaxed text-white/35">
-            TunnelDeck 管理控制台
-            <br />
-            生产环境 · 实时数据
-          </p>
+          <p className="text-[11px] leading-relaxed text-white/35">TunnelDeck 管理控制台</p>
         </div>
       </aside>
       <div className="lg:pl-[232px]">
@@ -174,14 +170,17 @@ function TaskButton() {
 function NotificationBell() {
   const { navigate } = useRouter();
   const { items, unreadCount, markRead, markAllRead } = useNotifications();
-  const { openOp } = useOps();
+  const { openRemoteOp } = useOps();
+  const toast = useToast();
   const [open, setOpen] = useState(false);
   const recent = items.slice(0, 8);
   const openNotification = async (item: (typeof items)[number]) => {
     setOpen(false);
-    if (!item.read_at) await markRead(item.key);
+    if (!item.read_at) await markRead(item.id);
     if (notificationKind(item.type) === "operation") {
-      openOp(item.key.split(":")[1] ?? "");
+      const id = item.key.split(":")[1] ?? "";
+      const ok = await openRemoteOp(id);
+      if (!ok) toast({ tone: "bad", title: "任务记录不存在", desc: "对应任务已不存在或已被清理" });
       return;
     }
     const target = notificationTarget(item);
@@ -221,7 +220,7 @@ function NotificationBell() {
             <div className="flex flex-col items-center gap-1.5 px-3 py-8 text-center">
               <Inbox className="size-5 text-ink-3" />
               <p className="text-sm text-ink-2">暂无通知</p>
-              <p className="text-xs text-ink-3">待审批申请、认证申请、未处理告警与需关注任务会显示在这里</p>
+              <p className="text-xs text-ink-3">待处理通知与已处理历史会显示在这里</p>
             </div>
           ) : (
             recent.map((item) => {
@@ -229,7 +228,7 @@ function NotificationBell() {
               const unread = !item.read_at;
               return (
                 <button
-                  key={item.key}
+                  key={item.id}
                   onClick={() => void openNotification(item)}
                   className="flex w-full items-start gap-2.5 rounded-md px-3 py-2 text-left hover:bg-subtle"
                 >

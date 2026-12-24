@@ -11,7 +11,8 @@ import { fmtDate, requestFailureMessage } from "../lib/format";
 import { usePortal, type PortalRequest } from "./store";
 import type { PortalCertificateAsset } from "./store";
 import { routeErrors } from "../state/policy";
-import { downloadMyCertificateAssetProfile } from "../api/portal";
+import { downloadMyCertificateAssetProfile, getPoolAvailable } from "../api/portal";
+import FixedIpSelect from "../components/FixedIpSelect";
 
 export function RenameDialog({ certificate, onClose }: { certificate: PortalCertificateAsset | null; onClose: () => void }) {
   const { renameCertificateAsset, certificates } = usePortal();
@@ -190,12 +191,15 @@ function RequestConfigFields({
   allowedRoutes,
   passwordMinLength,
   showRouteEditor = true,
+  currentFixedIp = "",
 }: {
   config: RequestConfigState;
   setConfig: (next: RequestConfigState) => void;
   allowedRoutes: string[];
   passwordMinLength: number;
   showRouteEditor?: boolean;
+  /** 重签等场景下证书当前占用的固定 IP：不在可选列表时也保留为选项。 */
+  currentFixedIp?: string;
 }) {
   return (
     <div className="space-y-4">
@@ -220,8 +224,13 @@ function RequestConfigFields({
             </Field>
           </>
         )}
-        <Field label="固定 VPN IP（可选）" hint="留空由地址池动态分配">
-          <Input value={config.fixedIp} onChange={(e) => setConfig({ ...config, fixedIp: e.target.value })} placeholder="10.8.0.6" />
+        <Field label="固定 VPN IP（可选）" hint="留空由地址池动态分配；仅可选择地址池内当前未被占用的 IP">
+          <FixedIpSelect
+            value={config.fixedIp}
+            onChange={(next) => setConfig({ ...config, fixedIp: next })}
+            loadAvailable={getPoolAvailable}
+            currentIp={currentFixedIp}
+          />
         </Field>
       </div>
       {showRouteEditor && (
@@ -565,7 +574,7 @@ export function ReissueDialog({ certificate, onClose }: { certificate: PortalCer
           <Banner tone="neutral">证书“{certificate.name}”当前证书状态：{certificate.certStatus === "expired" ? "已过期" : certificate.certStatus === "revoked" ? "已吊销，旧证书与凭据已失效" : certificate.certStatus === "disabled" ? "已停用，可申请重签" : "即将到期或不安全"}。重签将生成新证书，旧证书会被吊销。路由策略沿用证书现有配置，如需调整请联系管理员。</Banner>
           <Field label="证书名称" required hint="2–64 个字符，重签批准后生效"><Input value={name} maxLength={64} onChange={(e) => setName(e.target.value)} autoComplete="off" /></Field>
           <Field label="申请理由（可选）"><Textarea value={reason} maxLength={200} rows={2} onChange={(e) => setReason(e.target.value)} /></Field>
-          <RequestConfigFields config={config} setConfig={setConfig} allowedRoutes={[]} passwordMinLength={settings.password_min_length} showRouteEditor={false} />
+          <RequestConfigFields config={config} setConfig={setConfig} allowedRoutes={[]} passwordMinLength={settings.password_min_length} showRouteEditor={false} currentFixedIp={certificate.fixedIp ?? ""} />
         </div>
       )}
     </Modal>

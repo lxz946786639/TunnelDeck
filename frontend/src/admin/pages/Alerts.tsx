@@ -11,6 +11,7 @@ import { DataTable, FilterBar } from "../../ds/table";
 import { useOps } from "../../state/ops";
 import { fmtDateTime, fmtRelative, TZ_LABEL } from "../../lib/format";
 import type { ApiAlert } from "../../api/types";
+import { getAlert } from "../../api/admin";
 
 const stateLabels: Record<string, string> = {
   open: "待确认",
@@ -39,12 +40,40 @@ export default function Alerts() {
   const [id, show] = useState(initialId || "");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [linkedAlert, setLinkedAlert] = useState<ApiAlert | null>(null);
+  const [linkedMissing, setLinkedMissing] = useState(false);
 
   useEffect(() => {
     if (initialId) show(initialId);
   }, [initialId]);
 
-  const list = alerts.filter(
+  useEffect(() => {
+    if (!initialId) {
+      setLinkedAlert(null);
+      setLinkedMissing(false);
+      return;
+    }
+    let cancelled = false;
+    setLinkedMissing(false);
+    getAlert(initialId)
+      .then((result) => {
+        if (!cancelled) setLinkedAlert(result.alert);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setLinkedAlert(null);
+          setLinkedMissing(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialId]);
+
+  const sourceAlerts = linkedAlert && !alerts.some((item) => item.id === linkedAlert.id)
+    ? [linkedAlert, ...alerts]
+    : alerts;
+  const list = sourceAlerts.filter(
     (a) =>
       (!level || a.level === level) &&
       (!state || a.state === state) &&
@@ -52,7 +81,7 @@ export default function Alerts() {
         .toLowerCase()
         .includes(q.trim().toLowerCase()),
   );
-  const a = alerts.find((x) => x.id === id);
+  const a = sourceAlerts.find((x) => x.id === id);
   const cards = [
     { name: "待确认", key: "open", icon: BellRing },
     { name: "严重", key: "level", icon: ShieldAlert },
@@ -113,7 +142,7 @@ export default function Alerts() {
                 <strong className="mt-1 block text-2xl font-semibold text-ink">
                   {alertsLoading
                     ? "—"
-                    : alerts.filter((x) =>
+                    : sourceAlerts.filter((x) =>
                         key === "level" ? x.level === "critical" : x.state === key,
                       ).length}
                 </strong>
@@ -128,6 +157,11 @@ export default function Alerts() {
       {alertsError && (
         <Banner tone="bad" title="告警读取失败" className="mb-4">
           {alertsError} · <button className="underline" onClick={() => void refreshAlerts()}>重试</button>
+        </Banner>
+      )}
+      {linkedMissing && (
+        <Banner tone="warn" title="告警记录不存在" className="mb-4">
+          对应告警记录不存在或已被清理，仅保留通知历史。
         </Banner>
       )}
       <Card>

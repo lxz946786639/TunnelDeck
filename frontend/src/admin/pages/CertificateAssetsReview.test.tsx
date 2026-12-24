@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   getCertificateAssetRoutingPolicy: vi.fn(),
   getCertificateAssetIPAllocation: vi.fn(),
   getCertificateVpnCredential: vi.fn(),
+  getPoolAvailable: vi.fn(),
   openOp: vi.fn(),
   upsertOperation: vi.fn(),
   setCenterOpen: vi.fn(),
@@ -66,6 +67,7 @@ vi.mock("../../api/admin", () => ({
   getCertificateAssetRoutingPolicy: mocks.getCertificateAssetRoutingPolicy,
   getCertificateAssetIPAllocation: mocks.getCertificateAssetIPAllocation,
   getCertificateVpnCredential: mocks.getCertificateVpnCredential,
+  getPoolAvailable: mocks.getPoolAvailable,
   getCertificateAssetTimeline: vi.fn(() => Promise.resolve({
     certificate: { id: "c-1", name: "n", platform: "Windows", state: "active", created_at: "2026-01-01T00:00:00Z" },
     requests: [],
@@ -99,6 +101,11 @@ beforeEach(() => {
   mocks.getCertificateAssetRoutingPolicy.mockResolvedValue({ active_policy: null, revisions: [] });
   mocks.getCertificateAssetIPAllocation.mockResolvedValue({ allocated: false });
   mocks.getCertificateVpnCredential.mockResolvedValue({ credential: { exists: false } });
+  mocks.getPoolAvailable.mockResolvedValue({
+    pool: { name: "default", cidr: "10.8.0.0/24", server_address: "10.8.0.1" },
+    available: ["10.8.0.2", "10.8.0.3"],
+    next: "10.8.0.2",
+  });
 });
 
 async function openRejectModal() {

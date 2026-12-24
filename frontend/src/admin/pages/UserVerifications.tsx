@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, ClipboardCheck, ShieldCheck, X } from "lucide-react";
 import { Button, Card, DescList, Field, SearchInput, Textarea } from "../../ds/primitives";
 import { DataTable, FilterBar } from "../../ds/table";
@@ -41,7 +41,7 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
   const { path } = useRouter();
   const { refresh: refreshInventory } = useInventory();
   const linkedRequest = new URLSearchParams(path.split("?")[1] ?? "").get("request") ?? "";
-  const [status, setStatus] = useState<StatusFilter>("pending");
+  const [status, setStatus] = useState<StatusFilter>(linkedRequest ? "" : "pending");
   const [username, setUsername] = useState("");
   const [realName, setRealName] = useState("");
   const [debouncedUsername, setDebouncedUsername] = useState("");
@@ -54,8 +54,12 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
   const [decision, setDecision] = useState<ReviewDecision>("");
   const [reviewNote, setReviewNote] = useState("");
   const [reviewError, setReviewError] = useState("");
+  const [linkedMissing, setLinkedMissing] = useState(false);
   const [busy, setBusy] = useState(false);
   const handledLinkedRequest = useRef("");
+  useEffect(() => {
+    if (linkedRequest) setStatus("");
+  }, [linkedRequest]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -70,15 +74,16 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
     setLoading(true);
     setError("");
     listVerificationRequests(
-      { state: status, username: debouncedUsername, real_name: debouncedRealName },
+      { state: linkedRequest && handledLinkedRequest.current !== linkedRequest ? "" : status, username: debouncedUsername, real_name: debouncedRealName },
       controller.signal,
     )
       .then((result) => {
         setItems(result.items);
         if (linkedRequest && handledLinkedRequest.current !== linkedRequest) {
-          const match = result.items.find((item) => item.id === linkedRequest && item.state === "pending");
-          if (match) {
-            handledLinkedRequest.current = linkedRequest;
+          const match = result.items.find((item) => item.id === linkedRequest);
+          handledLinkedRequest.current = linkedRequest;
+          setLinkedMissing(!match);
+          if (match && match.state === "pending") {
             setReviewTarget(match);
             setDecision("");
             setReviewNote("");
@@ -145,10 +150,16 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
     }
   };
 
+  const displayItems = useMemo(() => {
+    if (!linkedRequest) return items;
+    return [...items].sort((a, b) => Number(b.id === linkedRequest) - Number(a.id === linkedRequest));
+  }, [items, linkedRequest]);
+
   return (
     <>
       <Card>
         {error && <div className="p-4 pb-0"><Banner tone="bad">{error}</Banner></div>}
+        {linkedMissing && <div className="p-4 pb-0"><Banner tone="warn">对应认证申请记录不存在或已被清理，仅保留通知历史。</Banner></div>}
         <div className="p-4">
           <FilterBar>
             <SearchInput className="w-44" placeholder="用户名" value={username} onChange={setUsername} />
@@ -179,8 +190,9 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
             </Button>
           </FilterBar>
           <DataTable
-            rows={items}
+            rows={displayItems}
             rowKey={(row) => row.id}
+            rowClassName={(row) => row.id === linkedRequest ? "bg-brand-soft/40" : undefined}
             state={loading ? "loading" : "ready"}
             pageSize={10}
             empty={<EmptyState title="暂无认证申请" desc="用户提交实名认证申请后会显示在这里" />}

@@ -69,6 +69,7 @@ type SettingsFormState = {
   audit_retention_days: string;
   connection_retention_days: string;
   backup_retention_days: string;
+  notification_retention_days: string;
   rpo_target: string;
   rto_target: string;
 };
@@ -90,6 +91,7 @@ function formFrom(s: ApiSystemSettings): SettingsFormState {
     audit_retention_days: int(s.audit_retention_days),
     connection_retention_days: int(s.connection_retention_days),
     backup_retention_days: int(s.backup_retention_days),
+    notification_retention_days: int(s.notification_retention_days),
     rpo_target: s.rpo_target,
     rto_target: s.rto_target,
   };
@@ -110,6 +112,7 @@ function editableKey(s: ApiSystemSettings): string {
     audit_retention_days: s.audit_retention_days,
     connection_retention_days: s.connection_retention_days,
     backup_retention_days: s.backup_retention_days,
+    notification_retention_days: s.notification_retention_days,
     rpo_target: s.rpo_target,
     rto_target: s.rto_target,
   });
@@ -131,6 +134,7 @@ function formToSettings(form: SettingsFormState): ApiSystemSettings {
     audit_retention_days: Number(form.audit_retention_days),
     connection_retention_days: Number(form.connection_retention_days),
     backup_retention_days: Number(form.backup_retention_days),
+    notification_retention_days: Number(form.notification_retention_days),
     rpo_target: form.rpo_target.trim(),
     rto_target: form.rto_target.trim(),
     updated_at: "",
@@ -162,6 +166,7 @@ function validateForm(form: SettingsFormState): string {
     ["audit_retention_days", "审计记录保留期限"],
     ["connection_retention_days", "连接记录保留期限"],
     ["backup_retention_days", "备份保留期限"],
+    ["notification_retention_days", "通知保留期限"],
   ] as const) {
     const value = num(form[key]);
     if ((value !== 0 && !Number.isInteger(value)) || (value !== 0 && (value < 1 || value > 3650)))
@@ -298,6 +303,8 @@ function Policies() {
               </Field>
               <Field label="备份保留期限（天）" hint="0 禁用；1–3650；到期自动删除归档与记录">
                 <Input inputMode="numeric" value={form.backup_retention_days} onChange={(e) => set({ backup_retention_days: e.target.value })} />
+              </Field>              <Field label="通知保留期限（天）" hint="0 禁用；1–3650；仅自动删除已处理通知，待处理通知始终保留">
+                <Input inputMode="numeric" value={form.notification_retention_days} onChange={(e) => set({ notification_retention_days: e.target.value })} />
               </Field>
             </div>
           </Card>
@@ -538,7 +545,7 @@ export default function System() {
   const [tab, choose] = useState<"全局策略" | "操作审计" | "客户端安装包">(request ? "操作审计" : "全局策略");
   return (
     <>
-      <PageHeader title="系统管理" meta={<Tag tone="neutral">真实数据</Tag>} />
+      <PageHeader title="系统管理" />
       <div className="mb-5 overflow-auto">
         <Tabs
           className="min-w-max"

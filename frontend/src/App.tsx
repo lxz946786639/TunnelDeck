@@ -35,7 +35,6 @@ function Routes() {
   }, [path]);
 
   useEffect(() => {
-    document.title = PRODUCT_TITLE;
     document.documentElement.lang = "zh-CN";
   }, []);
 
@@ -73,6 +72,18 @@ function SessionLoading() {
 
 function SessionRoutes() {
   const { session, status, bootstrapError, retrySession } = useSession();
+
+  useEffect(() => {
+    if (status === "loading") {
+      document.title = PRODUCT_TITLE;
+    } else if (!session) {
+      document.title = "TunnelDeck · 您的VPN专业管家";
+    } else if (session.role === "admin") {
+      document.title = "TunnelDeck · OpenVPN 管理控制台";
+    } else {
+      document.title = "TunnelDeck · VPN 服务门户";
+    }
+  }, [status, session]);
   if (status === "loading") return <SessionLoading />;
   if (status === "unavailable") {
     return (
