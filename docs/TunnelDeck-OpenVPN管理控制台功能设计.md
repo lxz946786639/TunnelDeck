@@ -92,7 +92,7 @@ TunnelDeck 本地账号与 OpenVPN 客户端证书是两套凭据。客户端 CN
 | 服务配置 | 结构化参数、模板、配置版本/差异、预检、应用、回滚与重载/重启 |
 | 告警中心 | 告警等级、规则启停、历史、确认人/时间、解决说明和状态；侧栏 badge 仅统计未处理告警 |
 | 运维管理 | 服务和代理健康、受限日志、操作任务、回收站、备份/校验/恢复、预定义诊断 |
-| 通知中心 | 聚合待审批签发申请、未处理告警及需人工关注任务；支持按类型筛选、单条已读、全部已读，点击通知进入对应业务页面 |
+| 通知中心 | 聚合待审批签发申请、实名认证申请、未处理告警及需人工关注任务；保留已处理历史，支持类型/状态筛选、分页、单条/全部已读、单条删除与清理已处理；到期历史按通知保留期自动清理 |
 | 系统管理 | 管理账号角色、账号操作、全局策略（可编辑并即时生效）、客户端接入地址、客户端安装包与外部链接、操作审计 |
 
 用户界面为独立「我的 VPN」门户：个人 VPN 状态、证书和本人连接历史、流量、证书有效期、证书改名、有效配置下载、经管理员发布的客户端安装包/外部链接、增加证书/重签申请、教程与 FAQ。普通用户看不到其他人的资料、管理菜单、服务日志、策略与运维操作。管理员在系统管理中维护安装包版本、平台、SHA-256 校验摘要和发布状态；上传文件保存在受限应用数据卷，外部链接要求 HTTPS，上传/改链/发布均写审计，未发布内容用户不可见。
@@ -121,7 +121,7 @@ TunnelDeck 本地账号与 OpenVPN 客户端证书是两套凭据。客户端 CN
 | 配置下载/客户端安装包 | 受审计下载任一有效证书配置；上传安装包、管理外部链接及发布状态 | 仅本人有效证书配置及已发布客户端来源 | 否 |
 | 服务、网络、NAT、日志、重启、备份 | 管理操作并审计 | 否 | 否 |
 | 告警、任务、审计 | 管理查询和处理 | 本人申请状态 | 否 |
-| 通知中心 | 查看和处理管理员聚合通知（申请/告警/任务） | 否 | 否 |
+| 通知中心 | 查看和处理管理员聚合通知（申请/认证/告警/任务），保留并删除历史 | 否 | 否 |
 
 用户自助新增证书或重签只创建申请。申请表包含密码方式、有效期、可选固定 VPN IP、访问网段、路由模式和 DNS；管理员审核可修改除密码配置外的全部字段，通过后运行同一签发任务。禁止普通用户调用签发、续期、吊销、IP、NAT、服务配置等管理 API。敏感管理员操作必须校验当前权限、记录审计、返回可追踪任务；服务控制和网络变更做影响预览与二次确认。
 
@@ -146,7 +146,8 @@ graph LR
   C --> VC[certificate_vpn_credentials]
   U --> OP[operations]
   OP --> OS[operation_steps]
-  U --> NR[notification_reads]
+  U --> NUS[notification_user_states]
+  NUS --> N[notifications]
   U --> AUD[audit_events]
   U -.->|soft delete| TR[trash views]
   C -.->|soft delete| TR
@@ -186,7 +187,8 @@ graph LR
 | `alert_rules` | 唯一 code、启用状态、阈值/窗口、级别、对象范围、规则版本、更新时间/操作者 | 首期规则限于预定义类型；阈值按字段约束，不能配置任意表达式 |
 | `alerts` | rule_id FK、级别快照、指纹、首次/最近时间、计数、ack/resolve 人员和时间 | 同一故障指纹合并，保留历史与处理痕迹 |
 | `audit_events` | 操作者、动作、目标、request_id、来源、结果、脱敏摘要、时间 | 管理操作追加写；按策略归档/保留 |
-| `notification_reads` | user_id + notification_key 主键、read_at | 按用户记录已读通知；通知内容实时从 `certificate_requests` / `alerts` / `operations` 派生，不存通知事件副本 |
+| `notifications` | notification_key 唯一、type、source_id、title、summary、severity、state、target_id、created_at、activity_at、resolved_at、updated_at | 全局业务事件快照；由 `certificate_requests` / `user_verification_requests` / `alerts` / `operations` 触发器维护，不依赖源数据外键；`resolved_at` 为空表示待处理，非空表示已处理历史 |
+| `notification_user_states` | user_id + notification_id 主键、read_at、deleted_at | 按管理员保存已读与软删除状态；单条/批量删除只影响当前管理员，自动清理删除通知时级联删除这些状态 |
 | `backup_records` | 组件、生成/校验/恢复时间、文件摘要、加密状态、结果、操作者 | 不存备份密钥；只记录受限文件引用和校验元数据 |
 
 外键默认禁止级联物理删除用户/证书/证书历史；`019_recycle_bin.sql` 增加用户软删除与恢复字段、证书 `purged_at`，并为未完成永久删除的已删除对象建立部分索引。索引覆盖 username/state、证书 owner/state（`user_id IS NULL` 单独支持独立证书筛选）、证书版本/有效期/state、路由策略创建时间/摘要、池 subnet、活动 IP、会话证书与时间、活动告警、未完成任务和审计时间。日期/状态字段及策略模式加 CHECK 约束；跨文件生效状态以 operation 和代理读回为准。迁移脚本可重复检测版本，不自动吞掉异常。数据库权限按应用专用账号最小化。`TUNNELDECK_VPN_CREDENTIAL_SECRET` 用于初始密码、申请密码和一次性展示密文的 AES-GCM 加密，未配置时 API 启动失败。
@@ -319,14 +321,16 @@ Easy-RSA 是命令行 PKI 工具，不提供管理台所需的事务和跨文件
 
 ### 10.2 通知中心
 
-管理员顶部铃铛和独立通知页聚合三类需要关注的业务状态，不额外建立通知事件表：
+通知中心由全局事件快照 `notifications` 与按管理员状态 `notification_user_states` 组成，已读和管理员删除都不会删除业务快照：
 
-- **待审批签发申请：**`certificate_requests.state = 'pending'`，key 为 `certificate_request:<id>`，点击跳转 `/admin/certificates?request=<id>` 并打开审批抽屉。
-- **未处理告警：**`alerts.state IN ('open', 'reopened')`，key 为 `alert:<id>`，点击跳转 `/admin/alerts?id=<id>` 查看告警详情。
-- **需人工关注任务：**`operations.state IN ('failed', 'partially_failed', 'manual_recovery_required', 'rolled_back', 'rollback_running')`，key 为 `operation:<id>`，点击打开任务中心对应任务的 Drawer。
+- **签发申请：**`certificate_request:<id>`；提交时生成待处理通知，通过/拒绝/失败后更新为已处理历史并保留。待审批申请点击进入 `/admin/certificates?request=<id>` 并打开审批抽屉；已处理申请切换到申请列表并定位记录，记录不存在时提示。
+- **实名认证申请：**`user_verification:<id>`；提交时生成，审批完成保留历史；点击进入 `/admin/users?tab=verifications&request=<id>`，待审批直接打开审批，已处理定位记录。
+- **告警：**`alert:<id>`；首次产生生成快照，确认/处理中仍为待处理，解决后保留为已处理历史；点击打开 `/admin/alerts?id=<id>`，已不存在时提示。
+- **任务：**`operation:<id>`；仅进入 `failed / partially_failed / manual_recovery_required / rolled_back / rollback_running` 时生成，后续成功/取消保留为已处理；点击通过详情接口打开任务 Drawer，不存在时提示。已处理项重新进入待处理会清除已读/删除状态并重新显示为未读。
 
-通知按 `created_at` 倒序，列表和未读数实时由业务表派生；已读状态由 `notification_reads(user_id, notification_key)` 按用户记录。铃铛 badge 展示三类未读总数；侧栏“告警中心”badge 保持只统计未处理告警。通知中心页按全部/申请/告警/任务筛选，支持单条已读和全部已读；前端 60 秒轮询刷新。普通用户不访问通知中心。
+触发器与业务状态更新保持同一事务，保证后台任务、自动解决告警和超时失败等路径一致。通知中心采用扁平布局：唯一一组分类 Tabs（全部/签发申请/认证申请/告警/任务）+ 工具栏（状态下拉、已读/清理操作、刷新和未读数）+ 紧凑对齐列表（类型、内容、状态、时间、操作）+ 页码与每页条数分页；列表按 `activity_at` 倒序，窄屏隐藏类型/状态独立列并在内容区合并展示。铃铛优先展示待处理及未读项；已读按管理员隔离，铃铛 badge 统计全部未删除且未读的通知；侧栏告警 badge 仍只统计未解决告警。
 
+待处理通知不可删除；已处理通知支持当前管理员单条删除和“清理已处理”，不影响原始业务数据或其他管理员。全局策略 `notification_retention_days` 默认 30 天、0 禁用；`RetentionWorker` 每小时删除 `resolved_at` 超过保留期的通知并级联状态，待处理通知始终保留。SSE 推送快照变化，60 秒轮询作为降级。普通用户不访问通知中心。
 ### 10.3 日志、操作任务、备份与诊断
 
 - **日志：**管理员按服务、级别、时间和文本筛选 OpenVPN 与代理近期日志；代理通过受限日志缓存/只读路径读取，限制查询范围、分页和行数。日志中脱敏私钥、密码、完整配置、session cookie、密钥材料；普通用户不能查看服务日志。OpenVPN management log cache 可读取的容量和权限须在版本上验证；长留存由宿主现有日志轮转/明确的只读日志卷解决。管理 API 不访问 Docker socket。
@@ -357,7 +361,7 @@ API 使用 `/api/v1`、JSON、统一分页/错误格式、request ID、服务端
 | IP/地址池 | `GET /network/pool`、`GET/PUT /certificates/{id}/ip-allocation` | 管理员；固定 IP 与稳定证书绑定，返回预览/operation；独立证书同样适用 |
 | NAT/服务配置 | `GET /network/nat`、`POST /network/nat/{action}`（校验/应用）、`GET /server/config/revisions`、`POST /server/config/{action}`（校验/应用/回滚） | 管理员；字段白名单、版本并发校验 |
 | 健康/告警/运维 | `GET /health`、`GET/PATCH /alerts`、`GET /logs`、`GET /operations/{id}`、`POST /server/restart` | 详细信息/运维仅管理员；重启返回任务 ID |
-| 通知中心 | `GET /notifications?limit=50`、`POST /notifications/read`（`{"key":"..."}` 或 `{"all":true}`） | 仅管理员；通知派生自申请/告警/任务，已读按用户存储；未读数为三类通知之和 |
+| 通知中心 | `GET /notifications?type=&status=&limit=&offset=`、`POST /notifications/read`（`{"id":"..."}` 或 `{"all":true}`）、`DELETE /notifications/{id}`、`DELETE /notifications/resolved` | 仅管理员；返回快照项、未读总数、筛选总数与按类型统计；已处理可删除，待处理删除返回 409；已读/删除按管理员隔离 |
 | 备份/诊断/审计 | `POST /backups`、`GET /backups/{id}/download`、`POST /backups/{id}/{action}`（校验/恢复）、`POST /backups/restore-upload`、`POST /diagnostics/{fixed-check}`、`GET /audit-events` | 管理员；下载加密归档，恢复强确认，诊断只能选预定义代码 |
 | 全局策略 | `GET/PUT /system/settings`；`GET /me/system-settings`（仅返回 `password_min_length`） | 完整策略读写仅管理员；严格 JSON 入参，保存写 `system.settings_updated` 审计（含 old→new diff）；门户接口供普通用户密码输入校验 |
 
@@ -383,12 +387,13 @@ API 不提供任意命令、任意 OpenVPN 指令或任意文件 API。代理 RP
 | 审计记录保留期限 | `audit_retention_days` | 0=禁用或 1–3650 天，默认 180 | `RetentionWorker` 删除过期 `audit_events` |
 | 连接记录保留期限 | `connection_retention_days` | 0=禁用或 1–3650 天，默认 90 | `RetentionWorker` 删除过期 `vpn_sessions`（级联 `connection_events`、`traffic_samples`） |
 | 备份保留期限 | `backup_retention_days` | 0=禁用或 1–3650 天，默认 30 | `RetentionWorker` 删除超期且非 `running` 的 `backup_records` 及 `BackupPath/<id>/` 归档目录 |
+| 通知保留期限 | `notification_retention_days` | 0=禁用或 1–3650 天，默认 30 | `RetentionWorker` 删除 `resolved_at` 超过期限的已处理通知及管理员状态；待处理通知不自动删除 |
 | RPO 目标说明 | `rpo_target` | 文本，最长 120 字符，默认空 | 仅保存与展示，不参与执行逻辑 |
 | RTO 目标说明 | `rto_target` | 文本，最长 120 字符，默认空 | 仅保存与展示，不参与执行逻辑 |
 
 服务端 `validate()` 与迁移 CHECK 约束双重校验；PUT 使用严格 JSON 解码拒绝未知字段，保存成功写审计 `system.settings_updated`（含 old→new diff）并返回最新设置。会话/登录参数不再由 `TUNNELDECK_SESSION_*` / `TUNNELDECK_LOGIN_*` 环境变量提供，数据库为唯一来源（`LoginWindow` 保持不动）。
 
-`RetentionWorker` 与 Collector、Alerter、ExpiryWorker 同进程启动，默认每小时执行一次，按上述三项保留期清理过期数据及备份归档，每类删除数量写入 `system.retention_cleanup` 审计；值为 0 时禁用该类清理。备份清理会实际删除超期归档文件。
+`RetentionWorker` 与 Collector、Alerter、ExpiryWorker 同进程启动，默认每小时执行一次，按上述四类保留期清理过期数据、备份归档及已处理通知历史，每类删除数量写入 `system.retention_cleanup` 审计；值为 0 时禁用该类清理。备份清理会实际删除超期归档文件。
 
 ## 12. 关键业务流程
 
@@ -507,7 +512,7 @@ API 不提供任意命令、任意 OpenVPN 指令或任意文件 API。代理 RP
 - **证书 VPN 密码：**管理员查看未修改初始密码并写审计；管理员手动设置或自动生成新密码后旧密文清空、状态为 `changed`；用户使用当前密码、新密码和确认密码修改本人证书密码；修改或重置后 VPN 认证立即使用新密码；所有有效证书缺少可用凭据时拒绝连接；吊销、证书停用、账号到期自动禁用凭据。
 - **证书下载：**管理员和用户按归属下载当前有效证书；无权证书、已吊销证书、`config_ready=false`、凭据未就绪或策略/CCD 未应用时拒绝下载；下载响应 `no-store`，审计不含证书内容或密码。
 - **续期与轮换：**未过期证书按 `max(旧到期时间, 当前时间) + 续期天数` 累加；已过期证书从当前时间恢复为未来有效；回读真实 `not_after` 写库；续期保留 CN、私钥、密码、固定 IP 和当前路由策略版本；密钥轮换生成新 CN 和私钥，复用当前路由策略版本，默认沿用密码，明确重置时才替换。
-- **通知中心：**证书管理页初次进入即显示正确待审批数量；申请深链打开审批抽屉；通知中心聚合三类状态、未读数与单条/全部已读一致；已读状态按用户隔离；不同业务状态变化后通知列表和 badge 能按派生规则更新。
+- **通知中心：**待审批/已处理申请、认证、告警、任务均形成快照并保留历史；已读与已处理独立，按管理员隔离；单条/全部已读、单条删除、清理已处理符合限制；原业务记录被处理后仍可查看历史，源记录不存在时给出提示；重新进入待处理会恢复未读；保留期只清理超期已处理通知，待处理通知始终保留。
 - **PKI：**在 Easy-RSA 3.2.5 专用副本验证无用户独立证书签发、签发时带策略版本、续期保留密钥、密钥轮换使用新密钥、部分步骤失败、重复请求、CRL 签名/时间/吊销 serial 核对、备份恢复及下载封禁。真实生产 CA 不作为测试环境。
 - **IP/CCD：**并行申请同一地址只有一方成功；越界/保留/冲突拒绝；固定 IP 与有效路由/DNS策略原子写入同一目标 CN，回读失败后 IP、策略版本和文件恢复一致；修改一个证书的策略不影响其他 CN；现有 CCD 只读盘点结果不会被误导入为有效分配。
 - **路由策略：**列表和详情显示“路由策略”；查看抽屉展示当前生效版本、模式、网段、DNS、DHCP 兼容、来源和生效时间以及版本历史；修改默认加载当前策略，预检通过后创建不可变版本；既有连接标记为待重连，不伪报即时生效。已有当前策略版本的证书在签发向导第 2 步只读复用该版本，同时提交策略正文时仍以版本内容为准；无版本证书首次签发可配置策略并冻结为首个版本；`failed` / `manual_recovery_required` 版本禁止复用，`pending` 可复用。
