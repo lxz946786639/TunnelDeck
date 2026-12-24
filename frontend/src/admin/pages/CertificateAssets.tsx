@@ -134,6 +134,7 @@ export default function CertificateAssets() {
   const { users, certificates, refresh } = useInventory();
   const { defaults, serverRoutes } = useConfig();
   const settings = useSystemSettings();
+  const { navigate } = useRouter();
   const { openOp, upsertOperation, setCenterOpen } = useOps();
   const [tab, setTab] = useState<"certificates" | "requests">("certificates");
   const [q, setQ] = useState("");
@@ -642,6 +643,9 @@ export default function CertificateAssets() {
           <>
             <Button icon={<RefreshCcw size={15} />} onClick={() => void refresh()}>
               刷新
+            </Button>
+            <Button icon={<Trash2 size={15} />} onClick={() => navigate("/admin/ops?tab=trash")}>
+              回收站
             </Button>
             <Button variant="primary" icon={<Plus size={15} />} onClick={() => setIssue({ kind: "standalone" })}>
               新建并签发证书

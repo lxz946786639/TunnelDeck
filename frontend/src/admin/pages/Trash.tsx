@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { RotateCcw, Trash2 } from "lucide-react";
 import { Banner, EmptyState } from "../../ds/feedback";
-import { Button, Card, PageHeader } from "../../ds/primitives";
+import { Button, Card } from "../../ds/primitives";
 import { DataTable } from "../../ds/table";
 import { Tag } from "../../ds/status";
 import { ConfirmDialog } from "../../ds/overlay";
@@ -9,7 +9,7 @@ import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import { listTrash, purgeTrash, restoreTrash } from "../../api/admin";
 import type { ApiTrashItem } from "../../api/types";
 
-export default function Trash() {
+export function TrashPanel() {
   const [items, setItems] = useState<ApiTrashItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -51,7 +51,6 @@ export default function Trash() {
   const displayName = (item: ApiTrashItem) => item.type === "user" ? (item.username || item.name) : item.name;
 
   return <>
-    <PageHeader title="回收站" desc="用户和证书删除后暂存于此；恢复证书后需重新签发证书。永久删除会清除业务资料并保留匿名化证书历史。" />
     {error && <Banner tone="bad" className="mb-4">{error}</Banner>}
     <Card>
       <DataTable

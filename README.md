@@ -11,6 +11,7 @@ TunnelDeck 使用 Go API、PostgreSQL、低权限 PKI Agent、OpenVPN 和 React/
 | API 与认证 | `/api/v1`、一次性图片验证码、会话/CSRF、角色授权、用户注册/实名认证与通知联动、临时账号到期提醒/续期、审计和统一任务 API |
 | 证书业务 | 以稳定证书资产和不可变签发版本为模型；支持申请审批、签发、续期、轮换、吊销、凭据、路由策略、固定 IP 和配置下载 |
 | 操作任务 | PostgreSQL operation 队列、幂等键、步骤结果和后台 worker；外部 PKI/CRL/CCD 操作失败时保留任务状态供重试或人工恢复 |
+| 回收站 | 用户和证书删除后的暂存、恢复与永久删除；管理端位于运维管理页内，用户管理和证书管理提供快捷入口 |
 | Agent | UID/GID 999 的低权限服务，通过 Unix socket 接受固定 RPC；负责 Easy-RSA 与受限文件操作，不接受任意 shell 命令 |
 | OpenVPN | 独立容器；OpenVPN 运行时降权为 `nobody:nogroup`，启动入口把 server key 的组设为 `nogroup` 并限制为 `0640` |
 | 前端 | `frontend/` React 19 + TypeScript + Vite；管理员、门户和系统管理页通过 `/api/v1` 工作 |

@@ -15,4 +15,9 @@ describe("merged user verification navigation", () => {
     );
     expect(legacyAdminRedirect("/admin/users")).toBeNull();
   });
+
+  it("removes the standalone trash navigation without a legacy redirect", () => {
+    expect(adminNav.some((item) => item.path === "/admin/trash")).toBe(false);
+    expect(legacyAdminRedirect("/admin/trash")).toBeNull();
+  });
 });

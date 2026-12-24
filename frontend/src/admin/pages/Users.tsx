@@ -307,6 +307,9 @@ export default function Users() {
             <Button icon={<RefreshCcw size={15} />} onClick={refreshCurrent}>
               刷新
             </Button>
+            <Button icon={<Trash2 size={15} />} onClick={() => navigate("/admin/ops?tab=trash")}>
+              回收站
+            </Button>
             <Button icon={<FileUp size={15} />} onClick={() => setImportOpen(true)}>
               CSV 导入
             </Button>
