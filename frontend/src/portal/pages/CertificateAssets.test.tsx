@@ -36,6 +36,11 @@ vi.mock("../../state/systemSettings", () => ({
 vi.mock("../../api/portal", () => ({
   myCertificateVpnCredential: vi.fn(() => Promise.resolve({ credential: { exists: false } })),
   deleteMyCertificateAsset: vi.fn(),
+  getPoolAvailable: vi.fn(() => Promise.resolve({
+    pool: { name: "default", cidr: "10.8.0.0/24", server_address: "10.8.0.1" },
+    available: ["10.8.0.2", "10.8.0.3"],
+    next: "10.8.0.2",
+  })),
 }));
 
 const base = {

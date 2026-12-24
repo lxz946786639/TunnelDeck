@@ -20,6 +20,7 @@ export const SYSTEM_SETTINGS_DEFAULTS: ApiSystemSettings = {
   audit_retention_days: 180,
   connection_retention_days: 90,
   backup_retention_days: 30,
+  notification_retention_days: 30,
   rpo_target: "",
   rto_target: "",
   updated_at: "",

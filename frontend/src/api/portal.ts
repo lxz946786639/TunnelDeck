@@ -11,10 +11,13 @@ import type {
   ApiOperation,
   ApiCertificateTimeline,
   ApiUserVerificationRequest,
+  ApiPoolAvailable,
 } from "./types";
 
 export const myCertificateAssets = (signal?: AbortSignal) =>
   apiFetch<{ items: ApiCertificateAsset[]; next_cursor?: string }>("/me/certificates", { signal });
+/** 地址池当前可分配的固定 IP 列表（与管理员端同一计算口径）。 */
+export const getPoolAvailable = () => apiFetch<ApiPoolAvailable>("/me/pool/available");
 export const mySessions = (signal?: AbortSignal) =>
   apiFetch<{ items: ApiSession[]; next_cursor?: string }>("/me/sessions", { signal });
 

@@ -183,15 +183,34 @@ export type ApiAlert = {
 }
 
 export type ApiNotification = {
+  id: string
   key: string
   type: "certificate_request" | "user_verification" | "alert" | "operation"
   title: string
   summary: string
   severity: string
   state: string
+  status: "active" | "resolved"
   target_id?: string
   created_at: string
+  activity_at: string
+  resolved_at?: string
   read_at?: string
+}
+
+export type ApiNotificationCounts = {
+  all: number
+  certificate_request: number
+  user_verification: number
+  alert: number
+  operation: number
+}
+
+export type ApiNotificationPage = {
+  items: ApiNotification[]
+  unread_count: number
+  total: number
+  counts: ApiNotificationCounts
 }
 
 export type ApiBackupRecord = {
@@ -256,10 +275,23 @@ export type ApiPoolUsage = {
   pool_id: string
   name: string
   cidr: string
+  server_address?: string
   total: number
+  /** 固定 IP 分配记录数（ip_allocations，reserved/active）。 */
+  fixed_used: number
+  /** 当前在线会话占用的动态 IP 数（与固定分配合并去重后）。 */
+  dynamic_used: number
   used: number
   available: number
   usage_ratio: number
+}
+
+/** 地址池当前可分配的固定 IP 列表（已排除服务器地址、保留地址、已分配与在线占用）。 */
+export type ApiPoolAvailable = {
+  pool: { name: string; cidr: string; server_address?: string }
+  available: string[]
+  /** 首个可分配 IP，适合作为默认建议值。 */
+  next?: string | null
 }
 
 export type ApiPolicyRevision = {

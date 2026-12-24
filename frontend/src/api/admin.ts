@@ -7,6 +7,7 @@ import type {
   ApiVpnCredential,
   ApiTrashItem,
   ApiCertificateTimeline,
+  ApiNotificationPage,
 } from "./types";
 import type { ApiOperation } from "./types";
 export type { ApiOperation } from "./types";
@@ -200,11 +201,11 @@ import type {
   ApiTrafficPoint,
   ApiTrafficRank,
   ApiAlert,
-  ApiNotification,
   ApiBackupRecord,
   ApiNetworkDefaults,
   ApiHostProbeResult,
   ApiPoolUsage,
+  ApiPoolAvailable,
   ApiPolicyRevision,
   ApiClientPackage,
   ApiDiagnostic,
@@ -217,18 +218,38 @@ export const listSessionHistory = () =>
   apiFetch<{ items: ApiSession[]; next_cursor?: string }>("/sessions");
 export const trafficSummary = (window = "day") =>
   apiFetch<{ summary: ApiTrafficSummary }>("/traffic/summary?window=" + window);
-export const listAlerts = (state = "", signal?: AbortSignal) =>
+export const getAlert = (id: string) =>
+  apiFetch<{ alert: ApiAlert }>("/alerts/" + id);export const listAlerts = (state = "", signal?: AbortSignal) =>
   apiFetch<{ items: ApiAlert[]; next_cursor?: string }>(
     "/alerts" + (state ? "?state=" + state : ""),
     { signal },
   );
-export const listNotifications = (signal?: AbortSignal) =>
-  apiFetch<{ items: ApiNotification[]; unread_count: number }>("/notifications", { signal });
-export const markNotificationsRead = (key?: string) =>
+export type NotificationQuery = {
+  type?: "all" | "certificate_request" | "user_verification" | "alert" | "operation";
+  status?: "all" | "active" | "resolved";
+  limit?: number;
+  offset?: number;
+  priority?: boolean;
+};
+export const listNotifications = (query: NotificationQuery = {}, signal?: AbortSignal) => {
+  const params = new URLSearchParams();
+  if (query.type && query.type !== "all") params.set("type", query.type);
+  if (query.status && query.status !== "all") params.set("status", query.status);
+  if (query.limit) params.set("limit", String(query.limit));
+  if (query.offset) params.set("offset", String(query.offset));
+  if (query.priority) params.set("priority", "true");
+  const suffix = params.size ? "?" + params.toString() : "";
+  return apiFetch<ApiNotificationPage>("/notifications" + suffix, { signal });
+};
+export const markNotificationsRead = (id?: string) =>
   apiFetch<{ ok: boolean }>("/notifications/read", {
     method: "POST",
-    body: JSON.stringify(key ? { key } : { all: true }),
+    body: JSON.stringify(id ? { id } : { all: true }),
   });
+export const deleteNotification = (id: string) =>
+  apiFetch<{ ok: boolean }>("/notifications/" + id, { method: "DELETE" });
+export const deleteResolvedNotifications = () =>
+  apiFetch<{ ok: boolean; deleted: number }>("/notifications/resolved", { method: "DELETE" });
 export const ackAlert = (id: string) =>
   apiFetch<{ ok: boolean }>(`/alerts/${id}/ack`, { method: "POST" });
 export const resolveAlert = (id: string, note = "") =>
@@ -254,6 +275,7 @@ export type ApiSystemSettings = {
   audit_retention_days: number;
   connection_retention_days: number;
   backup_retention_days: number;
+  notification_retention_days: number;
   rpo_target: string;
   rto_target: string;
   updated_by?: string;
@@ -278,6 +300,7 @@ export const saveSystemSettings = (settings: ApiSystemSettings) =>
       audit_retention_days: settings.audit_retention_days,
       connection_retention_days: settings.connection_retention_days,
       backup_retention_days: settings.backup_retention_days,
+      notification_retention_days: settings.notification_retention_days,
       rpo_target: settings.rpo_target,
       rto_target: settings.rto_target,
     }),
@@ -319,6 +342,7 @@ export const importServerRoutes = (cidrs: string[]) =>
 export const deleteServerRoute = (id: string) =>
   apiFetch<{ deleted: boolean; id: string }>("/server/routes/" + id, { method: "DELETE" });
 export const getPoolUsage = () => apiFetch<{ pool: ApiPoolUsage }>("/network/pool");
+export const getPoolAvailable = () => apiFetch<ApiPoolAvailable>("/network/pool/available");
 export const getCertificateAssetTimeline = (id: string, signal?: AbortSignal) =>
   apiFetch<ApiCertificateTimeline>(`/certificates/${id}/timeline`, { signal });
 export const getCertificateAssetRoutingPolicy = (id: string) =>
@@ -390,7 +414,7 @@ export const updateClientPackage = (
   });
 
 export const listCertificateRequests = () =>
-  apiFetch<{ items: ApiCertificateRequest[]; next_cursor?: string }>("/certificate-requests");
+  apiFetch<{ items: ApiCertificateRequest[]; next_cursor?: string }>("/certificate-requests?limit=100");
 export const reviewCertificateRequest = (
   id: string,
   action: "approve" | "reject",

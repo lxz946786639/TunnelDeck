@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Ban, Download, Hourglass, Plus, RefreshCcw, Settings2, ShieldX, RotateCw, KeyRound, Copy, Check, Trash2 } from "lucide-react";
 import {
   Button,
@@ -35,6 +35,7 @@ import {
   getCertificateAssetIPAllocation,
   getCertificateAssetRoutingPolicy,
   getCertificateVpnCredential,
+  getPoolAvailable,
   listCertificateRequests,
   listCertificateAssets,
   revealInitialCertificateAssetVpnPassword,
@@ -43,6 +44,7 @@ import {
   setCertificateAssetVpnPassword,
   unlockCertificateVpnCredential,
 } from "../../api/admin";
+import FixedIpSelect from "../../components/FixedIpSelect";
 import type { ApiCertificateRequest, ApiPolicyRevision, ApiVpnCredential } from "../../api/types";
 import { CertificateTimelineCard } from "../../components/CertificateTimeline";
 import { getCertificateAssetTimeline } from "../../api/admin";
@@ -134,7 +136,7 @@ export default function CertificateAssets() {
   const { users, certificates, refresh } = useInventory();
   const { defaults, serverRoutes } = useConfig();
   const settings = useSystemSettings();
-  const { navigate } = useRouter();
+  const { path: routePath, navigate } = useRouter();
   const { openOp, upsertOperation, setCenterOpen } = useOps();
   const [tab, setTab] = useState<"certificates" | "requests">("certificates");
   const [q, setQ] = useState("");
@@ -179,6 +181,9 @@ export default function CertificateAssets() {
   const [notice, setNotice] = useState("");
   const [requests, setRequests] = useState<ApiCertificateRequest[]>([]);
   const [requestsLoading, setRequestsLoading] = useState(false);
+  const [requestsLoaded, setRequestsLoaded] = useState(false);
+  const [linkedMissing, setLinkedMissing] = useState(false);
+  const linkedRequestHandled = useRef("");
 
   const loadRequests = async () => {
     setRequestsLoading(true);
@@ -190,6 +195,7 @@ export default function CertificateAssets() {
       setError(requestFailureMessage(cause, "证书申请列表读取失败"));
     } finally {
       setRequestsLoading(false);
+      setRequestsLoaded(true);
     }
   };
   useRefreshOnOpsComplete(() => loadRequests());
@@ -201,13 +207,24 @@ export default function CertificateAssets() {
   }, [tab]);
   // ?cert=1 deep link from the alert center: focus the certificate list on
   // certificates that are about to expire.
-  const certParam = new URLSearchParams(useRouter().path.split("?")[1] ?? "").get("cert") || "";
+  const queryParams = new URLSearchParams(routePath.split("?")[1] ?? "");
+  const certParam = queryParams.get("cert") || "";
+  const requestParam = queryParams.get("request") || "";
   useEffect(() => {
     if (!certParam) return;
     setTab("certificates");
     setCertOnly(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [certParam]);
+  }, [certParam]);  useEffect(() => {
+    if (!requestParam) return;
+    setTab("requests");
+    setCertOnly(false);
+    linkedRequestHandled.current = "";
+    setLinkedMissing(false);
+    setRequestsLoaded(false);
+    void loadRequests();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestParam]);
 
   const openPolicy = async (d: Asset) => {
     setPolicyData(null);
@@ -559,6 +576,19 @@ export default function CertificateAssets() {
     }
   };
 
+  useEffect(() => {
+    if (!requestParam || !requestsLoaded || linkedRequestHandled.current === requestParam) return;
+    const match = requests.find((item) => item.id === requestParam);
+    if (!match) {
+      linkedRequestHandled.current = requestParam;
+      setLinkedMissing(true);
+      return;
+    }
+    linkedRequestHandled.current = requestParam;
+    setLinkedMissing(false);
+    if (match.state === "pending") void openReview(match, "approve");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestParam, requests, requestsLoaded]);
   const submitReview = () => {
     if (!reviewTarget || !reviewConfig) return;
     if (reviewTarget.action === "approve" && !reviewResolved) return;
@@ -618,6 +648,10 @@ export default function CertificateAssets() {
       (!certOnly || expiring(d)),
   );
   const pendingRequests = requests.filter((r) => r.state === "pending");
+  const linkedRequests = useMemo(() => {
+    if (!requestParam) return requests;
+    return [...requests].sort((a, b) => Number(b.id === requestParam) - Number(a.id === requestParam));
+  }, [requests, requestParam]);
   const reviewStates = useMemo(() => {
     const map = new Map<string, "pending" | "rejected">();
     const assetById = new Map(certificates.map((d) => [d.id, d]));
@@ -655,6 +689,7 @@ export default function CertificateAssets() {
       />
       {notice && <Banner tone="ok" className="mb-4">{notice}</Banner>}
       {error && <Banner tone="bad" className="mb-4">{error}</Banner>}
+      {linkedMissing && <Banner tone="warn" className="mb-4">对应签发申请记录不存在或已被清理，仅保留通知历史。</Banner>}
       <div className="mb-5 overflow-auto">
         <Tabs
           className="min-w-max"
@@ -829,8 +864,9 @@ export default function CertificateAssets() {
         <Card>
           <CardHeader title="证书签发申请" desc="用户提交的证书申请，审核通过后才能签发" />
           <DataTable
-            rows={requests}
+            rows={linkedRequests}
             rowKey={(r) => r.id}
+            rowClassName={(r) => r.id === requestParam ? "bg-brand-soft/40" : undefined}
             state={requestsLoading ? "loading" : "ready"}
             onRetry={() => void loadRequests()}
             pageSize={10}
@@ -1154,7 +1190,13 @@ export default function CertificateAssets() {
                     <Input type="number" min={1} max={3650} value={reviewConfig.validity_days} onChange={(e) => setReviewConfig({ ...reviewConfig, validity_days: Number(e.target.value) })} />
                   </Field>
                   <Field label="固定 VPN IP（可选）">
-                    <Input value={reviewConfig.fixed_ip} onChange={(e) => setReviewConfig({ ...reviewConfig, fixed_ip: e.target.value })} placeholder="留空为动态分配" />
+                    <FixedIpSelect
+                      value={reviewConfig.fixed_ip}
+                      onChange={(next) => setReviewConfig({ ...reviewConfig, fixed_ip: next })}
+                      loadAvailable={getPoolAvailable}
+                      currentIp={reviewTarget.request.requested_fixed_ip || ""}
+                      currentIpLabel="申请值"
+                    />
                   </Field>
                 </div>
                 <Field label="申请理由">

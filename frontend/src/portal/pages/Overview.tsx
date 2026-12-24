@@ -217,7 +217,7 @@ export default function Overview() {
         </Card>
 
         <Card>
-          <CardHeader title="近 7 天流量" desc={TZ_LABEL} extra={<span className="text-xs text-ink-3">本人真实数据</span>} />
+          <CardHeader title="近 7 天流量" desc={TZ_LABEL} />
           {loading ? (
             <LoadingBlock rows={3} />
           ) : error ? (

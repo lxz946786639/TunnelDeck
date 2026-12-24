@@ -15,7 +15,9 @@ import {
   issuancePreview,
   issueCertificate,
   watchOperation,
+  getPoolAvailable,
 } from "../api/admin";
+import FixedIpSelect from "../components/FixedIpSelect";
 import type { ApiOperation } from "../api/types";
 import {
   defaultsFrom,
@@ -343,8 +345,13 @@ export default function IssueWizard({
                 </Field>
               </>
             )}
-            <Field label="固定 IP（可选）" hint="留空则从地址池动态分配">
-              <Input value={fixedIp} onChange={(e) => setFixedIp(e.target.value)} placeholder="10.8.0.6" />
+            <Field label="固定 IP（可选）" hint="留空则从地址池动态分配；仅可选择地址池内当前未被占用的 IP">
+              <FixedIpSelect
+                value={fixedIp}
+                onChange={setFixedIp}
+                loadAvailable={getPoolAvailable}
+                currentIp={existing?.fixedIp ?? ""}
+              />
             </Field>
             <div className="space-y-3 rounded-md border border-line bg-subtle px-3 py-3">
               <p className="text-xs font-medium text-ink-3">证书与凭据</p>

@@ -4,13 +4,16 @@ import { ToastProvider } from "../../ds/overlay";
 import { NotificationsProvider, useNotifications } from "./notifications";
 
 const notification = {
+  id: "notification-1",
   key: "alert:a-1",
   type: "alert",
   title: "证书即将到期",
   summary: "证书将在 7 天内到期",
   severity: "warning",
   state: "open",
+  status: "active",
   created_at: "2026-01-01T00:00:00Z",
+  activity_at: "2026-01-01T00:00:00Z",
 };
 
 function jsonResponse(body: unknown, status = 200) {
@@ -27,7 +30,7 @@ function Probe() {
     <div>
       <span data-testid="unread">{value.unreadCount}</span>
       <span data-testid="read-state">{item?.read_at ? "read" : "unread"}</span>
-      <button onClick={() => void value.markRead(notification.key)}>标记已读</button>
+      <button onClick={() => void value.markRead(notification.id)}>标记已读</button>
     </div>
   );
 }

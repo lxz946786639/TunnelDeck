@@ -27,7 +27,7 @@ export default function PortalShell({ children }: { children: ReactNode }) {
             <div className="min-w-0 leading-tight">
               <p className="truncate text-[15px] font-semibold">我的 VPN</p>
               <p className="hidden truncate text-[11px] text-ink-3 lg:block">
-                TunnelDeck · OpenVPN 管理控制台
+                TunnelDeck · VPN 服务门户
               </p>
             </div>
           </div>
