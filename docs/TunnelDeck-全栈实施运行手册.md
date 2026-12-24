@@ -43,7 +43,7 @@ OpenVPN fixture 使用 openvpn profile，并保持停用状态，直到阶段 0 
 - 缺失行为：API 启动失败；签发和审批入口在运行时也会拒绝缺少密钥的请求，避免生成证书后再写凭据失败。
 - 管理门户登录密码与证书 VPN 用户名密码是两套独立凭据，不能混用。
 
-`deploy/env.template` 和 `docker-compose.tunneldeck.yml` 已包含该变量。API 启动时自动执行尚未应用的 migration；数据库迁移失败时启动失败。迁移 020/021 将稳定证书记录、签发版本、申请、凭据、策略、IP 与会话关系切换到证书模型，并增加签发创建幂等键；迁移 026 为用户增加来源、认证状态、真实姓名并创建实名认证申请表，现有账号自动视为手动创建且未认证；迁移 027 增加默认 3 天的账号到期提醒策略字段。
+`deploy/env.template` 和 `docker-compose.tunneldeck.yml` 已包含该变量。API 启动时自动执行尚未应用的 migration；数据库迁移失败时启动失败。迁移 020/021 将稳定证书记录、签发版本、申请、凭据、策略、IP 与会话关系切换到证书模型，并增加签发创建幂等键；迁移 026 为用户增加来源、认证状态、真实姓名并创建实名认证申请表，现有账号自动视为手动创建且未认证；迁移 027 增加默认 3 天的账号到期提醒策略字段；迁移 029 新增通知快照与按管理员已读/删除状态表、四类业务触发器、历史通知回填及 `notification_retention_days`（默认 30 天，0 禁用）。
 
 ## API 模式前端
 
@@ -114,7 +114,7 @@ bash scripts/e2e-issue-test.sh
 
 **告警与运维**：告警列表/确认/解决、备份记录、日志查询（审计事件源）、诊断检查（agent/db/openvpn/pki/ccd）。
 
-**通知中心**：`GET /api/v1/notifications?limit=50`、`POST /api/v1/notifications/read`。仅管理员可访问；通知从 `certificate_requests`（pending）、`user_verification_requests`（pending）、`alerts`（open/reopened）、`operations`（failed/partially_failed/manual_recovery_required/rolled_back/rollback_running）实时派生，按用户写入 `notification_reads`。铃铛 badge 为四类未读总数，独立页面支持按类型筛选、单条已读和全部已读；侧栏告警 badge 仍只统计未处理告警。证书审批支持 `/admin/certificates?request=<id>` 深链；用户管理页通过「账号列表 / 认证申请」Tabs 统一承载账号与认证审批，认证通知支持 `/admin/users?tab=verifications&request=<id>` 深链，旧 `/admin/user-verifications` 自动重定向。
+**通知中心**：`GET /api/v1/notifications?type=&status=&limit=&offset=` 返回快照项、全局未读总数 `unread_count`、筛选总数 `total` 与按类型统计 `counts`；`POST /api/v1/notifications/read` 接受 `{"id":"..."}` 或 `{"all":true}`；`DELETE /api/v1/notifications/{id}` 删除当前管理员的已处理通知，`DELETE /api/v1/notifications/resolved` 清理当前管理员全部已处理通知。仅管理员可访问。`notifications` 由 `certificate_requests`、`user_verification_requests`、`alerts`、`operations` 触发器同步快照：申请/认证提交为待处理、审批完成转历史；告警确认/处理中仍待处理、解决后转历史；任务仅进入 `failed/partially_failed/manual_recovery_required/rolled_back/rollback_running` 时生成，成功后保留历史；重新进入待处理会恢复未读。已读/删除写入 `notification_user_states` 并按管理员隔离，待处理项禁止删除。铃铛 badge 为未读总数且优先展示待处理/未读项，SSE 监听快照变化并提供 60 秒轮询降级；独立页采用单层分类 Tab、状态下拉工具栏、紧凑对齐列表及页码/每页条数分页（20/50），支持单条/全部已读、删除已处理与清理已处理；窄屏隐藏类型/状态独立列并在内容区合并展示。`RetentionWorker` 每小时删除 `resolved_at` 超过 `notification_retention_days` 的已处理通知，待处理通知始终保留；侧栏告警 badge 仍只统计未解决告警。证书审批支持 `/admin/certificates?request=<id>` 深链并定位待处理/历史申请；认证通知支持 `/admin/users?tab=verifications&request=<id>` 深链；告警与历史任务不存在时前端提示记录已被清理。
 
 **客户端包**：包列表/创建/发布/撤回、事件记录。
 
