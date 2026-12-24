@@ -25,6 +25,7 @@ export type OpItem = { target: string; status: ItemStatus; message?: string };
 
 export type Operation = {
   id: string;
+  type?: string;
   title: string;
   category: string;
   target: string;
@@ -136,6 +137,7 @@ function fromApiOperation(op: ApiOperation): Operation {
   const target = op.target_id ? `${op.target_type} · ${op.target_id}` : op.target_type;
   return {
     id: op.id,
+    type: op.type,
     title: labels.title,
     category: labels.category,
     target,
@@ -175,6 +177,7 @@ type Ctx = {
   syncRemote: (id: string, patch: Partial<Operation>) => void;
   upsertOperation: (op: Operation) => void;
   openOp: (id: string | null) => void;
+  openRemoteOp: (id: string) => Promise<boolean>;
   openedId: string | null;
   centerOpen: boolean;
   setCenterOpen: (value: boolean) => void;
@@ -337,6 +340,21 @@ export function OpsProvider({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openedId, ops]);
 
+  const openRemoteOp = async (id: string) => {
+    try {
+      const result = await getOperation(id);
+      const op = fromApiOperation(result.operation);
+      known.current.set(op.id, op);
+      setOps((current) => current.some((item) => item.id === op.id)
+        ? current.map((item) => item.id === op.id ? op : item)
+        : [op, ...current]);
+      setOpenedId(id);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const value = useMemo(
     () => ({
       ops,
@@ -347,6 +365,7 @@ export function OpsProvider({ children }: { children: ReactNode }) {
       syncRemote,
       upsertOperation,
       openOp: setOpenedId,
+      openRemoteOp,
       openedId,
       centerOpen,
       setCenterOpen,

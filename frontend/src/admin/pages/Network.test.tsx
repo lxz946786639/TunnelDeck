@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   runNetworkDiscover: vi.fn(),
   refreshDefaults: vi.fn(),
   refresh: vi.fn(),
+  ops: [] as { type: string; status: string; updatedAt: string; error_message?: string }[],
   configState: {
     serverRoutes: [] as { id: string; network: string; mask: string; cidr: string }[],
     serverRoutesLoading: false,
@@ -33,7 +34,7 @@ vi.mock("../../api/admin", () => ({
 }));
 
 vi.mock("../../state/ops", () => ({
-  useOps: () => ({ refresh: mocks.refresh }),
+  useOps: () => ({ refresh: mocks.refresh, ops: mocks.ops }),
   useRefreshOnOpsComplete: (cb: () => void) => {
     void cb;
   },
@@ -54,7 +55,27 @@ vi.mock("../ConfigStore", () => ({
 const routeA = { id: "route-a", network: "172.16.20.0", mask: "255.255.255.0", cidr: "172.16.20.0/24" };
 const routeB = { id: "route-b", network: "192.168.122.0", mask: "255.255.255.0", cidr: "192.168.122.0/24" };
 
-function setup(overrides: { probe?: unknown; routes?: typeof mocks.configState.serverRoutes } = {}) {
+type SetupOverrides = {
+  probe?: unknown;
+  routes?: typeof mocks.configState.serverRoutes;
+  natDefaults?: {
+    nat_enabled?: boolean;
+    forward_enabled?: boolean;
+    nat_chain?: string;
+    updated_at?: string;
+  };
+  natActual?: {
+    exists?: boolean;
+    stale?: boolean;
+    forward_enabled?: boolean;
+    chain?: string;
+    probed_at?: string;
+  };
+  ops?: { type: string; status: string; updatedAt: string; error_message?: string }[];
+};
+
+function setup(overrides: SetupOverrides = {}) {
+  mocks.ops = overrides.ops ?? [];
   mocks.configState.serverRoutes = overrides.routes ?? [];
   mocks.configState.serverRoutesLoading = false;
   mocks.configState.serverRoutesError = "";
@@ -65,9 +86,10 @@ function setup(overrides: { probe?: unknown; routes?: typeof mocks.configState.s
       allowed_routes: ["172.16.0.0/16"],
       default_routes: [],
       allowed_dns: [],
-      nat_enabled: false,
+      nat_enabled: overrides.natDefaults?.nat_enabled ?? false,
       nat_chain: "TunnelDeck",
-      forward_enabled: false,
+      forward_enabled: overrides.natDefaults?.forward_enabled ?? false,
+      updated_at: overrides.natDefaults?.updated_at,
     },
   });
   mocks.getPoolUsage.mockResolvedValue({
@@ -75,16 +97,25 @@ function setup(overrides: { probe?: unknown; routes?: typeof mocks.configState.s
       pool_id: "pool-1",
       name: "default",
       cidr: "10.8.0.0/24",
-      total: 252,
-      used: 1,
-      available: 251,
-      usage_ratio: 0.004,
+      server_address: "10.8.0.1",
+      total: 254,
+      fixed_used: 3,
+      dynamic_used: 5,
+      used: 8,
+      available: 245,
+      usage_ratio: 0.0316,
     },
   });
   mocks.getNatStatus.mockResolvedValue({
     nat: {
       expected: { enabled: false, forward_enabled: false, chain: "TunnelDeck" },
-      actual: { exists: false, stale: true, forward_enabled: false, chain: "", probed_at: "" },
+      actual: {
+        exists: overrides.natActual?.exists ?? false,
+        stale: overrides.natActual?.stale ?? true,
+        forward_enabled: overrides.natActual?.forward_enabled ?? false,
+        chain: overrides.natActual?.chain ?? "",
+        probed_at: overrides.natActual?.probed_at ?? "",
+      },
     },
   });
   mocks.runNetworkDiscover.mockResolvedValue({ probe: overrides.probe });
@@ -99,6 +130,18 @@ function setup(overrides: { probe?: unknown; routes?: typeof mocks.configState.s
 describe("Network page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("splits pool usage into fixed allocations and online dynamic leases", async () => {
+    setup();
+    expect(await screen.findByText("地址池用量")).toBeInTheDocument();
+    expect(screen.getByText("固定 IP 分配记录 + 当前在线会话的动态占用")).toBeInTheDocument();
+    const fixed = await screen.findByText("固定分配");
+    expect(fixed.parentElement?.querySelector("dd")?.textContent).toBe("3");
+    const dynamic = screen.getByText("在线动态");
+    expect(dynamic.parentElement?.querySelector("dd")?.textContent).toBe("5");
+    const available = screen.getByText("可用");
+    expect(available.parentElement?.querySelector("dd")?.textContent).toBe("245");
   });
 
   it("shows the approved route scope as a checklist of server routes", async () => {
@@ -205,5 +248,87 @@ describe("Network page", () => {
       expect(screen.getByText("未采集到 DNS，请检查宿主网络后重试。")).toBeInTheDocument(),
     );
     expect(textarea.value).toBe("114.114.114.114");
+  });
+
+  it("flags disabled NAT and forwarding as an anomaly with impact hints", async () => {
+    setup();
+    expect(
+      await screen.findByText("NAT / 内核转发异常，客户端可能无法访问网络"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/NAT 未启用/, { selector: "li" })).toBeInTheDocument();
+    expect(screen.getByText(/内核转发未启用/, { selector: "li" })).toBeInTheDocument();
+    expect(screen.getByText(/宿主实际状态未知/, { selector: "li" })).toBeInTheDocument();
+    // 无任务记录时，宿主与证书应用状态都显示“尚无应用记录”
+    expect(screen.getAllByText("尚无应用记录")).toHaveLength(2);
+  });
+
+  it("shows healthy state and apply statuses when host matches expected", async () => {
+    setup({
+      natDefaults: { nat_enabled: true, forward_enabled: true },
+      natActual: {
+        exists: true,
+        stale: false,
+        forward_enabled: true,
+        chain: "TunnelDeck",
+        probed_at: "2026-12-24T05:00:00Z",
+      },
+      ops: [
+        { type: "network_nat_apply", status: "succeeded", updatedAt: "2026-12-24T04:00:00Z" },
+        { type: "network_apply", status: "succeeded", updatedAt: "2026-12-24T04:30:00Z" },
+      ],
+    });
+    expect(
+      await screen.findByText("NAT 与内核转发均已在宿主机生效，VPN 客户端可正常访问批准网段与出口流量。"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("NAT 已生效")).toBeInTheDocument();
+    expect(screen.getByText("宿主机已与配置同步")).toBeInTheDocument();
+    expect(screen.getByText("已应用")).toBeInTheDocument();
+  });
+
+  it("marks host state as failed when the last apply task failed", async () => {
+    setup({
+      natDefaults: { nat_enabled: true, forward_enabled: true },
+      natActual: {
+        exists: false,
+        stale: false,
+        forward_enabled: true,
+        chain: "",
+        probed_at: "2026-12-24T05:00:00Z",
+      },
+      ops: [
+        {
+          type: "network_nat_apply",
+          status: "failed",
+          updatedAt: "2026-12-24T04:00:00Z",
+          error_message: "docker socket unavailable",
+        },
+      ],
+    });
+    expect(
+      await screen.findByText("NAT / 内核转发异常，客户端可能无法访问网络"),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/宿主机上规则未生效/, { selector: "li" })).toBeInTheDocument();
+    expect(screen.getByText("上次应用失败")).toBeInTheDocument();
+    expect(screen.getByText("docker socket unavailable")).toBeInTheDocument();
+  });
+
+  it("warns when defaults changed after the last certificate apply", async () => {
+    setup({
+      natDefaults: { nat_enabled: true, forward_enabled: true, updated_at: "2026-12-24T06:00:00Z" },
+      natActual: {
+        exists: true,
+        stale: false,
+        forward_enabled: true,
+        chain: "TunnelDeck",
+        probed_at: "2026-12-24T05:00:00Z",
+      },
+      ops: [
+        { type: "network_nat_apply", status: "succeeded", updatedAt: "2026-12-24T04:00:00Z" },
+        { type: "network_apply", status: "succeeded", updatedAt: "2026-12-24T04:30:00Z" },
+      ],
+    });
+    expect(
+      await screen.findByText("已应用，之后默认值有更新未重新应用"),
+    ).toBeInTheDocument();
   });
 });

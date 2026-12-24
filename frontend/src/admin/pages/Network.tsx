@@ -14,8 +14,8 @@ import {
 } from "../../ds/primitives";
 import { Banner } from "../../ds/feedback";
 import { ConfirmDialog, useToast } from "../../ds/overlay";
-import { Tag } from "../../ds/status";
-import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
+import { Tag, type Tone } from "../../ds/status";
+import { useOps, useRefreshOnOpsComplete, type Operation } from "../../state/ops";
 import { useConfig } from "../ConfigStore";
 import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import {
@@ -71,9 +71,37 @@ function cidrList(value: string): string[] {
     .filter(Boolean);
 }
 
+const OP_RUNNING: string[] = ["queued", "running", "rollback_running"];
+const OP_FAILED: string[] = ["failed", "partially_failed", "manual_recovery_required"];
+
+type ApplyState = { tone: Tone; text: string; detail?: string };
+
+// 把一次“应用任务”的常见状态映射为展示节点；任务成功时返回 null，
+// 由调用方结合实际生效状态与期望配置做最终判定。
+function applyTaskState(op: Operation | null): ApplyState | null {
+  if (!op) return { tone: "unk", text: "尚无应用记录" };
+  const at = op.updatedAt ? fmtDateTime(op.updatedAt) : undefined;
+  if (OP_RUNNING.includes(op.status)) return { tone: "brand", text: "任务执行中…", detail: at };
+  if (OP_FAILED.includes(op.status)) {
+    return { tone: "bad", text: "上次应用失败", detail: op.error_message?.slice(0, 120) || at };
+  }
+  if (op.status === "rolled_back") return { tone: "unk", text: "上次任务已回滚", detail: at };
+  if (op.status === "cancelled") return { tone: "unk", text: "上次任务已取消", detail: at };
+  return null;
+}
+
+function ApplyStatusView({ state }: { state: ApplyState }) {
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+      <Tag tone={state.tone}>{state.text}</Tag>
+      {state.detail && <span className="text-xs text-ink-3">{state.detail}</span>}
+    </span>
+  );
+}
+
 
 export default function Network() {
-  const { refresh } = useOps();
+  const { refresh, ops = [] } = useOps();
   const { refreshDefaults, defaultsError, serverRoutes, serverRoutesLoading, serverRoutesError, refreshServerRoutes } =
     useConfig();
   const toast = useToast();
@@ -234,6 +262,86 @@ export default function Network() {
       setDnsBusy(false);
     }
   };
+
+  // ---- NAT / 转发健康判定 ----
+  // 以“已保存的默认值”为期望基准：勾了但没保存的修改由底部操作栏提示，
+  // 这里回答的是“当前生效配置是否健康”。
+  const expectedChain = savedDefaults.nat_chain.trim() || "TunnelDeck";
+  const probed = nat != null && !nat.actual.stale;
+  const natIssues: { tone: "bad" | "unk"; text: string }[] = [];
+  if (!savedDefaults.nat_enabled) {
+    natIssues.push({
+      tone: "bad",
+      text: "NAT 未启用：客户端流量不做地址伪装，回包无法路由回 VPN 地址池，除与服务器同网段的地址外，批准内网网段与互联网均不可达。",
+    });
+  }
+  if (!savedDefaults.forward_enabled) {
+    natIssues.push({
+      tone: "bad",
+      text: "内核转发未启用：宿主机不会在 tun 与物理网卡之间转发数据包，客户端无法访问任何非本机网段。",
+    });
+  }
+  if (probed && savedDefaults.nat_enabled && nat) {
+    if (!nat.actual.exists) {
+      natIssues.push({
+        tone: "bad",
+        text: "期望启用 NAT，但宿主机上规则未生效：客户端能连上 VPN 但流量无法出网，请点击「应用到宿主机」。",
+      });
+    } else if (nat.actual.chain !== expectedChain) {
+      natIssues.push({
+        tone: "bad",
+        text: `宿主机生效的规则链为 ${nat.actual.chain}，与期望的 ${expectedChain} 不一致：配置修改后尚未重新下发，请点击「应用到宿主机」。`,
+      });
+    }
+  }
+  if (probed && savedDefaults.forward_enabled && nat && !nat.actual.forward_enabled) {
+    natIssues.push({
+      tone: "bad",
+      text: "期望启用内核转发，但宿主机 ip_forward 未开启：数据包不会被转发，客户端无法访问内网网段。",
+    });
+  }
+  if (!probed) {
+    natIssues.push({
+      tone: "unk",
+      text: "宿主实际状态未知（未探测或探测已过期）：无法确认 NAT 与内核转发是否生效，请点击「检测实际状态」。",
+    });
+  }
+  const healthTone: "ok" | "bad" | "unk" = natIssues.some((issue) => issue.tone === "bad")
+    ? "bad"
+    : natIssues.length
+      ? "unk"
+      : "ok";
+
+  // ---- 宿主机 / 证书的应用状态 ----
+  // ops 由服务端按创建时间倒序返回，取第一条命中即最近一次任务。
+  const natApplyOp = ops.find((op) => op.type === "network_nat_apply") ?? null;
+  const certApplyOp = ops.find((op) => op.type === "network_apply") ?? null;
+  const hostConsistent =
+    probed &&
+    nat != null &&
+    (!savedDefaults.nat_enabled || (nat.actual.exists && nat.actual.chain === expectedChain)) &&
+    (!savedDefaults.forward_enabled || nat.actual.forward_enabled);
+  const natAt = natApplyOp?.updatedAt ? fmtDateTime(natApplyOp.updatedAt) : undefined;
+  const hostStatus: ApplyState = (() => {
+    const base = applyTaskState(natApplyOp);
+    if (base) return base;
+    if (!probed) return { tone: "unk", text: "已应用，实际状态待探测", detail: natAt };
+    return hostConsistent
+      ? { tone: "ok", text: "宿主机已与配置同步", detail: natAt }
+      : { tone: "warn", text: "宿主机与配置不一致，请重新应用", detail: natAt };
+  })();
+  const certAt = certApplyOp?.updatedAt ? fmtDateTime(certApplyOp.updatedAt) : undefined;
+  const certDefaultsNewer =
+    certApplyOp?.status === "succeeded" &&
+    !!savedDefaults.updated_at &&
+    Date.parse(savedDefaults.updated_at) > Date.parse(certApplyOp.updatedAt);
+  const certStatus: ApplyState = (() => {
+    const base = applyTaskState(certApplyOp);
+    if (base) return base;
+    return certDefaultsNewer
+      ? { tone: "warn", text: "已应用，之后默认值有更新未重新应用", detail: certAt }
+      : { tone: "ok", text: "已应用", detail: certAt };
+  })();
 
   return (
     <div className="space-y-4">
@@ -415,6 +523,28 @@ export default function Network() {
                 {natError}
               </Banner>
             )}
+            {!natError &&
+              (healthTone === "ok" ? (
+                <Banner tone="ok" className="mb-3">
+                  NAT 与内核转发均已在宿主机生效，VPN 客户端可正常访问批准网段与出口流量。
+                </Banner>
+              ) : (
+                <Banner
+                  tone={healthTone === "bad" ? "bad" : "warn"}
+                  title={
+                    healthTone === "bad"
+                      ? "NAT / 内核转发异常，客户端可能无法访问网络"
+                      : "宿主实际状态待确认"
+                  }
+                  className="mb-3"
+                >
+                  <ul className="list-disc space-y-0.5 pl-4">
+                    {natIssues.map((issue, index) => (
+                      <li key={index}>{issue.text}</li>
+                    ))}
+                  </ul>
+                </Banner>
+              ))}
             <div className="mb-4 flex flex-wrap items-center gap-4">
               <Checkbox
                 checked={defaults.nat_enabled}
@@ -458,6 +588,14 @@ export default function Network() {
                   value: nat && !nat.actual.stale ? (nat.actual.forward_enabled ? "启用" : "未启用") : "未知",
                 },
                 {
+                  label: "宿主应用状态",
+                  value: <ApplyStatusView state={hostStatus} />,
+                },
+                {
+                  label: "证书应用状态",
+                  value: <ApplyStatusView state={certStatus} />,
+                },
+                {
                   label: "探测时间",
                   value: nat && nat.actual.probed_at ? fmtDateTime(nat.actual.probed_at) : "—",
                 },
@@ -471,11 +609,11 @@ export default function Network() {
         <Card>
           <CardHeader
             title="地址池用量"
-            desc="实际占用来自数据库分配记录"
+            desc="固定 IP 分配记录 + 当前在线会话的动态占用"
             extra={
               nat && (
-                <Tag tone={nat.expected.enabled && nat.expected.forward_enabled ? "ok" : "warn"}>
-                  {nat.expected.enabled && nat.expected.forward_enabled ? "NAT 已生效" : "NAT 未完全生效"}
+                <Tag tone={healthTone === "ok" ? "ok" : healthTone === "bad" ? "bad" : "unk"}>
+                  {healthTone === "ok" ? "NAT 已生效" : healthTone === "bad" ? "NAT 配置异常" : "NAT 状态未知"}
                 </Tag>
               )
             }
@@ -486,7 +624,8 @@ export default function Network() {
                 items={[
                   { label: "地址池", value: pool.cidr + "（" + pool.name + "）" },
                   { label: "总地址", value: String(pool.total) },
-                  { label: "已分配", value: String(pool.used) },
+                  { label: "固定分配", value: String(pool.fixed_used) },
+                  { label: "在线动态", value: String(pool.dynamic_used) },
                   { label: "可用", value: String(pool.available) },
                   {
                     label: "使用率",
