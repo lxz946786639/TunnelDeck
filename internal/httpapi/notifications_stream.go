@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"time"
+
+	"ovpn-admin/internal/store"
 )
 
 var (
@@ -65,13 +67,13 @@ func (s *Server) notificationsStream(w http.ResponseWriter, r *http.Request) {
 		return true
 	}
 	send := func() bool {
-		items, unread, err := s.Store.ListNotifications(ctx, session.User.ID, 100)
+		page, err := s.Store.ListNotifications(ctx, session.User.ID, store.NotificationFilter{Limit: 20, Priority: true})
 		if err != nil {
 			// A transient database error must not terminate the stream; the
 			// client keeps its last state and the next tick retries.
 			return true
 		}
-		payload, err := json.Marshal(map[string]any{"items": items, "unread_count": unread})
+		payload, err := json.Marshal(map[string]any{"items": page.Items, "unread_count": page.UnreadCount, "total": page.Total, "counts": page.Counts})
 		if err != nil {
 			return true
 		}

@@ -31,6 +31,7 @@ type SystemSettings struct {
 	AuditRetentionDays           int        `json:"audit_retention_days"`
 	ConnectionRetentionDays      int        `json:"connection_retention_days"`
 	BackupRetentionDays          int        `json:"backup_retention_days"`
+	NotificationRetentionDays    int        `json:"notification_retention_days"`
 	RPOTarget                    string     `json:"rpo_target"`
 	RTOTarget                    string     `json:"rto_target"`
 	UpdatedBy                    *uuid.UUID `json:"updated_by,omitempty"`
@@ -43,7 +44,7 @@ const (
 	MaxSystemTextLength     = 120
 )
 
-// DefaultSystemSettings must stay aligned with migrations/017_system_settings.sql and 027_account_expiry_warn_days.sql.
+// DefaultSystemSettings must stay aligned with migrations/017, 027 and 029.
 func DefaultSystemSettings() SystemSettings {
 	return SystemSettings{
 		DefaultAccountType:           "long",
@@ -59,6 +60,7 @@ func DefaultSystemSettings() SystemSettings {
 		AuditRetentionDays:           180,
 		ConnectionRetentionDays:      90,
 		BackupRetentionDays:          30,
+		NotificationRetentionDays:    30,
 		RPOTarget:                    "",
 		RTOTarget:                    "",
 	}
@@ -136,6 +138,7 @@ func (s SystemSettings) validate() error {
 		"审计记录保留期限": s.AuditRetentionDays,
 		"连接记录保留期限": s.ConnectionRetentionDays,
 		"备份保留期限":   s.BackupRetentionDays,
+		"通知保留期限":   s.NotificationRetentionDays,
 	} {
 		if value != 0 && (value < 1 || value > 3650) {
 			return fmt.Errorf("%s必须为 0（禁用）或 1–3650 天", name)
@@ -193,13 +196,13 @@ func (s *Store) GetSystemSettings(ctx context.Context) (SystemSettings, error) {
 		SELECT default_account_type, temp_account_default_days, certificate_limit_per_user,
 		       password_min_length, cert_expiry_warn_days, account_expiry_warn_days, session_idle_minutes,
 		       session_absolute_minutes, login_limit, login_lock_minutes,
-		       audit_retention_days, connection_retention_days, backup_retention_days,
+		       audit_retention_days, connection_retention_days, backup_retention_days, notification_retention_days,
 		       rpo_target, rto_target, updated_by, updated_at
 		FROM system_settings WHERE id = true`).Scan(
 		&value.DefaultAccountType, &value.TempAccountDefaultDays, &value.CertificateAssetLimitPerUser,
 		&value.PasswordMinLength, &warnDays, &value.AccountExpiryWarnDays, &value.SessionIdleMinutes,
 		&value.SessionAbsoluteMinutes, &value.LoginLimit, &value.LoginLockMinutes,
-		&value.AuditRetentionDays, &value.ConnectionRetentionDays, &value.BackupRetentionDays,
+		&value.AuditRetentionDays, &value.ConnectionRetentionDays, &value.BackupRetentionDays, &value.NotificationRetentionDays,
 		&value.RPOTarget, &value.RTOTarget, &value.UpdatedBy, &value.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -258,15 +261,16 @@ func (s *Store) SaveSystemSettings(ctx context.Context, input SystemSettings, ac
 		  audit_retention_days = $11,
 		  connection_retention_days = $12,
 		  backup_retention_days = $13,
-		  rpo_target = $14,
-		  rto_target = $15,
-		  updated_by = $16,
-		  updated_at = $17
+		  notification_retention_days = $14,
+		  rpo_target = $15,
+		  rto_target = $16,
+		  updated_by = $17,
+		  updated_at = $18
 		WHERE id = true`,
 		input.DefaultAccountType, input.TempAccountDefaultDays, input.CertificateAssetLimitPerUser,
 		input.PasswordMinLength, warnDays, input.AccountExpiryWarnDays, input.SessionIdleMinutes, input.SessionAbsoluteMinutes,
 		input.LoginLimit, input.LoginLockMinutes, input.AuditRetentionDays,
-		input.ConnectionRetentionDays, input.BackupRetentionDays, input.RPOTarget,
+		input.ConnectionRetentionDays, input.BackupRetentionDays, input.NotificationRetentionDays, input.RPOTarget,
 		input.RTOTarget, updatedBy, input.UpdatedAt)
 	if err != nil {
 		return DefaultSystemSettings(), err

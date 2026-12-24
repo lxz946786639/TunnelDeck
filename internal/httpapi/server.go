@@ -83,6 +83,7 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/network/defaults", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkDefaults)))
 	protected.Handle("/api/v1/system/settings", requireRole(domain.RoleAdmin, http.HandlerFunc(s.systemSettings)))
 	protected.Handle("/api/v1/network/pool", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkPool)))
+	protected.Handle("GET /api/v1/network/pool/available", requireRole(domain.RoleAdmin, http.HandlerFunc(s.poolAvailable)))
 	protected.Handle("/api/v1/network/discover", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkDiscover)))
 	protected.Handle("/api/v1/network/discover/run", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkDiscoverRun)))
 	protected.Handle("/api/v1/sessions/active", requireRole(domain.RoleAdmin, http.HandlerFunc(s.activeSessions)))
@@ -95,6 +96,7 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/notifications", requireRole(domain.RoleAdmin, http.HandlerFunc(s.notifications)))
 	protected.Handle("/api/v1/notifications/stream", requireRole(domain.RoleAdmin, http.HandlerFunc(s.notificationsStream)))
 	protected.Handle("/api/v1/notifications/read", requireRole(domain.RoleAdmin, http.HandlerFunc(s.notificationsMarkRead)))
+	protected.Handle("/api/v1/notifications/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.notificationSub)))
 	protected.Handle("/api/v1/backups", requireRole(domain.RoleAdmin, http.HandlerFunc(s.backups)))
 	protected.Handle("POST /api/v1/backups", requireRole(domain.RoleAdmin, http.HandlerFunc(s.backupCreate)))
 	protected.Handle("/api/v1/backups/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.backupSub)))
@@ -116,6 +118,7 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/me/certificate-requests/", requireRole(domain.RoleUser, http.HandlerFunc(s.myCertificateRequestAction)))
 	protected.Handle("/api/v1/me/certificates", requireRole(domain.RoleUser, http.HandlerFunc(s.myCertificateAssets)))
 	protected.Handle("/api/v1/me/certificates/", requireRole(domain.RoleUser, http.HandlerFunc(s.myCertificateAssetPortalSub)))
+	protected.Handle("GET /api/v1/me/pool/available", requireRole(domain.RoleUser, http.HandlerFunc(s.poolAvailable)))
 	protected.Handle("/api/v1/sessions/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.sessionDisconnect)))
 	protected.Handle("/api/v1/server/config/revisions", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigRevisions)))
 	protected.Handle("GET /api/v1/client-endpoint", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientEndpointGet)))
@@ -1041,6 +1044,15 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "INVALID_VPN_CREDENTIAL_MODE", err.Error(), nil)
 		return
 	}
+	// 提交时即校验固定 IP：不在地址池内、已被占用或正被在线会话租用的
+	// 地址直接拒绝，不再等异步签发任务执行时才失败。
+	fixedIP := strings.TrimSpace(input.FixedIP)
+	if fixedIP != "" {
+		if err := s.Store.ValidateFixedIP(r.Context(), input.CertificateID, fixedIP); err != nil {
+			writeError(w, r, http.StatusBadRequest, "INVALID_FIXED_IP", "固定 IP 不在地址池内，或已被占用/正被在线会话使用", nil)
+			return
+		}
+	}
 	passwordHash := ""
 	encryptedPassword := ""
 	if mode == "manual" {
@@ -1111,7 +1123,7 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 		PolicyRevisionID:      input.PolicyRevisionID,
 		RequestedRouteCIDRs:   input.RequestedRouteCIDRs,
 		CoverageExceptionNote: input.CoverageExceptionNote,
-		FixedIP:               input.FixedIP,
+		FixedIP:               fixedIP,
 		ActorID:               &session.User.ID,
 		CertificateAsset:      target,
 		RequestID:             requestID,
@@ -1213,6 +1225,34 @@ func (s *Server) networkPool(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"pool": usage})
 }
 
+// poolAvailable returns the addresses of the default pool that can currently
+// be assigned as a fixed IP, so the fixed-IP forms can offer a pick-list
+// instead of free text. Shared by the admin and portal routes.
+func (s *Server) poolAvailable(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	pool, available, err := s.Store.PoolAvailableIPs(r.Context())
+	if err != nil {
+		writeError(w, r, http.StatusNotFound, "POOL_NOT_FOUND", "地址池不存在或不可用", nil)
+		return
+	}
+	var next any
+	if len(available) > 0 {
+		next = available[0]
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"pool": map[string]any{
+			"name":           pool.Name,
+			"cidr":           pool.CIDR,
+			"server_address": strings.TrimSpace(pool.ServerIP),
+		},
+		"available": available,
+		"next":      next,
+	})
+}
+
 // activeSessions returns current VPN sessions.
 func (s *Server) activeSessions(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -1285,6 +1325,19 @@ func (s *Server) alertAction(w http.ResponseWriter, r *http.Request) {
 	id, err := uuid.Parse(parts[0])
 	if err != nil {
 		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "告警标识无效", nil)
+		return
+	}
+	if len(parts) == 1 && r.Method == http.MethodGet {
+		alert, err := s.Store.GetAlert(r.Context(), id)
+		if err != nil {
+			writeError(w, r, http.StatusInternalServerError, "ALERT_READ_FAILED", "告警详情读取失败", nil)
+			return
+		}
+		if alert == nil {
+			writeError(w, r, http.StatusNotFound, "ALERT_NOT_FOUND", "告警记录不存在或已被清理", nil)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"alert": alert})
 		return
 	}
 	session, _ := sessionFromContext(r.Context())

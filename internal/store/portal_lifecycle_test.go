@@ -326,9 +326,10 @@ func TestCertificateRequestSubmissionApprovalRejectionAndDeleteWithDB(t *testing
 		t.Fatalf("seed admin: %v", err)
 	}
 	t.Cleanup(func() {
+		_, _ = db.ExecContext(ctx, `DELETE FROM notifications WHERE type = 'certificate_request' AND source_id IN (SELECT id FROM certificate_requests WHERE user_id = $1)`, userID)
 		_, _ = db.ExecContext(ctx, `DELETE FROM certificate_requests WHERE user_id = $1`, userID)
 		_, _ = db.ExecContext(ctx, `DELETE FROM certificates WHERE user_id = $1`, userID)
-		_, _ = db.ExecContext(ctx, `DELETE FROM notification_reads WHERE user_id = $1`, userID)
+		_, _ = db.ExecContext(ctx, `DELETE FROM notification_user_states WHERE user_id = $1`, adminID)
 		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, adminID)
 		_, _ = db.ExecContext(ctx, `DELETE FROM users WHERE id = $1`, userID)
 	})
@@ -436,10 +437,11 @@ func TestCertificateRequestSubmissionApprovalRejectionAndDeleteWithDB(t *testing
 	if err := s.CreateCertificateRequest(ctx, notificationRequest); err != nil {
 		t.Fatalf("create notification request: %v", err)
 	}
-	items, unread, err := s.ListNotifications(ctx, adminID, 100)
+	page, err := s.ListNotifications(ctx, adminID, NotificationFilter{Limit: 100})
 	if err != nil {
 		t.Fatalf("list admin notifications: %v", err)
 	}
+	items, unread := page.Items, page.UnreadCount
 	if unread == 0 {
 		t.Fatal("new pending request must create an unread admin notification")
 	}

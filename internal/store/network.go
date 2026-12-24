@@ -79,14 +79,24 @@ func (s *Store) LatestNetworkDefaults(ctx context.Context) (NetworkDefaults, err
 }
 
 // PoolUsage reports the usage of an address pool.
+//
+// Total counts usable host addresses (network and broadcast excluded).
+// FixedUsed counts persistent static allocations from ip_allocations;
+// DynamicUsed counts distinct addresses currently leased to online VPN
+// sessions (vpn_sessions.ended_at IS NULL), deduplicated against fixed
+// allocations and the server address. Available subtracts the server
+// address itself from the usable total.
 type PoolUsage struct {
-	PoolID     uuid.UUID `json:"pool_id"`
-	Name       string    `json:"name"`
-	CIDR       string    `json:"cidr"`
-	Total      int       `json:"total"`
-	Used       int       `json:"used"`
-	Available  int       `json:"available"`
-	UsageRatio float64   `json:"usage_ratio"`
+	PoolID        uuid.UUID `json:"pool_id"`
+	Name          string    `json:"name"`
+	CIDR          string    `json:"cidr"`
+	ServerAddress string    `json:"server_address"`
+	Total         int       `json:"total"`
+	FixedUsed     int       `json:"fixed_used"`
+	DynamicUsed   int       `json:"dynamic_used"`
+	Used          int       `json:"used"`
+	Available     int       `json:"available"`
+	UsageRatio    float64   `json:"usage_ratio"`
 }
 
 // PoolUsageStats returns usage statistics for the default pool.
@@ -99,29 +109,101 @@ func (s *Store) PoolUsageStats(ctx context.Context) (PoolUsage, error) {
 	if err != nil {
 		return PoolUsage{}, err
 	}
-	var total, used int
-	err = s.DB.QueryRowContext(ctx, `
-		SELECT
-			(power(2, 32 - $1::int))::int,
-			(SELECT COUNT(*) FROM ip_allocations WHERE pool_id = $2 AND state IN ('reserved', 'active'))`,
-		network.Bits(), pool.ID).Scan(&total, &used)
+	network = network.Masked()
+	hostBits := 32 - network.Bits()
+	total := 0
+	if hostBits >= 2 {
+		total = (1 << uint(hostBits)) - 2
+	}
+	allocated, err := s.ActiveAllocationAddresses(ctx, pool.ID)
 	if err != nil {
 		return PoolUsage{}, err
 	}
+	sessionIPs, err := s.ActiveSessionIPs(ctx)
+	if err != nil {
+		return PoolUsage{}, err
+	}
+	server, _ := netip.ParseAddr(strings.TrimSpace(pool.ServerIP))
+	dynamic := 0
+	for _, raw := range sessionIPs {
+		addr, err := netip.ParseAddr(raw)
+		if err != nil || !network.Contains(addr) {
+			continue
+		}
+		if allocated[addr.String()] {
+			continue
+		}
+		if server.IsValid() && addr == server {
+			continue
+		}
+		dynamic++
+	}
+	used := len(allocated) + dynamic
 	available := total - used
+	if server.IsValid() {
+		available--
+	}
+	if available < 0 {
+		available = 0
+	}
 	ratio := 0.0
-	if total > 0 {
-		ratio = float64(used) / float64(total)
+	if assignable := total - 1; assignable > 0 {
+		ratio = float64(used) / float64(assignable)
 	}
 	return PoolUsage{
-		PoolID:     pool.ID,
-		Name:       pool.Name,
-		CIDR:       pool.CIDR,
-		Total:      total,
-		Used:       used,
-		Available:  available,
-		UsageRatio: ratio,
+		PoolID:        pool.ID,
+		Name:          pool.Name,
+		CIDR:          pool.CIDR,
+		ServerAddress: strings.TrimSpace(pool.ServerIP),
+		Total:         total,
+		FixedUsed:     len(allocated),
+		DynamicUsed:   dynamic,
+		Used:          used,
+		Available:     available,
+		UsageRatio:    ratio,
 	}, nil
+}
+
+// ActiveAllocationAddresses returns the set of addresses holding a
+// reserved/active allocation in the given pool.
+func (s *Store) ActiveAllocationAddresses(ctx context.Context, poolID uuid.UUID) (map[string]bool, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT host(address) FROM ip_allocations
+		WHERE pool_id = $1 AND state IN ('reserved', 'active')`, poolID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := map[string]bool{}
+	for rows.Next() {
+		var address string
+		if err := rows.Scan(&address); err != nil {
+			return nil, err
+		}
+		result[address] = true
+	}
+	return result, rows.Err()
+}
+
+// ActiveSessionIPs returns the VPN addresses currently held by online
+// (ended_at IS NULL) sessions. Callers filter by pool and dedupe.
+func (s *Store) ActiveSessionIPs(ctx context.Context) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT DISTINCT host(vpn_ip) FROM vpn_sessions
+		WHERE ended_at IS NULL AND vpn_ip IS NOT NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]string, 0)
+	for rows.Next() {
+		var address string
+		if err := rows.Scan(&address); err != nil {
+			return nil, err
+		}
+		result = append(result, address)
+	}
+	return result, rows.Err()
 }
 
 // PolicyUsageSummary counts certificates by routing policy mode.

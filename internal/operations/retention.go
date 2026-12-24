@@ -14,8 +14,8 @@ import (
 )
 
 // RetentionWorker applies the retention policy configured in system settings:
-// audit events, ended VPN sessions and expired backup records (with their
-// archives) are deleted automatically once they age past the configured
+// audit events, ended VPN sessions, expired backup records (with their
+// archives) and processed notification history are deleted automatically once they age past the configured
 // number of days. A value of 0 disables that category.
 type RetentionWorker struct {
 	Store      *store.Store
@@ -68,6 +68,13 @@ func (w *RetentionWorker) RunOnce(ctx context.Context) error {
 			return fmt.Errorf("backup retention cleanup failed: %w", err)
 		}
 		cleanup["backup_records"] = deleted
+	}
+	if settings.NotificationRetentionDays > 0 {
+		deleted, err := w.Store.DeleteExpiredNotifications(ctx, settings.NotificationRetentionDays)
+		if err != nil {
+			return fmt.Errorf("notification retention cleanup failed: %w", err)
+		}
+		cleanup["notifications"] = deleted
 	}
 
 	if len(cleanup) == 0 {

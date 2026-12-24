@@ -195,3 +195,32 @@ func (s *Store) ListOpenAlertFingerprints(ctx context.Context, prefix string) ([
 	}
 	return result, rows.Err()
 }
+
+// GetAlert returns one alert even when it is outside the recent list window.
+func (s *Store) GetAlert(ctx context.Context, id uuid.UUID) (*Alert, error) {
+	var alert Alert
+	var detail, action []byte
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT id, rule_id, code, level, fingerprint, state, COALESCE(target_type, ''), target_id,
+		       title, summary, action, detail, first_seen_at, last_seen_at, count,
+		       acknowledged_by, acknowledged_at, resolved_by, resolved_at, resolution_note
+		FROM alerts WHERE id = $1`, id).Scan(
+		&alert.ID, &alert.RuleID, &alert.Code, &alert.Level, &alert.Fingerprint, &alert.State,
+		&alert.TargetType, &alert.TargetID, &alert.Title, &alert.Summary, &action, &detail,
+		&alert.FirstSeenAt, &alert.LastSeenAt, &alert.Count, &alert.AcknowledgedBy,
+		&alert.AcknowledgedAt, &alert.ResolvedBy, &alert.ResolvedAt, &alert.ResolutionNote,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(action) > 0 {
+		_ = json.Unmarshal(action, &alert.Action)
+	}
+	if len(detail) > 0 {
+		_ = json.Unmarshal(detail, &alert.Detail)
+	}
+	return &alert, nil
+}

@@ -22,6 +22,7 @@ func validSettings() SystemSettings {
 		AuditRetentionDays:           180,
 		ConnectionRetentionDays:      90,
 		BackupRetentionDays:          30,
+		NotificationRetentionDays:    30,
 	}
 }
 
@@ -73,6 +74,7 @@ func TestSystemSettingsValidateRanges(t *testing.T) {
 		{"audit retention high", func(s *SystemSettings) { s.AuditRetentionDays = 3651 }},
 		{"connection retention high", func(s *SystemSettings) { s.ConnectionRetentionDays = 3651 }},
 		{"backup retention high", func(s *SystemSettings) { s.BackupRetentionDays = 3651 }},
+		{"notification retention high", func(s *SystemSettings) { s.NotificationRetentionDays = 3651 }},
 		{"rpo too long", func(s *SystemSettings) { s.RPOTarget = string(make([]byte, MaxSystemTextLength+1)) }},
 		{"rto too long", func(s *SystemSettings) { s.RTOTarget = string(make([]byte, MaxSystemTextLength+1)) }},
 	}
@@ -94,6 +96,7 @@ func TestSystemSettingsValidateAcceptsValid(t *testing.T) {
 	settings.AuditRetentionDays = 0
 	settings.ConnectionRetentionDays = 0
 	settings.BackupRetentionDays = 0
+	settings.NotificationRetentionDays = 0
 	if err := settings.validate(); err != nil {
 		t.Fatalf("disabled retention rejected: %v", err)
 	}
