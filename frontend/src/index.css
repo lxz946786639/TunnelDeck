@@ -56,6 +56,7 @@
 
   --animate-spin-slow: spin 1.2s linear infinite;
   --animate-shimmer: shimmer 1.4s ease-in-out infinite;
+  --animate-breathe: breathe 2.4s ease-in-out infinite;
 
   @keyframes shimmer {
     0%,
@@ -64,6 +65,18 @@
     }
     50% {
       opacity: 1;
+    }
+  }
+
+  @keyframes breathe {
+    0%,
+    100% {
+      opacity: 0.2;
+      transform: scale(0.7);
+    }
+    50% {
+      opacity: 0.85;
+      transform: scale(1.5);
     }
   }
 }

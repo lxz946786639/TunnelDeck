@@ -65,6 +65,23 @@ export function Tag({
   )
 }
 
+/**
+ * 在线/活跃标识：绿色呼吸圆点 + 文字，专用于“会话在线 / 服务在线”这类活跃态，
+ * 比带边框的 Tag 更轻、语义更直接。非活跃态（离线 / 未知 / 已结束）仍用 Tag 或纯文本。
+ * 呼吸动画自动受全局 prefers-reduced-motion 降级。
+ */
+export function OnlineBadge({ label = '在线', className }: { label?: string; className?: string }) {
+  return (
+    <span className={cx('inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-medium text-ok', className)}>
+      <span className="relative inline-flex size-2 shrink-0" aria-hidden>
+        <span className="absolute inset-0 animate-breathe rounded-full bg-ok" />
+        <span className="m-auto size-1.5 rounded-full bg-ok" />
+      </span>
+      {label}
+    </span>
+  )
+}
+
 /** 未经现场确认的部署事实：待核实 / 未配置 / 未知。 */
 export function Unverified({ kind = '待核实', note }: { kind?: '待核实' | '未配置' | '未知'; note?: string }) {
   const icon =

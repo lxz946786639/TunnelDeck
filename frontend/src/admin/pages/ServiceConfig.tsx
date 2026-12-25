@@ -14,7 +14,7 @@ import {
 } from "../../ds/primitives";
 import { Banner } from "../../ds/feedback";
 import { Modal, ConfirmDialog, useToast } from "../../ds/overlay";
-import { Tag } from "../../ds/status";
+import { OnlineBadge, Tag } from "../../ds/status";
 import { DataTable } from "../../ds/table";
 import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
 import { fmtDateTime, requestFailureMessage } from "../../lib/format";
@@ -442,7 +442,7 @@ export default function ServiceConfig() {
                 {
                   label: "服务状态",
                   value: (
-                    <Tag tone={status.online ? "ok" : "bad"}>{status.online ? "在线" : "离线"}</Tag>
+                    status.online ? <OnlineBadge /> : <Tag tone="bad">离线</Tag>
                   ),
                 },
                 { label: "服务 PID", value: status.pid != null ? String(status.pid) : "—" },

@@ -105,14 +105,16 @@ describe("Portal Overview recent connection activity", () => {
     platform: "Windows",
   });
 
-  it("marks the ongoing session with the green online tag", () => {
+  it("marks the ongoing session with the breathing green online badge", () => {
     mocks.portal.certificates = [liveCert() as never];
     mocks.portal.sessions = [liveConn() as never];
     render(<Overview />);
-    // Top status card plus the recent-connection row both carry the ok tag.
+    // Top status card plus the recent-connection row both carry the online badge.
     const tags = screen.getAllByText("在线");
     expect(tags.length).toBeGreaterThanOrEqual(2);
     expect(tags.every((el) => el.className.includes("text-ok"))).toBe(true);
+    // Every badge renders the breathing halo dot (OnlineBadge), not a plain tag.
+    expect(tags.every((el) => el.querySelector(".animate-breathe") !== null)).toBe(true);
     expect(screen.queryByText("进行中")).not.toBeInTheDocument();
   });
 
