@@ -45,7 +45,8 @@ func TestEnsurePKIReappliesPermissionsAndLeavesTLSCryptAlone(t *testing.T) {
 		"private/client.key": 0o600,
 		"private/server.key": 0o640,
 		"issued/server.crt":  0o644,
-		"private":            0o750,
+		"issued":             0o711,
+		"private":            0o711,
 		"tls-crypt.key":      0o600,
 	} {
 		info, err := os.Stat(filepath.Join(pkiDir, path))
@@ -55,6 +56,15 @@ func TestEnsurePKIReappliesPermissionsAndLeavesTLSCryptAlone(t *testing.T) {
 		if got := info.Mode().Perm(); got != want {
 			t.Errorf("%s permissions = %#o, want %#o", path, got, want)
 		}
+	}
+	// The PKI root itself must stay traversable for the unprivileged OpenVPN
+	// user (CRL hot reload stats crl.pem through it before every handshake).
+	rootInfo, err := os.Stat(pkiDir)
+	if err != nil {
+		t.Fatalf("stat pki root: %v", err)
+	}
+	if got := rootInfo.Mode().Perm(); got != 0o711 {
+		t.Errorf("pki root permissions = %#o, want %#o", got, 0o711)
 	}
 }
 

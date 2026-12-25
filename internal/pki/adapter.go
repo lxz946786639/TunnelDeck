@@ -67,7 +67,11 @@ func (a Adapter) EnsurePKI(ctx context.Context) error {
 	if !filepath.IsAbs(a.PKIDir) || !filepath.IsAbs(a.Binary) {
 		return errors.New("PKI paths must be absolute")
 	}
-	if err := os.MkdirAll(a.PKIDir, 0o750); err != nil {
+	// 0711: the OpenVPN container drops privileges to nobody and must be able
+	// to traverse the PKI tree to stat/read public files at runtime (notably
+	// crl.pem, which OpenVPN re-stats before every TLS handshake to
+	// hot-reload revocations), while still being unable to list contents.
+	if err := os.MkdirAll(a.PKIDir, 0o711); err != nil {
 		return fmt.Errorf("create PKI directory: %w", err)
 	}
 	missing := make([]string, 0)
@@ -422,6 +426,9 @@ func (a Adapter) run(ctx context.Context, args ...string) (Result, error) {
 // FixPKIPermissions applies the shared-volume policy. Public PKI material is
 // readable by both containers. OpenVPN only needs server.key; client keys and
 // ca.key stay owner-only even though both containers share the volume.
+// Directories are 0711 (traversable but not listable) so the unprivileged
+// OpenVPN user can stat/read the public files it needs at runtime; Easy-RSA
+// would otherwise reset every directory to 0750 after each operation.
 func (a Adapter) FixPKIPermissions() error {
 	return filepath.Walk(a.PKIDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
@@ -436,7 +443,7 @@ func (a Adapter) FixPKIPermissions() error {
 			return filepath.SkipDir
 		}
 		if info.IsDir() {
-			mode := os.FileMode(0o750)
+			mode := os.FileMode(0o711)
 			if info.Name() == "tmp" {
 				mode = 0o700
 			}
