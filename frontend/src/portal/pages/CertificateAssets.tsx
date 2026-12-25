@@ -86,6 +86,26 @@ export function expiryText(d: PortalCertificateAsset) {
   return `${fmtDate(d.notAfter)} 到期（${remaining.text}）`;
 }
 
+/** Complementary text for the card expiry line: the status tag already
+ * carries the status word, so only the extra hint is rendered next to it. */
+function expiryLineText(d: PortalCertificateAsset): string {
+  switch (d.certStatus) {
+    case "revoked":
+    case "disabled":
+      return "请重新申请";
+    case "pending":
+    case "issuing":
+    case "unissued":
+      return "";
+    case "failed":
+      return d.certificate_type === "temp" ? "可删除后重新申请" : "可申请重签或删除";
+    case "rejected":
+      return "该记录不可使用";
+    default:
+      return expiryText(d);
+  }
+}
+
 /** True when the certificate's certificate/config can no longer be used at all. */
 export function certificateUnavailable(d: PortalCertificateAsset) {
   return ["revoked", "disabled", "failed", "rejected"].includes(d.certStatus);
@@ -646,6 +666,7 @@ export default function CertificateAssets({ id }: { id: string }) {
                       return request?.certificateId === d.id && !cr.saved;
                     })
                   : undefined;
+                const expiryLine = expiryLineText(d);
                 return (
                   <Card key={d.id} className="flex h-full flex-col">
                     <div className="flex flex-1 items-start gap-3 p-4">
@@ -657,13 +678,13 @@ export default function CertificateAssets({ id }: { id: string }) {
                           <Tag tone={isTemp(d) ? "warn" : "ok"}>{isTemp(d) ? "临时" : "普通"}</Tag>
                           <p className="truncate font-medium">{d.name}</p>
                         </div>
-                        <div className="mt-1.5">
-                          <CertTag d={d} />
-                        </div>
                         <p className="mt-1 text-xs text-ink-3">
                           {d.platform} · {d.current_cn ? <Mono className="text-ink-2">{d.current_cn}</Mono> : "未签发"}
                         </p>
-                        <p className="mt-1 text-xs text-ink-3">{expiryText(d)}</p>
+                        <p className="mt-1 flex items-center gap-2 text-xs text-ink-3">
+                          <CertTag d={d} />
+                          {expiryLine && <span className="truncate">{expiryLine}</span>}
+                        </p>
                         <p className="mt-1 text-xs text-ink-3">
                           最近连接{" "}
                           {d.last_seen_at ? `${fmtDateTime(d.last_seen_at)}（${fmtRelative(d.last_seen_at)}）` : "从未连接"}
