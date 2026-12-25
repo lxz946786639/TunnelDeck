@@ -267,17 +267,19 @@ export default function Overview() {
                 <li key={c.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 text-sm">
                   <span className="w-28 truncate">{d?.name}</span>
                   <span className="text-ink-2">{fmtDateTime(c.startedAt)}</span>
-                  <span className="text-ink-3">
-                    {c.endedAt
-                      ? fmtDuration(
-                          Math.round(
-                            (new Date(c.endedAt).getTime() - new Date(c.startedAt).getTime()) / 1000,
-                          ),
-                        )
-                      : stale
-                        ? "状态未知"
-                        : "进行中"}
-                  </span>
+                  {c.endedAt ? (
+                    <span className="text-ink-3">
+                      {fmtDuration(
+                        Math.round(
+                          (new Date(c.endedAt).getTime() - new Date(c.startedAt).getTime()) / 1000,
+                        ),
+                      )}
+                    </span>
+                  ) : stale ? (
+                    <span className="text-ink-3">状态未知</span>
+                  ) : (
+                    <Tag tone="ok">在线</Tag>
+                  )}
                   <span className="ml-auto text-ink-2">
                     ↓ <Bytes value={c.bytesIn} /> · ↑ <Bytes value={c.bytesOut} />
                   </span>

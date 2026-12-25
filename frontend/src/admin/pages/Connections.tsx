@@ -216,7 +216,18 @@ export default function Connections() {
         <>
           {fmtDateTime(c.startedAt, true).slice(5, 16)}
           <span className={small}>
-            {realtime ? (stale ? "状态未知" : fmtDuration(duration(c))) : fmtDuration(duration(c))}
+            {realtime ? (
+              stale ? (
+                "状态未知"
+              ) : (
+                <>
+                  <Tag tone="ok" className="mr-1 align-middle">在线</Tag>
+                  {fmtDuration(duration(c))}
+                </>
+              )
+            ) : (
+              fmtDuration(duration(c))
+            )}
           </span>
         </>
       ),
@@ -520,7 +531,7 @@ export default function Connections() {
                 },
                 {
                   label: "状态 / 结束原因",
-                  value: session.reason || (stale ? "状态未知" : "在线"),
+                  value: session.reason || (stale ? "状态未知" : <Tag tone="ok">在线</Tag>),
                 },
                 {
                   label: "累计上传 / 下载",

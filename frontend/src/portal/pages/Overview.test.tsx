@@ -82,3 +82,47 @@ describe("Portal Overview temporary certificate banner", () => {
     expect(screen.queryByText("申请重签")).not.toBeInTheDocument();
   });
 });
+
+describe("Portal Overview recent connection activity", () => {
+  const liveConn = () => ({
+    id: "s-live",
+    userId: "u-test",
+    certificateId: "c-live",
+    startedAt: new Date(Date.now() - 60000).toISOString(),
+    endedAt: null,
+    sourceAddr: "127.0.0.1",
+    vpn: "10.8.0.2",
+    bytesIn: 1024,
+    bytesOut: 2048,
+    inferred: false,
+  });
+  const liveCert = () => ({
+    id: "c-live",
+    name: "work-pc",
+    certStatus: "valid",
+    notAfter: "2027-12-21T00:00:00Z",
+    config_ready: true,
+    platform: "Windows",
+  });
+
+  it("marks the ongoing session with the green online tag", () => {
+    mocks.portal.certificates = [liveCert() as never];
+    mocks.portal.sessions = [liveConn() as never];
+    render(<Overview />);
+    // Top status card plus the recent-connection row both carry the ok tag.
+    const tags = screen.getAllByText("在线");
+    expect(tags.length).toBeGreaterThanOrEqual(2);
+    expect(tags.every((el) => el.className.includes("text-ok"))).toBe(true);
+    expect(screen.queryByText("进行中")).not.toBeInTheDocument();
+  });
+
+  it("never fakes online state while collection is stale", () => {
+    mocks.portal.certificates = [liveCert() as never];
+    mocks.portal.sessions = [liveConn() as never];
+    mocks.portal.stale = true;
+    render(<Overview />);
+    // Stale collection degrades to skeletons: no online claim anywhere.
+    expect(screen.queryByText("在线")).not.toBeInTheDocument();
+    expect(screen.queryByText("进行中")).not.toBeInTheDocument();
+  });
+});

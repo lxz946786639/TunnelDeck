@@ -168,7 +168,14 @@ export default function History() {
                   {
                     key: "ended",
                     title: "结束时间",
-                    render: (c) => (c.endedAt ? fmtDateTime(c.endedAt) : stale ? "未知" : "在线"),
+                    render: (c) =>
+                      c.endedAt ? (
+                        fmtDateTime(c.endedAt)
+                      ) : stale ? (
+                        "未知"
+                      ) : (
+                        <Tag tone="ok">在线</Tag>
+                      ),
                     sortValue: (c) => c.endedAt || c.startedAt,
                   },
                   {
