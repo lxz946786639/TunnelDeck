@@ -656,6 +656,8 @@ export default function CertificateAssets({ id }: { id: string }) {
                         <div className="flex items-center gap-2">
                           <Tag tone={isTemp(d) ? "warn" : "ok"}>{isTemp(d) ? "临时" : "普通"}</Tag>
                           <p className="truncate font-medium">{d.name}</p>
+                        </div>
+                        <div className="mt-1.5">
                           <CertTag d={d} />
                         </div>
                         <p className="mt-1 text-xs text-ink-3">
