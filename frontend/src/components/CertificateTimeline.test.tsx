@@ -16,6 +16,7 @@ const base: ApiCertificateTimeline = {
       id: "r-1",
       user_id: "u-1",
       certificate_id: "c-1",
+      certificate_type: "normal",
       kind: "reissue",
       certificate_name: "工作电脑",
       platform: "Windows",

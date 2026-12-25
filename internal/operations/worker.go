@@ -39,6 +39,7 @@ type Worker struct {
 	Store                *store.Store
 	Executor             Executor
 	Issuer               *CertificateIssuer
+	TempMigrate          *TempCertificateMigrator
 	Lifecycle            *LifecycleExecutor
 	PolicyApply          *PolicyApplyExecutor
 	ServerConfigApply    *ServerConfigApplyExecutor
@@ -66,6 +67,9 @@ func NewWorker(db *store.Store, executor Executor, poll, lease time.Duration) *W
 func (w *Worker) execute(ctx context.Context, op domain.Operation, input json.RawMessage) (any, error) {
 	if op.Type == "certificate_issue" && w.Issuer != nil {
 		return w.Issuer.Execute(ctx, op, input)
+	}
+	if op.Type == "certificate_migrate_temp" && w.TempMigrate != nil {
+		return w.TempMigrate.Execute(ctx, op, input)
 	}
 	if (op.Type == "certificate_renew" || op.Type == "certificate_rotate" || op.Type == "certificate_revoke" || op.Type == "crl_publish" || op.Type == "certificate_delete" || op.Type == "user_delete" || op.Type == "user_disable") && w.Lifecycle != nil {
 		return w.Lifecycle.Execute(ctx, op, input)
@@ -372,7 +376,8 @@ func safeError(err error) string {
 }
 
 type operationDefinition struct {
-	autoRetry bool
+	autoRetry  bool
+	systemOnly bool
 }
 
 // operationDefinitions is the single backend registry for supported operation
@@ -382,6 +387,7 @@ var operationDefinitions = map[string]operationDefinition{
 	"agent_status":             {autoRetry: true},
 	"ccd_read":                 {autoRetry: true},
 	"certificate_issue":        {},
+	"certificate_migrate_temp": {systemOnly: true},
 	"certificate_renew":        {},
 	"certificate_rotate":       {},
 	"certificate_revoke":       {},
@@ -398,6 +404,14 @@ var operationDefinitions = map[string]operationDefinition{
 	"certificate_delete":       {},
 	"user_delete":              {},
 	"user_disable":             {},
+}
+
+// IsSystemOnlyType reports operation types that may only be inserted by
+// server-side orchestration and must not be accepted by the generic operation
+// creation endpoint.
+func IsSystemOnlyType(operationType string) bool {
+	definition, ok := operationDefinitions[operationType]
+	return ok && definition.systemOnly
 }
 
 func autoRetryable(operationType string) bool {

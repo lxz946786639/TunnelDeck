@@ -70,6 +70,27 @@ export const submitCertificateRequest = (input: SubmitCertificateRequestInput) =
     method: "POST",
     body: JSON.stringify(input),
   });
+export const quickCertificateRequest = () =>
+  apiFetch<{ request_id: string; certificate_id: string; operation_id: string }>("/me/quick-certificate-requests", {
+    method: "POST",
+  });
+export const renewMyCertificateAsset = (certificateId: string) =>
+  apiFetch<{ operation_id: string; replayed?: boolean }>(`/me/certificates/${certificateId}/renew`, {
+    method: "POST",
+  });
+/** 查看当前用户名下证书的任务进度（用于续期后自动刷新状态）。 */
+export const myCertificateOperation = (operationId: string, signal?: AbortSignal) =>
+  apiFetch<{ operation: ApiOperation }>("/operations/" + operationId, { signal });
+export type ApiPortalSystemSettings = {
+  password_min_length: number;
+  certificate_limit_per_user: number;
+  temp_cert_enabled: boolean;
+  temp_cert_allowed_routes: string[];
+  temp_cert_validity_hours: number;
+  temp_cert_limit_per_user: number;
+};
+export const mySystemSettings = () =>
+  apiFetch<{ settings: ApiPortalSystemSettings }>("/me/system-settings");
 export type ApiCertificateAssetCertificate = {
   id: string;
   common_name?: string;
@@ -96,6 +117,16 @@ export const deleteMyCertificateAsset = (certificateId: string) =>
 
 export const myCertificateVpnCredential = (certificateId: string) =>
   apiFetch<{ credential: ApiVpnCredential }>(`/me/certificates/${certificateId}/vpn-credential`);
+export type ApiTempCertificateCredential = {
+  certificate_id: string;
+  vpn_username: string;
+  password: string;
+};
+/** 临时证书的初始密码不可修改，因此可由证书所有者反复读取。 */
+export const myCertificateInitialPassword = (certificateId: string) =>
+  apiFetch<ApiTempCertificateCredential>(
+    `/me/certificates/${certificateId}/vpn-credential/initial-password`,
+  );
 export const myCertificateAssetTimeline = (certificateId: string, signal?: AbortSignal) =>
   apiFetch<ApiCertificateTimeline>(`/me/certificates/${certificateId}/timeline`, { signal });
 

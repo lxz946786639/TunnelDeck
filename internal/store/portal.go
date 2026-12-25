@@ -20,6 +20,7 @@ type CertificateRequest struct {
 	UserID          uuid.UUID  `json:"user_id"`
 	CertificateID   *uuid.UUID `json:"certificate_id,omitempty"`
 	Kind            string     `json:"kind"`
+	CertificateType string     `json:"certificate_type"`
 	CertificateName string     `json:"certificate_name"`
 	Platform        string     `json:"platform"`
 	Reason          string     `json:"reason"`
@@ -61,23 +62,30 @@ func (s *Store) CreateCertificateRequest(ctx context.Context, req CertificateReq
 		return err
 	}
 	defer tx.Rollback()
-	if req.Kind == "new_certificate" {
-		var lockedUser uuid.UUID
-		if err := tx.QueryRowContext(ctx, "SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL AND deleted_state IS NULL FOR UPDATE", req.UserID).Scan(&lockedUser); err != nil {
-			return err
-		}
-		var used int
-		query := "SELECT (SELECT COUNT(*) FROM certificates WHERE user_id = $1 AND deleted_at IS NULL AND state IN ('pending','active','expiring')) + (SELECT COUNT(*) FROM certificate_requests WHERE user_id = $1 AND kind = 'new_certificate' AND state = 'pending')"
-		if err := tx.QueryRowContext(ctx, query, req.UserID).Scan(&used); err != nil {
-			return err
-		}
-		if used >= s.SystemSettingsValue().CertificateAssetLimitPerUser {
-			return errors.New("certificate quota exceeded")
-		}
+	if req.Kind == "quick_temp" {
+		return errors.New("quick_temp requests are created by quick issuance only")
 	}
-	query := "INSERT INTO certificate_requests(id, user_id, certificate_id, kind, certificate_name, platform, reason, state, " +
+	certificateType := req.CertificateType
+	if certificateType == "" {
+		certificateType = "normal"
+	}
+	if certificateType != "normal" {
+		return errors.New("invalid certificate type")
+	}
+	var lockedUser uuid.UUID
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL AND deleted_state IS NULL FOR UPDATE", req.UserID).Scan(&lockedUser); err != nil {
+		return err
+	}
+	used, err := s.countOwnedCertificatesTx(ctx, tx, req.UserID, "normal", nil, nil)
+	if err != nil {
+		return err
+	}
+	if used >= s.SystemSettingsValue().CertificateAssetLimitPerUser {
+		return errors.New("certificate quota exceeded")
+	}
+	query := "INSERT INTO certificate_requests(id, user_id, certificate_id, kind, certificate_type, certificate_name, platform, reason, state, " +
 		"validity_days, fixed_ip, policy, vpn_credential_mode, vpn_password_encrypted, requested_route_cidrs, requested_fixed_ip, coverage_exception_note) " +
-		"VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8,$9,$10,$11,$12,$13,$14,$15)"
+		"VALUES ($1,$2,$3,$4,'normal',$5,$6,$7,'pending',$8,$9,$10,$11,$12,$13,$14,$15)"
 	_, err = tx.ExecContext(ctx, query,
 		req.ID, req.UserID, req.CertificateID, req.Kind, req.CertificateName, req.Platform, req.Reason,
 		req.ValidityDays, req.FixedIP, stringPolicy(req.Policy), req.VpnCredentialMode, req.VpnPasswordEncrypted,
@@ -140,7 +148,7 @@ func (s *Store) UpdateCertificateRequestReview(ctx context.Context, req Certific
 	return tx.Commit()
 }
 
-const certificateRequestColumns = `id, user_id, certificate_id, kind, certificate_name, platform, reason, state,
+const certificateRequestColumns = `id, user_id, certificate_id, kind, certificate_type, certificate_name, platform, reason, state,
 	reviewed_by, reviewed_at, created_at, validity_days, fixed_ip, policy, vpn_credential_mode,
 	vpn_username, vpn_password_encrypted, credential_delivery_encrypted, password_revealed_at, credential_delivery_ready,
 	requested_route_cidrs, requested_fixed_ip, coverage_exception_note, review_note`
@@ -149,7 +157,7 @@ func scanCertificateRequest(scanner interface{ Scan(...any) error }) (Certificat
 	var req CertificateRequest
 	var policyJSON string
 	var requestedRoutes, requestedFixedIP, exceptionNote []byte
-	err := scanner.Scan(&req.ID, &req.UserID, &req.CertificateID, &req.Kind, &req.CertificateName, &req.Platform, &req.Reason, &req.State,
+	err := scanner.Scan(&req.ID, &req.UserID, &req.CertificateID, &req.Kind, &req.CertificateType, &req.CertificateName, &req.Platform, &req.Reason, &req.State,
 		&req.ReviewedBy, &req.ReviewedAt, &req.CreatedAt, &req.ValidityDays, &req.FixedIP, &policyJSON, &req.VpnCredentialMode,
 		&req.VpnUsername, &req.VpnPasswordEncrypted, &req.CredentialDeliveryCipher, &req.PasswordRevealedAt, &req.CredentialDeliveryReady,
 		&requestedRoutes, &requestedFixedIP, &exceptionNote, &req.ReviewNote)
@@ -275,9 +283,9 @@ func (s *Store) FindOwnedCertificateAsset(ctx context.Context, userID, certifica
 	var d domain.CertificateAsset
 	var state string
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT id, user_id, name, platform, COALESCE(current_cn,''), state, device_description, note, config_ready, last_seen_at, created_at, active_routing_policy_revision_id
+		SELECT id, user_id, name, platform, COALESCE(current_cn,''), certificate_type, state, device_description, note, config_ready, last_seen_at, created_at, active_routing_policy_revision_id
 		FROM certificates WHERE id = $1 AND user_id = $2 AND deleted_at IS NULL`, certificateID, userID).
-		Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.CurrentCN, &state, &d.DeviceDescription, &d.Note, &d.ConfigReady, &d.LastSeenAt, &d.CreatedAt, &d.PolicyRevision)
+		Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.CurrentCN, &d.CertificateType, &state, &d.DeviceDescription, &d.Note, &d.ConfigReady, &d.LastSeenAt, &d.CreatedAt, &d.PolicyRevision)
 	if err != nil {
 		return domain.CertificateAsset{}, err
 	}
@@ -421,7 +429,7 @@ func (s *Store) FindLatestCertificateRequestIssueOperationStates(ctx context.Con
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT DISTINCT ON (input->>'request_id') input->>'request_id', state
 		FROM operations
-		WHERE type = 'certificate_issue'
+		WHERE type IN ('certificate_issue', 'certificate_migrate_temp')
 		  AND input->>'request_id' = ANY($1::text[])
 		ORDER BY input->>'request_id', created_at DESC, id DESC`, ids)
 	if err != nil {

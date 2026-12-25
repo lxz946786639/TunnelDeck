@@ -59,20 +59,34 @@ func (s *Store) CreateCertificateAssetForOperation(ctx context.Context, asset do
 		if err := tx.QueryRowContext(ctx, "SELECT id FROM users WHERE id = $1 AND deleted_at IS NULL AND deleted_state IS NULL FOR UPDATE", *asset.UserID).Scan(&lockedUser); err != nil {
 			return domain.CertificateAsset{}, err
 		}
-		var used int
-		query := "SELECT (SELECT COUNT(*) FROM certificates WHERE user_id = $1 AND deleted_at IS NULL AND state IN ('pending','active','expiring')) + " +
-			"(SELECT COUNT(*) FROM certificate_requests WHERE user_id = $1 AND kind = 'new_certificate' AND state = 'pending')"
-		if err := tx.QueryRowContext(ctx, query, *asset.UserID).Scan(&used); err != nil {
+		certificateType := asset.CertificateType
+		if certificateType == "" {
+			certificateType = "normal"
+		}
+		if certificateType != "normal" && certificateType != "temp" {
+			return domain.CertificateAsset{}, errors.New("invalid certificate type")
+		}
+		used, err := s.countOwnedCertificatesTx(ctx, tx, *asset.UserID, certificateType, nil, nil)
+		if err != nil {
 			return domain.CertificateAsset{}, err
 		}
-		if used >= s.SystemSettingsValue().CertificateAssetLimitPerUser {
+		settings := s.SystemSettingsValue()
+		limit := settings.CertificateAssetLimitPerUser
+		if certificateType == "temp" {
+			limit = settings.TempCertLimitPerUser
+		}
+		if used >= limit {
 			return domain.CertificateAsset{}, errors.New("certificate quota exceeded")
 		}
 	}
 
-	query := "INSERT INTO certificates(id, user_id, name, platform, current_cn, state, note, device_description, config_ready, creation_operation_id) " +
-		"VALUES ($1,$2,$3,$4,NULLIF($5,''),$6,$7,$8,$9,$10) ON CONFLICT (creation_operation_id) DO NOTHING"
-	if _, err := tx.ExecContext(ctx, query, asset.ID, asset.UserID, asset.Name, asset.Platform, asset.CurrentCN, asset.State, asset.Note, asset.DeviceDescription, asset.ConfigReady, operationID); err != nil {
+	certificateType := asset.CertificateType
+	if certificateType == "" {
+		certificateType = "normal"
+	}
+	query := "INSERT INTO certificates(id, user_id, name, platform, current_cn, certificate_type, state, note, device_description, config_ready, creation_operation_id) " +
+		"VALUES ($1,$2,$3,$4,NULLIF($5,''),$6,$7,$8,$9,$10,$11) ON CONFLICT (creation_operation_id) DO NOTHING"
+	if _, err := tx.ExecContext(ctx, query, asset.ID, asset.UserID, asset.Name, asset.Platform, asset.CurrentCN, certificateType, asset.State, asset.Note, asset.DeviceDescription, asset.ConfigReady, operationID); err != nil {
 		return domain.CertificateAsset{}, err
 	}
 	if err := tx.QueryRowContext(ctx, "SELECT id FROM certificates WHERE creation_operation_id = $1", operationID).Scan(&existingID); err != nil {

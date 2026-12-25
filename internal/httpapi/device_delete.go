@@ -70,7 +70,7 @@ func (s *Server) checkActiveOperation(r *http.Request, certificateID uuid.UUID) 
 		return err
 	}
 	for _, op := range ops {
-		if op.Type == "certificate_delete" || op.Type == "user_delete" || op.Type == "certificate_issue" || op.Type == "certificate_renew" || op.Type == "certificate_rotate" || op.Type == "certificate_revoke" {
+		if op.Type == "certificate_delete" || op.Type == "user_delete" || op.Type == "certificate_issue" || op.Type == "certificate_migrate_temp" || op.Type == "certificate_renew" || op.Type == "certificate_rotate" || op.Type == "certificate_revoke" {
 			return activeOperationConflict(op)
 		}
 	}

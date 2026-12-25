@@ -77,6 +77,12 @@ func (c Client) RevokeCertificate(ctx context.Context, requestID, commonName str
 	return c.call(ctx, requestID, "RevokeCertificate", map[string]string{"common_name": commonName})
 }
 
+// RevokeCertificateAll revokes the current certificate and any Easy-RSA
+// renewed/expired archive for the common name. Used only for migration.
+func (c Client) RevokeCertificateAll(ctx context.Context, requestID, commonName string) (any, error) {
+	return c.call(ctx, requestID, "RevokeCertificateAll", map[string]string{"common_name": commonName})
+}
+
 func (c Client) GenerateAndPublishCRL(ctx context.Context, requestID string) (any, error) {
 	return c.call(ctx, requestID, "GenerateAndPublishCRL", map[string]any{})
 }

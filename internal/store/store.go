@@ -193,8 +193,64 @@ func (s *Store) CountActiveAdmins(ctx context.Context) (int, error) {
 }
 
 func (s *Store) CountOwnedCertificateAssets(ctx context.Context, userID uuid.UUID) (int, error) {
+	return s.countOwnedCertificates(ctx, s.DB, userID, "normal", nil, nil)
+}
+
+func (s *Store) CountOwnedCertificateAssetsForType(ctx context.Context, userID uuid.UUID, certType string) (int, error) {
+	if certType != "temp" {
+		certType = "normal"
+	}
+	return s.countOwnedCertificates(ctx, s.DB, userID, certType, nil, nil)
+}
+
+func (s *Store) CountOwnedCertificateAssetsForTypeExcludingCertificate(ctx context.Context, userID uuid.UUID, certType string, excludeCertificate uuid.UUID) (int, error) {
+	if certType != "temp" {
+		certType = "normal"
+	}
+	return s.countOwnedCertificates(ctx, s.DB, userID, certType, nil, &excludeCertificate)
+}
+
+type queryRower interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// countOwnedCertificatesTx counts certificates and pending delivery requests of
+// one type. Queries run on the caller's transaction so user-row locking makes
+// the quota check concurrency-safe. excludeRequest excludes a request being
+// approved or superseded; excludeCertificate excludes a certificate being renewed.
+func (s *Store) countOwnedCertificatesTx(ctx context.Context, tx *sql.Tx, userID uuid.UUID, certType string, excludeRequest *uuid.UUID, excludeCertificate *uuid.UUID) (int, error) {
+	return s.countOwnedCertificates(ctx, tx, userID, certType, excludeRequest, excludeCertificate)
+}
+
+func (s *Store) countOwnedCertificates(ctx context.Context, db queryRower, userID uuid.UUID, certType string, excludeRequest *uuid.UUID, excludeCertificate *uuid.UUID) (int, error) {
 	var count int
-	err := s.DB.QueryRowContext(ctx, "SELECT (SELECT COUNT(*) FROM certificates WHERE user_id = $1 AND deleted_at IS NULL AND state IN ('pending','active','expiring')) + (SELECT COUNT(*) FROM certificate_requests WHERE user_id = $1 AND kind = 'new_certificate' AND state = 'pending')", userID).Scan(&count)
+	if certType == "temp" {
+		err := db.QueryRowContext(ctx, `
+			SELECT
+			  (SELECT COUNT(*) FROM certificates
+			   WHERE user_id=$1 AND deleted_at IS NULL AND certificate_type='temp'
+			     AND state IN ('pending','active','expiring','expired')
+			     AND ($3::uuid IS NULL OR id<>$3)) +
+			  (SELECT COUNT(*) FROM certificate_requests r
+			   WHERE r.user_id=$1 AND r.certificate_type='temp'
+			     AND r.state IN ('pending','approved') AND r.credential_delivery_ready=false
+			     AND ($2::uuid IS NULL OR r.id<>$2)
+			     AND ($3::uuid IS NULL OR r.certificate_id IS NULL OR r.certificate_id<>$3)
+			     AND (r.certificate_id IS NULL OR EXISTS (
+			       SELECT 1 FROM certificates c WHERE c.id=r.certificate_id AND c.deleted_at IS NULL)))`,
+			userID, excludeRequest, excludeCertificate).Scan(&count)
+		return count, err
+	}
+	err := db.QueryRowContext(ctx, `
+		SELECT
+		  (SELECT COUNT(*) FROM certificates
+		   WHERE user_id=$1 AND deleted_at IS NULL AND certificate_type='normal'
+		     AND state IN ('pending','active','expiring')
+		     AND ($3::uuid IS NULL OR id<>$3)) +
+		  (SELECT COUNT(*) FROM certificate_requests r
+		   WHERE r.user_id=$1 AND r.certificate_type='normal' AND r.kind='new_certificate'
+		     AND r.state='pending' AND ($2::uuid IS NULL OR r.id<>$2))`,
+		userID, excludeRequest, excludeCertificate).Scan(&count)
 	return count, err
 }
 
@@ -266,9 +322,9 @@ func (s *Store) ListCertificateAssets(ctx context.Context, userID *uuid.UUID, li
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
-	query, args := "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.state, d.device_description, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.certificate_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM certificates d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificate_versions WHERE certificate_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN certificate_vpn_credentials v ON v.certificate_id = d.id WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT $1", []any{limit}
+	query, args := "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.certificate_type, d.state, d.device_description, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.certificate_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM certificates d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificate_versions WHERE certificate_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN certificate_vpn_credentials v ON v.certificate_id = d.id WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT $1", []any{limit}
 	if userID != nil {
-		query = "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.state, d.device_description, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.certificate_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM certificates d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificate_versions WHERE certificate_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN certificate_vpn_credentials v ON v.certificate_id = d.id WHERE d.deleted_at IS NULL AND d.user_id = $1 ORDER BY d.created_at DESC LIMIT $2"
+		query = "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.certificate_type, d.state, d.device_description, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.certificate_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM certificates d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificate_versions WHERE certificate_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN certificate_vpn_credentials v ON v.certificate_id = d.id WHERE d.deleted_at IS NULL AND d.user_id = $1 ORDER BY d.created_at DESC LIMIT $2"
 		args = []any{*userID, limit}
 	}
 	return s.listCertificateAssetsQuery(ctx, query, args...)
@@ -278,7 +334,7 @@ func (s *Store) ListCertificateAssetsAfter(ctx context.Context, userID *uuid.UUI
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	query := "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.state, d.device_description, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.certificate_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM certificates d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificate_versions WHERE certificate_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN certificate_vpn_credentials v ON v.certificate_id = d.id WHERE d.deleted_at IS NULL AND (d.created_at, d.id) < ($1, $2)"
+	query := "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.certificate_type, d.state, d.device_description, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.certificate_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM certificates d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificate_versions WHERE certificate_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN certificate_vpn_credentials v ON v.certificate_id = d.id WHERE d.deleted_at IS NULL AND (d.created_at, d.id) < ($1, $2)"
 	args := []any{after, afterID}
 	if userID != nil {
 		query += " AND user_id = $3"
@@ -338,7 +394,7 @@ func scanCertificateAssetWithExtras(rows *sql.Rows) (domain.CertificateAsset, er
 	var polBypassDHCP sql.NullBool
 	var polInherited sql.NullBool
 	var polSource sql.NullString
-	if err := rows.Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.CurrentCN, &state, &d.DeviceDescription, &d.Note, &d.ConfigReady, &d.LastSeenAt, &d.CreatedAt, &d.PolicyRevision, &polMode, &polRoutes, &polDNS, &polBypassDHCP, &polInherited, &polSource,
+	if err := rows.Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.CurrentCN, &d.CertificateType, &state, &d.DeviceDescription, &d.Note, &d.ConfigReady, &d.LastSeenAt, &d.CreatedAt, &d.PolicyRevision, &polMode, &polRoutes, &polDNS, &polBypassDHCP, &polInherited, &polSource,
 		&certID, &certSerial, &certState, &certNotAfter, &certConfigReady,
 		&credID, &credCertificateID, &credUsername, &credMode, &credEnabled, &credMustReset, &credInitialSource, &credPasswordStatus, &credPasswordChangedAt, &credFailed, &credLockedUntil, &credLastSuccess, &credCreatedAt, &credUpdatedAt); err != nil {
 		return domain.CertificateAsset{}, err
@@ -398,7 +454,7 @@ func scanCertificateAssetWithExtras(rows *sql.Rows) (domain.CertificateAsset, er
 func (s *Store) FindCertificateAsset(ctx context.Context, id uuid.UUID) (domain.CertificateAsset, error) {
 	var d domain.CertificateAsset
 	var state string
-	err := s.DB.QueryRowContext(ctx, "SELECT id, user_id, name, platform, COALESCE(current_cn,''), state, device_description, note, config_ready, last_seen_at, created_at, active_routing_policy_revision_id FROM certificates WHERE id = $1 AND deleted_at IS NULL", id).Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.CurrentCN, &state, &d.DeviceDescription, &d.Note, &d.ConfigReady, &d.LastSeenAt, &d.CreatedAt, &d.PolicyRevision)
+	err := s.DB.QueryRowContext(ctx, "SELECT id, user_id, name, platform, COALESCE(current_cn,''), certificate_type, state, device_description, note, config_ready, last_seen_at, created_at, active_routing_policy_revision_id FROM certificates WHERE id = $1 AND deleted_at IS NULL", id).Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.CurrentCN, &d.CertificateType, &state, &d.DeviceDescription, &d.Note, &d.ConfigReady, &d.LastSeenAt, &d.CreatedAt, &d.PolicyRevision)
 	if err != nil {
 		return domain.CertificateAsset{}, err
 	}
@@ -714,7 +770,7 @@ func (s *Store) ListActiveCertificateAssetOperations(ctx context.Context, certif
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, type, state
 		FROM operations
-		WHERE type IN ('certificate_issue','certificate_renew','certificate_rotate','certificate_revoke','certificate_delete','user_delete')
+		WHERE type IN ('certificate_issue','certificate_migrate_temp','certificate_renew','certificate_rotate','certificate_revoke','certificate_delete','user_delete')
 		  AND NOT (state = ANY($2::text[]))
 		  AND (target_id = $1 OR input->>'certificate_id' = $1::text OR (type = 'user_delete' AND input->>'user_id' = (SELECT user_id::text FROM certificates WHERE id=$1)))
 		ORDER BY created_at DESC, id DESC LIMIT $3`, certificateID, domain.OperationTerminalStates, limit)

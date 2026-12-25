@@ -51,3 +51,15 @@ func TestBuildVpnUsername(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildVpnUsernameForCertificateType(t *testing.T) {
+	if got := buildVpnUsernameForCertificate("temp", "test1-temp-Ab12Cd", "test1"); got != "test1-temp-Ab12Cd" {
+		t.Fatalf("temporary certificate VPN username = %q, want test1-temp-Ab12Cd", got)
+	}
+	if got := buildVpnUsernameForCertificate("normal", "OMEN", "linxiuzi"); got != "linxiuzi-OMEN" {
+		t.Fatalf("normal certificate VPN username = %q, want linxiuzi-OMEN", got)
+	}
+	if got := buildVpnUsernameForCertificate("normal", "PC01", ""); got != "PC01" {
+		t.Fatalf("standalone certificate VPN username = %q, want PC01", got)
+	}
+}

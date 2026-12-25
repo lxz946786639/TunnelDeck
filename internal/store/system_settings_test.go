@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"net/netip"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -12,6 +14,10 @@ func validSettings() SystemSettings {
 		DefaultAccountType:           "long",
 		TempAccountDefaultDays:       7,
 		CertificateAssetLimitPerUser: 3,
+		TempCertEnabled:              true,
+		TempCertAllowedRoutes:        []string{},
+		TempCertValidityHours:        24,
+		TempCertLimitPerUser:         1,
 		PasswordMinLength:            6,
 		CertExpiryWarnDays:           []int{30, 14, 7, 1},
 		AccountExpiryWarnDays:        3,
@@ -28,7 +34,7 @@ func validSettings() SystemSettings {
 
 func TestDefaultSystemSettingsValid(t *testing.T) {
 	settings := DefaultSystemSettings()
-	if err := settings.validate(); err != nil {
+	if err := settings.validate(netip.Prefix{}); err != nil {
 		t.Fatalf("defaults must be valid: %v", err)
 	}
 	if settings.MaxCertificateWarningDays() != 30 {
@@ -81,7 +87,7 @@ func TestSystemSettingsValidateRanges(t *testing.T) {
 	for _, tc := range cases {
 		settings := validSettings()
 		tc.mut(&settings)
-		if err := settings.validate(); err == nil {
+		if err := settings.validate(netip.Prefix{}); err == nil {
 			t.Errorf("%s: expected validation failure", tc.name)
 		}
 	}
@@ -89,7 +95,7 @@ func TestSystemSettingsValidateRanges(t *testing.T) {
 
 func TestSystemSettingsValidateAcceptsValid(t *testing.T) {
 	settings := validSettings()
-	if err := settings.validate(); err != nil {
+	if err := settings.validate(netip.Prefix{}); err != nil {
 		t.Fatalf("valid settings rejected: %v", err)
 	}
 	// 0 disables retention.
@@ -97,7 +103,7 @@ func TestSystemSettingsValidateAcceptsValid(t *testing.T) {
 	settings.ConnectionRetentionDays = 0
 	settings.BackupRetentionDays = 0
 	settings.NotificationRetentionDays = 0
-	if err := settings.validate(); err != nil {
+	if err := settings.validate(netip.Prefix{}); err != nil {
 		t.Fatalf("disabled retention rejected: %v", err)
 	}
 }
@@ -163,5 +169,69 @@ func TestSystemSettingsDiff(t *testing.T) {
 	}
 	if _, ok := diff["password_min_length"]; ok {
 		t.Fatal("unchanged fields must not appear in the diff")
+	}
+}
+
+func TestTempCertificateSettingsDefaultsAndValidation(t *testing.T) {
+	defaults := DefaultSystemSettings()
+	if !defaults.TempCertEnabled || len(defaults.TempCertAllowedRoutes) != 0 || defaults.TempCertValidityHours != 24 || defaults.TempCertLimitPerUser != 1 {
+		t.Fatalf("unexpected temporary certificate defaults: %+v", defaults)
+	}
+	settings := validSettings()
+	settings.TempCertAllowedRoutes = []string{"10.8.0.0/24"}
+	if err := settings.validate(netip.Prefix{}); err != nil {
+		t.Fatalf("valid CIDR rejected: %v", err)
+	}
+	settings.TempCertValidityHours = 0
+	if err := settings.validate(netip.Prefix{}); err == nil {
+		t.Fatal("validity hours 0 must be rejected")
+	}
+	settings.TempCertValidityHours = 721
+	if err := settings.validate(netip.Prefix{}); err == nil {
+		t.Fatal("validity hours 721 must be rejected")
+	}
+	settings.TempCertValidityHours = 24
+	settings.TempCertLimitPerUser = 0
+	if err := settings.validate(netip.Prefix{}); err == nil {
+		t.Fatal("limit 0 must be rejected")
+	}
+	settings.TempCertLimitPerUser = 21
+	if err := settings.validate(netip.Prefix{}); err == nil {
+		t.Fatal("limit 21 must be rejected")
+	}
+	settings.TempCertLimitPerUser = 1
+	settings.TempCertAllowedRoutes = []string{"not-a-cidr"}
+	if err := settings.validate(netip.Prefix{}); err == nil {
+		t.Fatal("malformed CIDR must be rejected")
+	}
+	settings.TempCertAllowedRoutes = []string{"10.8.0.0/24", "10.8.1.5/24"}
+	if err := settings.validate(netip.MustParsePrefix("10.8.0.0/16")); err == nil {
+		t.Fatal("routes conflicting with the VPN server subnet must be rejected")
+	}
+	settings.TempCertAllowedRoutes = []string{"10.8.0.5/24", "10.8.0.0/24", "192.168.10.0/24"}
+	settings.normalize()
+	if got := strings.Join(settings.TempCertAllowedRoutes, ","); got != "10.8.0.0/24,192.168.10.0/24" {
+		t.Fatalf("normalize routes = %q, want canonical deduplicated sorted CIDRs", got)
+	}
+}
+
+func TestTempCertificateRoutesMustStayWithinApprovedRanges(t *testing.T) {
+	approved := []string{"172.16.30.0/24", "172.16.20.0/24"}
+	for _, routes := range [][]string{
+		{"172.16.30.0/24"},
+		{"172.16.30.0/25"},
+	} {
+		if err := validateTempCertAllowedRoutes(routes, approved); err != nil {
+			t.Fatalf("route %v inside approved range rejected: %v", routes, err)
+		}
+	}
+	if err := validateTempCertAllowedRoutes([]string{"172.16.36.0/24"}, approved); err == nil {
+		t.Fatal("route outside approved range must be rejected")
+	}
+	if err := validateTempCertAllowedRoutes([]string{"172.16.30.0/24", "172.16.36.0/24"}, approved); err == nil {
+		t.Fatal("mixed in-range and out-of-range routes must be rejected")
+	}
+	if err := validateTempCertAllowedRoutes([]string{"172.16.30.0/24"}, nil); err != nil {
+		t.Fatalf("empty approved allowlist means unrestricted, got: %v", err)
 	}
 }

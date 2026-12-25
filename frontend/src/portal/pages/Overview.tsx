@@ -48,9 +48,13 @@ export default function Overview() {
       {!loading &&
         !error &&
         expiringSoon.map((d) => {
-          const req = requests.find(
-            (r) => r.certificateId === d.id && r.kind === "reissue" && r.status === "pending",
-          );
+          const temp = d.certificate_type === "temp";
+          const req = temp
+            ? undefined
+            : requests.find(
+                (r) => r.certificateId === d.id && r.kind === "reissue" && r.status === "pending",
+              );
+          const expired = d.certStatus === "expired" || (!!d.notAfter && Date.parse(d.notAfter) <= Date.now());
           return (
             <Banner
               key={d.id}
@@ -62,15 +66,17 @@ export default function Overview() {
                   to={req ? "/portal/requests" : "/portal/certificates/" + d.id}
                   className="text-sm font-medium text-brand hover:underline"
                 >
-                  {req ? "查看进度" : "申请重签"}
+                  {temp ? (expired ? "去续期" : "查看证书") : req ? "查看进度" : "申请重签"}
                 </Link>
               }
             >
-              {req
-                ? req.status === "approved"
-                  ? "重签申请已批准并排队，尚未签发。"
-                  : "已提交重签申请，等待管理员审核。"
-                : "证书过期后无法连接，请及时申请重签。"}
+              {temp
+                ? "临时证书过期后无法连接，请及时关注并续期。"
+                : req
+                  ? req.status === "approved"
+                    ? "重签申请已批准并排队，尚未签发。"
+                    : "已提交重签申请，等待管理员审核。"
+                  : "证书过期后无法连接，请及时申请重签。"}
             </Banner>
           );
         })}

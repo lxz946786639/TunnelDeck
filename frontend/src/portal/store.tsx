@@ -14,11 +14,12 @@ import {
   mySessions,
   myTraffic,
   renameMyCertificateAsset,
+  quickCertificateRequest,
   revealRequestPassword,
   submitCertificateRequest,
   type SubmitCertificateRequestInput,
 } from "../api/portal";
-import type { ApiCertificateAsset, ApiCertificateAssetCertificate, ApiSession, ApiTrafficSummary } from "../api/types";
+import type { ApiCertificateAsset, ApiCertificateAssetCertificate, ApiCertificateRequest, ApiSession, ApiTrafficSummary } from "../api/types";
 import type { Session } from "../state/session";
 import { isAbortError, LatestRequest, startVisiblePolling } from "../lib/requests";
 
@@ -40,6 +41,7 @@ export type PortalRequest = {
   id: string;
   userId: string;
   certificateId?: string;
+  certificateType: "normal" | "temp";
   kind: string;
   certificateName: string;
   platform: string;
@@ -212,6 +214,7 @@ type PersonalData = {
       reason: string;
     },
   ) => Promise<void>;
+  quickRequest: () => Promise<{ request_id: string; certificate_id: string; operation_id: string; request: PortalRequest }>;
   revealRequestPassword: (id: string) => Promise<void>;
   markCredentialSaved: (requestId: string) => void;
   changeCertificateAssetVpnPassword: (
@@ -221,6 +224,32 @@ type PersonalData = {
     confirmPassword: string,
   ) => Promise<void>;
 };
+
+function mapPortalRequest(item: ApiCertificateRequest, userId: string = item.user_id): PortalRequest {
+  return {
+    id: item.id,
+    userId,
+    certificateId: item.certificate_id || undefined,
+    certificateType: item.certificate_type || "normal",
+    kind: item.kind,
+    certificateName: item.certificate_name,
+    platform: item.platform,
+    reason: item.reason,
+    status: item.state,
+    displayState: item.display_state ?? item.state,
+    createdAt: item.created_at,
+    reviewedAt: item.reviewed_at,
+    vpnUsername: item.vpn_username,
+    passwordRevealedAt: item.password_revealed_at,
+    validityDays: item.validity_days,
+    fixedIp: item.fixed_ip,
+    requestedIp: item.requested_fixed_ip,
+    requestedRoutes: item.requested_route_cidrs ?? [],
+    coverageExceptionNote: item.coverage_exception_note,
+    vpnCredentialMode: item.vpn_credential_mode,
+    credentialDeliveryReady: item.credential_delivery_ready,
+  };
+}
 
 function usePersonalData(session: Session): PersonalData {
   const [certificates, setCertificateAssets] = useState<PortalCertificateAsset[]>([]);
@@ -266,30 +295,7 @@ function usePersonalData(session: Session): PersonalData {
         inferred: item.confidence === "inferred",
       })),
     );
-    setRequests(
-      requestResult.items.map((item) => ({
-        id: item.id,
-        userId: item.user_id,
-        certificateId: item.certificate_id || undefined,
-        kind: item.kind,
-        certificateName: item.certificate_name,
-        platform: item.platform,
-        reason: item.reason,
-        status: item.state,
-        displayState: item.display_state ?? item.state,
-        createdAt: item.created_at,
-        reviewedAt: item.reviewed_at,
-        vpnUsername: item.vpn_username,
-        passwordRevealedAt: item.password_revealed_at,
-        validityDays: item.validity_days,
-        fixedIp: item.fixed_ip,
-        requestedIp: item.requested_fixed_ip,
-        requestedRoutes: item.requested_route_cidrs ?? [],
-        coverageExceptionNote: item.coverage_exception_note,
-        vpnCredentialMode: item.vpn_credential_mode,
-        credentialDeliveryReady: item.credential_delivery_ready,
-      })),
-    );
+    setRequests(requestResult.items.map((item) => mapPortalRequest(item, session.userId)));
     setTraffic(trafficResult.summary);
     setSample(new Date().toISOString());
     setStale(false);
@@ -327,6 +333,20 @@ function usePersonalData(session: Session): PersonalData {
       requested_route_cidrs: input.requested_route_cidrs,
     });
     await refresh();
+  };
+
+  const quickRequest: PersonalData["quickRequest"] = async () => {
+    const res = await quickCertificateRequest();
+    await refresh();
+    const created = (await myCertificateRequests()).items.find((item) => item.id === res.request_id);
+    if (!created) throw new Error("临时证书申请记录读取失败，请刷新后重试");
+    return {
+      ...res,
+      request: {
+        ...mapPortalRequest(created),
+        credentialDeliveryReady: created.credential_delivery_ready,
+      },
+    };
   };
 
   const revealOneTimePassword = async (id: string) => {
@@ -380,6 +400,7 @@ function usePersonalData(session: Session): PersonalData {
       refresh,
       renameCertificateAsset,
       addRequest,
+      quickRequest,
       revealRequestPassword: revealOneTimePassword,
       markCredentialSaved,
       changeCertificateAssetVpnPassword,

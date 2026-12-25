@@ -82,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/certificates/issue", requireRole(domain.RoleAdmin, http.HandlerFunc(s.certificateIssue)))
 	protected.Handle("/api/v1/network/defaults", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkDefaults)))
 	protected.Handle("/api/v1/system/settings", requireRole(domain.RoleAdmin, http.HandlerFunc(s.systemSettings)))
+	protected.Handle("/api/v1/system/temp-certificate-settings", requireRole(domain.RoleAdmin, http.HandlerFunc(s.tempCertificateSettings)))
 	protected.Handle("/api/v1/network/pool", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkPool)))
 	protected.Handle("GET /api/v1/network/pool/available", requireRole(domain.RoleAdmin, http.HandlerFunc(s.poolAvailable)))
 	protected.Handle("/api/v1/network/discover", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkDiscover)))
@@ -115,6 +116,7 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("GET /api/v1/me/sessions", s.mySessions)
 	protected.HandleFunc("GET /api/v1/me/traffic", s.myTraffic)
 	protected.Handle("/api/v1/me/certificate-requests", requireRole(domain.RoleUser, http.HandlerFunc(s.myCertificateRequests)))
+	protected.Handle("POST /api/v1/me/quick-certificate-requests", requireRole(domain.RoleUser, http.HandlerFunc(s.myQuickCertificateRequests)))
 	protected.Handle("/api/v1/me/certificate-requests/", requireRole(domain.RoleUser, http.HandlerFunc(s.myCertificateRequestAction)))
 	protected.Handle("/api/v1/me/certificates", requireRole(domain.RoleUser, http.HandlerFunc(s.myCertificateAssets)))
 	protected.Handle("/api/v1/me/certificates/", requireRole(domain.RoleUser, http.HandlerFunc(s.myCertificateAssetPortalSub)))
@@ -751,6 +753,10 @@ func (s *Server) certificateAssetAction(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if len(parts) == 2 && parts[1] == "policy-revisions" {
+		if asset, lookupErr := s.Store.FindCertificateAsset(r.Context(), id); lookupErr == nil && asset.CertificateType == "temp" {
+			rejectImmutableTempCertificate(w, r)
+			return
+		}
 		revisions, err := s.Store.ListPolicyRevisions(r.Context(), id, 50)
 		if err != nil {
 			writeError(w, r, http.StatusInternalServerError, "POLICY_REVISION_LIST_FAILED", "策略版本列表读取失败", nil)
@@ -831,11 +837,28 @@ func (s *Server) getOperation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session, _ := sessionFromContext(r.Context())
-	if session.User.Role != domain.RoleAdmin && (o.TargetID == nil || *o.TargetID != session.User.ID) {
+	ownsCertificate := func(certificateID uuid.UUID) bool {
+		_, err := s.Store.FindOwnedCertificateAsset(r.Context(), session.User.ID, certificateID)
+		return err == nil
+	}
+	if !canReadOperation(o, session, ownsCertificate) {
 		writeError(w, r, 403, "FORBIDDEN", "没有查看此任务的权限", nil)
 		return
 	}
 	writeJSON(w, 200, map[string]any{"operation": o})
+}
+
+// canReadOperation lets administrators read any task. Other users may read
+// tasks targeting themselves, plus certificate lifecycle tasks for certificates
+// they own (for example a portal renewal progress poll).
+func canReadOperation(op domain.Operation, session auth.Session, ownsCertificate func(uuid.UUID) bool) bool {
+	if session.User.Role == domain.RoleAdmin {
+		return true
+	}
+	if op.TargetID != nil && *op.TargetID == session.User.ID {
+		return true
+	}
+	return op.TargetType == "certificate" && op.TargetID != nil && ownsCertificate != nil && ownsCertificate(*op.TargetID)
 }
 
 type createOperationRequest struct {
@@ -850,7 +873,7 @@ func (s *Server) createOperation(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &input) {
 		return
 	}
-	if err := operations.ValidateType(input.Type); err != nil || input.TargetType == "" {
+	if err := operations.ValidateType(input.Type); err != nil || input.TargetType == "" || operations.IsSystemOnlyType(input.Type) {
 		writeError(w, r, http.StatusBadRequest, "OPERATION_INVALID", "任务类型或目标无效", nil)
 		return
 	}
@@ -946,6 +969,8 @@ func (s *Server) issuancePreview(w http.ResponseWriter, r *http.Request) {
 		asset, err := s.Store.FindCertificateAsset(r.Context(), *input.CertificateID)
 		if err != nil {
 			blockers = append(blockers, "证书不存在")
+		} else if asset.CertificateType == "temp" {
+			blockers = append(blockers, "临时证书不允许重新签发或轮换")
 		} else if input.UserID != nil && (asset.UserID == nil || *asset.UserID != *input.UserID) {
 			blockers = append(blockers, "证书不属于所选用户")
 		}
@@ -1030,6 +1055,12 @@ func (s *Server) certificateIssue(w http.ResponseWriter, r *http.Request) {
 	if !s.Auth.VpnCredentialConfigured() {
 		writeError(w, r, http.StatusServiceUnavailable, "VPN_CREDENTIAL_SECRET_MISSING", "VPN 密码加密密钥未配置，无法签发证书", nil)
 		return
+	}
+	if input.CertificateID != nil {
+		if asset, lookupErr := s.Store.FindCertificateAsset(r.Context(), *input.CertificateID); lookupErr == nil && asset.CertificateType == "temp" {
+			rejectImmutableTempCertificate(w, r)
+			return
+		}
 	}
 	if s.rejectDeleteInProgress(w, r, input.CertificateID) {
 		return

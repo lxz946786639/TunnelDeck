@@ -1,7 +1,11 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import CertificateAssets, { certificateReissuable, certificateRevoked, expiryText } from "./CertificateAssets";
+import CertificateAssets, { certificateDeletable, certificateReissuable, certificateRevoked, expiryText } from "./CertificateAssets";
 import { RouterProvider } from "../../lib/router";
+import { ApiClientError } from "../../api/client";
+
+const openTypeChoice = () =>
+  fireEvent.click(screen.getAllByRole("button", { name: "申请新增证书" })[0]);
 
 const mocks = vi.hoisted(() => ({
   certificates: [] as Array<Record<string, unknown>>,
@@ -11,6 +15,21 @@ const mocks = vi.hoisted(() => ({
   stale: false,
   error: "",
   refresh: vi.fn(),
+  tempEnabled: true,
+  tempRoutes: ["10.8.0.0/24"],
+  renewMyCertificateAsset: vi.fn(),
+  myCertificateOperation: vi.fn(),
+  quickRequest: vi.fn(() => Promise.resolve({
+    request_id: "r-temp",
+    certificate_id: "c-temp",
+    operation_id: "op-1",
+    request: { id: "r-temp", certificateId: "c-temp", certificateType: "temp", kind: "quick_temp", certificateName: "zhangsan-Ab12Cd", status: "approved", displayState: "issuing", credentialDeliveryReady: false },
+  })),
+  renameCertificateAsset: vi.fn(),
+  addRequest: vi.fn(),
+  revealRequestPassword: vi.fn(),
+  markCredentialSaved: vi.fn(),
+  myCertificateInitialPassword: vi.fn(),
 }));
 
 vi.mock("../store", () => ({
@@ -22,6 +41,11 @@ vi.mock("../store", () => ({
     stale: mocks.stale,
     error: mocks.error,
     refresh: mocks.refresh,
+    quickRequest: mocks.quickRequest,
+    renameCertificateAsset: mocks.renameCertificateAsset,
+    addRequest: mocks.addRequest,
+    revealRequestPassword: mocks.revealRequestPassword,
+    markCredentialSaved: mocks.markCredentialSaved,
   }),
 }));
 
@@ -30,12 +54,22 @@ vi.mock("../../state/session", () => ({
 }));
 
 vi.mock("../../state/systemSettings", () => ({
-  useSystemSettings: () => ({ certificate_limit_per_user: 3 }),
+  useSystemSettings: () => ({
+    certificate_limit_per_user: 3,
+    password_min_length: 6,
+    temp_cert_enabled: mocks.tempEnabled,
+    temp_cert_allowed_routes: mocks.tempRoutes,
+    temp_cert_validity_hours: 12,
+    temp_cert_limit_per_user: 1,
+  }),
 }));
 
 vi.mock("../../api/portal", () => ({
   myCertificateVpnCredential: vi.fn(() => Promise.resolve({ credential: { exists: false } })),
+  myCertificateInitialPassword: mocks.myCertificateInitialPassword,
   deleteMyCertificateAsset: vi.fn(),
+  myCertificateOperation: mocks.myCertificateOperation,
+  renewMyCertificateAsset: mocks.renewMyCertificateAsset,
   getPoolAvailable: vi.fn(() => Promise.resolve({
     pool: { name: "default", cidr: "10.8.0.0/24", server_address: "10.8.0.1" },
     available: ["10.8.0.2", "10.8.0.3"],
@@ -47,6 +81,7 @@ const base = {
   id: "c-1",
   name: "工作电脑",
   platform: "Windows",
+  certificate_type: "normal",
   config_ready: true,
   created_at: "2026-01-01T00:00:00Z",
   device_description: "",
@@ -61,6 +96,21 @@ beforeEach(() => {
   mocks.sessions = [];
   mocks.stale = false;
   mocks.error = "";
+  mocks.tempEnabled = true;
+  mocks.tempRoutes = ["10.8.0.0/24"];
+  mocks.quickRequest.mockClear();
+  mocks.refresh.mockClear();
+  mocks.renewMyCertificateAsset.mockReset();
+  mocks.myCertificateOperation.mockReset();
+  mocks.myCertificateOperation.mockResolvedValue({
+    operation: { id: "op-renew", type: "certificate_renew", state: "queued" },
+  });
+  mocks.myCertificateInitialPassword.mockReset();
+  mocks.myCertificateInitialPassword.mockRejectedValue(
+    new ApiClientError("初始密码尚未就绪，请稍后重试", 409, {
+      error: { code: "INITIAL_PASSWORD_UNAVAILABLE", message: "初始密码尚未就绪，请稍后重试" },
+    } as never),
+  );
 });
 
 describe("certificate reissuable predicate", () => {
@@ -74,6 +124,23 @@ describe("certificate reissuable predicate", () => {
   it("guides the user to reissue revoked and disabled certificates", () => {
     expect(expiryText({ ...base, certStatus: "revoked" } as never)).toContain("请重新申请");
     expect(expiryText({ ...base, certStatus: "disabled" } as never)).toContain("请重新申请");
+  });
+
+  it("allows reissue and deletion recovery for failed certificates", () => {
+    expect(certificateReissuable({ ...base, certStatus: "failed" } as never)).toBe(true);
+    expect(certificateDeletable({ ...base, certStatus: "failed" } as never)).toBe(true);
+    expect(certificateDeletable({ ...base, certStatus: "valid" } as never)).toBe(false);
+    expect(expiryText({ ...base, certificate_type: "normal", certStatus: "failed" } as never)).toContain("重签");
+    expect(expiryText({ ...base, certificate_type: "temp", certStatus: "failed" } as never)).toContain("删除后重新申请");
+  });
+
+  it("shows remaining hours when less than one day remains", () => {
+    const inFiveHours = new Date(Date.now() + 5 * 3600000 + 5 * 60000).toISOString();
+    expect(expiryText({ ...base, certStatus: "expiring", notAfter: inFiveHours } as never)).toContain("到期（剩余 5 小时）");
+    const inTwoDays = new Date(Date.now() + 2 * 86400000 + 5 * 60000).toISOString();
+    expect(expiryText({ ...base, certStatus: "expiring", notAfter: inTwoDays } as never)).toContain("到期（剩余 2 天）");
+    const past = new Date(Date.now() - 60000).toISOString();
+    expect(expiryText({ ...base, certStatus: "expired", notAfter: past } as never)).toContain("过期");
   });
 
   it("identifies revoked certificates for the credential-close gate", () => {
@@ -148,8 +215,64 @@ describe("CertificateAssets page", () => {
     expect(screen.getByText("已停用 · 请重新申请")).toBeInTheDocument();
   });
 
-  it("hides route editor in reissue dialog", async () => {
-    const { fireEvent } = await import("@testing-library/react");
+  it("offers reissue and delete for failed normal certificates", () => {
+    mocks.certificates = [
+      { ...base, id: "c-failed-normal", name: "失败普通证书", certificate_type: "normal", certStatus: "failed", current_cn: "td-dev-failed" },
+    ];
+    render(
+      <RouterProvider>
+        <CertificateAssets id="" />
+      </RouterProvider>,
+    );
+    expect(screen.getByText("签发失败，可申请重签或删除")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "申请重签" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "删除证书" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "下载配置" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "改名" })).not.toBeInTheDocument();
+  });
+
+  it("offers delete but no reissue for failed temporary certificates", () => {
+    mocks.certificates = [
+      { ...base, id: "c-failed-temp", name: "失败临时证书", certificate_type: "temp", certStatus: "failed", current_cn: "test1-LY7tG5" },
+    ];
+    render(
+      <RouterProvider>
+        <CertificateAssets id="" />
+      </RouterProvider>,
+    );
+    expect(screen.getByText("签发失败，可删除后重新申请")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "删除证书" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "申请重签" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "下载配置" })).not.toBeInTheDocument();
+  });
+
+  it("frees the temporary quota when the latest issuance request failed", () => {
+    mocks.certificates = [
+      { ...base, id: "c-failed-temp", name: "失败临时证书", certificate_type: "temp", certStatus: "failed", current_cn: "test1-LY7tG5" },
+    ];
+    mocks.requests = [
+      {
+        id: "r-failed-temp",
+        certificateId: "c-failed-temp",
+        certificateType: "temp",
+        kind: "quick_temp",
+        certificateName: "test1-LY7tG5",
+        status: "approved",
+        displayState: "issue_failed",
+        credentialDeliveryReady: false,
+      },
+    ];
+    render(
+      <RouterProvider>
+        <CertificateAssets id="" />
+      </RouterProvider>,
+    );
+    openTypeChoice();
+    expect(screen.getByText(/当前名额：0 \/ 1/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "申请临时证书" })).toBeEnabled();
+  });
+
+  it("hides route editor in reissue dialog", () => {
     mocks.certificates = [{ ...base, certStatus: "revoked", current_cn: "td-dev-1" }];
     render(
       <RouterProvider>
@@ -163,6 +286,206 @@ describe("CertificateAssets page", () => {
     expect(screen.getByText("证书名称")).toBeInTheDocument();
     expect(screen.getByText(/路由策略沿用证书现有配置/)).toBeInTheDocument();
   });
+  it("opens certificate type choice from 申请新增证书 and explains both types", () => {
+    mocks.certificates = [{ ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" }];
+    render(
+      <RouterProvider>
+        <CertificateAssets id="" />
+      </RouterProvider>,
+    );
+    openTypeChoice();
+    expect(screen.getByText("选择证书类型")).toBeInTheDocument();
+    expect(screen.getAllByText(/需管理员审批/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/免审批快速下发/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/用户名-temp-6位随机字母数字/)).toBeInTheDocument();
+    expect(screen.getByText("需管理员审批后签发。")).toBeInTheDocument();
+    expect(screen.getByText(/有效期固定 12 小时，到期后可续期/)).toBeInTheDocument();
+    expect(screen.queryByText(/可自定义名称/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/可改名/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/不可改名/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "申请普通证书" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "申请临时证书" })).toBeEnabled();
+  });
+
+  it("keeps 申请新增证书 available when normal quota is full and enters normal form", async () => {
+    mocks.certificates = [
+      { ...base, id: "c-1", certificate_type: "normal", certStatus: "valid", current_cn: "td-dev-1" },
+      { ...base, id: "c-2", certificate_type: "normal", name: "工作电脑2", certStatus: "valid", current_cn: "td-dev-2" },
+      { ...base, id: "c-3", certificate_type: "normal", name: "工作电脑3", certStatus: "valid", current_cn: "td-dev-3" },
+    ];
+    render(
+      <RouterProvider>
+        <CertificateAssets id="" />
+      </RouterProvider>,
+    );
+    openTypeChoice();
+    expect(screen.getByText("普通证书名额已满（含预占），不能申请普通证书。")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "申请普通证书" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "申请临时证书" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByText("选择证书类型")).not.toBeInTheDocument());
+    mocks.certificates = [];
+    openTypeChoice();
+    fireEvent.click(screen.getByRole("button", { name: "申请普通证书" }));
+    await waitFor(() => expect(screen.queryByText("选择证书类型")).not.toBeInTheDocument());
+    expect(screen.getByRole("dialog", { name: "申请新增证书" })).toBeInTheDocument();
+  });
+
+  it("disables temporary option when config or quota is unavailable", () => {
+    mocks.tempEnabled = false;
+    render(
+      <RouterProvider>
+        <CertificateAssets id="" />
+      </RouterProvider>,
+    );
+    openTypeChoice();
+    expect(screen.getByRole("button", { name: "申请临时证书" })).toBeDisabled();
+    expect(screen.getByText(/临时证书未开放/)).toBeInTheDocument();
+  });
+
+  it("submits quick temporary request and shows pending credential dialog", async () => {
+    const created = {
+      id: "r-temp",
+      certificateId: "c-temp",
+      certificateType: "temp",
+      kind: "quick_temp",
+      certificateName: "zhangsan-Ab12Cd",
+      status: "approved",
+      displayState: "issuing",
+      credentialDeliveryReady: false,
+    };
+    mocks.quickRequest.mockResolvedValue({ request_id: "r-temp", certificate_id: "c-temp", operation_id: "op-1", request: created });
+    render(
+      <RouterProvider>
+        <CertificateAssets id="" />
+      </RouterProvider>,
+    );
+    openTypeChoice();
+    fireEvent.click(screen.getByRole("button", { name: "申请临时证书" }));
+    await waitFor(() => expect(mocks.quickRequest).toHaveBeenCalledTimes(1));
+    expect(await screen.findByText("临时证书签发 / 密码投递中，请稍候")).toBeInTheDocument();
+  });
+
+  it("asks for confirmation before renewing and auto-refreshes the certificate state", async () => {
+    const expired = {
+      ...base,
+      id: "c-temp",
+      certificate_type: "temp",
+      certStatus: "expired",
+      current_cn: "zhangsan-Ab12Cd",
+      certificate: { id: "cert-1" },
+    };
+    mocks.certificates = [expired];
+    mocks.renewMyCertificateAsset.mockResolvedValue({ operation_id: "op-renew" });
+    mocks.myCertificateOperation.mockResolvedValue({
+      operation: { id: "op-renew", type: "certificate_renew", state: "succeeded" },
+    });
+
+    render(
+      <RouterProvider>
+        <CertificateAssets id="" />
+      </RouterProvider>,
+    );
+    expect(screen.getByText("临时")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "改名" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "申请重签" })).not.toBeInTheDocument();
+    expect(screen.getByText(/临时证书过期后无法连接，请及时关注并续期。/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "续期" }));
+    expect(mocks.renewMyCertificateAsset).not.toHaveBeenCalled();
+    let dialog = screen.getByRole("dialog", { name: /确认续期 12 小时/ });
+    expect(within(dialog).getByText(/新到期时间：从当前时间起顺延 12 小时/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/会自动更新证书状态/)).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /确认续期 12 小时/ })).not.toBeInTheDocument());
+    expect(mocks.renewMyCertificateAsset).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "续期" }));
+    dialog = screen.getByRole("dialog", { name: /确认续期 12 小时/ });
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认续期" }));
+
+    await waitFor(() => expect(mocks.renewMyCertificateAsset).toHaveBeenCalledWith("c-temp"));
+    await waitFor(() => expect(mocks.myCertificateOperation).toHaveBeenCalled());
+    expect(mocks.myCertificateOperation.mock.calls[0]?.[0]).toBe("op-renew");
+    await waitFor(() => expect(mocks.refresh).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "续期" })).toBeEnabled());
+  });
+  it("shows a re-download notice for a migrated temporary certificate until its new password is revealed", () => {
+    mocks.certificates = [
+      {
+        ...base,
+        id: "c-temp-mig",
+        name: "test1-temp-Ab12Cd",
+        certificate_type: "temp",
+        certStatus: "valid",
+        current_cn: "test1-temp-Ab12Cd",
+        not_after: new Date(Date.now() + 6 * 3600000).toISOString(),
+      },
+    ];
+    mocks.requests = [
+      {
+        id: "r-mig",
+        certificateId: "c-temp-mig",
+        certificateType: "temp",
+        kind: "quick_temp",
+        certificateName: "test1-temp-Ab12Cd",
+        status: "approved",
+        displayState: "completed",
+        credentialDeliveryReady: true,
+        passwordRevealedAt: null,
+        reason: "临时证书命名规则迁移：证书已按新命名规则重建，请重新下载配置并查看新一次性密码",
+      },
+    ];
+    render(
+      <RouterProvider>
+        <CertificateAssets id="" />
+      </RouterProvider>,
+    );
+    expect(screen.getAllByText("临时证书已按新命名规则重建，请重新下载配置并查看新凭据。").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "查看凭据" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "下载配置" })).toBeInTheDocument();
+  });
+
+  it("allows a temporary certificate credential to be viewed repeatedly", async () => {
+    mocks.certificates = [
+      {
+        ...base,
+        id: "c-temp-view",
+        name: "zhangsan-temp-Ab12Cd",
+        certificate_type: "temp",
+        certStatus: "valid",
+        current_cn: "zhangsan-temp-Ab12Cd",
+        not_after: new Date(Date.now() + 6 * 3600000).toISOString(),
+      },
+    ];
+    mocks.myCertificateInitialPassword.mockResolvedValue({
+      certificate_id: "c-temp-view",
+      vpn_username: "zhangsan-temp-Ab12Cd",
+      password: "TempPass123!",
+    });
+    render(
+      <RouterProvider>
+        <CertificateAssets id="" />
+      </RouterProvider>,
+    );
+    const viewButton = screen.getByRole("button", { name: "查看凭据" });
+    fireEvent.click(viewButton);
+    expect(await screen.findByText("TempPass123!")).toBeInTheDocument();
+    let dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("zhangsan-temp-Ab12Cd")).toBeInTheDocument();
+    const closeButtons = within(dialog).getAllByRole("button", { name: "关闭" });
+    fireEvent.click(closeButtons[closeButtons.length - 1]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    fireEvent.click(viewButton);
+    await waitFor(() => expect(mocks.myCertificateInitialPassword).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText("TempPass123!")).toBeInTheDocument();
+    dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText(/可随时再次查看/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/仅.*一次/)).not.toBeInTheDocument();
+  });
+
   it("hides credential button after one-time credential is acknowledged", () => {
     mocks.certificates = [{ ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" }];
     mocks.requests = [

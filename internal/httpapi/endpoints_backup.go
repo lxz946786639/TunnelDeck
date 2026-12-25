@@ -1,11 +1,13 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/netip"
 	"os"
@@ -32,6 +34,13 @@ func (s *Server) certificateRequestList(w http.ResponseWriter, r *http.Request) 
 		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_REQUEST_LIST_FAILED", "证书申请读取失败", nil)
 		return
 	}
+	reviewable := make([]store.CertificateRequest, 0, len(items))
+	for _, item := range items {
+		if item.Kind != "quick_temp" {
+			reviewable = append(reviewable, item)
+		}
+	}
+	items = reviewable
 	states, err := s.requestDisplayStates(r, items)
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_REQUEST_LIST_FAILED", "证书申请读取失败", nil)
@@ -74,11 +83,25 @@ func (s *Server) certificateRequestAction(w http.ResponseWriter, r *http.Request
 		writeError(w, r, http.StatusBadRequest, "CERTIFICATE_REQUEST_ACTION_INVALID", "证书申请操作无效", nil)
 		return
 	}
-	// review_note 在访问数据库之前校验：拒绝时必填，通过时可选。
+	// Read the body once: both the review note and the approval configuration
+	// need it, and a second decode from r.Body would see EOF on real requests.
+	rawBody, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体格式无效", nil)
+		return
+	}
+	var body map[string]json.RawMessage
+	decoder := json.NewDecoder(bytes.NewReader(rawBody))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体格式无效", map[string]any{"error": err.Error()})
+		return
+	}
 	var reviewBody struct {
 		ReviewNote string `json:"review_note"`
 	}
-	if !decodeJSON(w, r, &reviewBody) {
+	if err := json.Unmarshal(rawBody, &reviewBody); err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_JSON", "请求体格式无效", nil)
 		return
 	}
 	reviewNote := strings.TrimSpace(reviewBody.ReviewNote)
@@ -87,38 +110,52 @@ func (s *Server) certificateRequestAction(w http.ResponseWriter, r *http.Request
 		return
 	}
 	request, err := s.Store.FindCertificateRequest(r.Context(), id)
-	request.ReviewNote = reviewNote
 	if err != nil {
 		writeError(w, r, http.StatusNotFound, "CERTIFICATE_REQUEST_NOT_FOUND", "申请不存在", nil)
 		return
 	}
+	if request.Kind == "quick_temp" || request.CertificateType == "temp" {
+		rejectImmutableTempCertificate(w, r)
+		return
+	}
+	request.ReviewNote = reviewNote
 	if request.CertificateID != nil {
 		certificate, err := s.Store.FindCertificateAsset(r.Context(), *request.CertificateID)
 		if err != nil {
 			writeError(w, r, http.StatusConflict, "CERTIFICATE_REQUEST_TARGET_DELETED", "申请关联的设备已删除", nil)
 			return
 		}
+		if certificate.CertificateType == "temp" {
+			rejectImmutableTempCertificate(w, r)
+			return
+		}
 		if certificate.State == domain.CertificateAssetDisabled {
 			// A revoked certificate may still be reissued: the user's reissue
-			// request replaces the dead certificate with a fresh one. Any other
-			// disable reason (administrator disable, account expiry) keeps
-			// blocking approval until the certificate is restored.
+			// request replaces the dead certificate with a fresh one. A previous
+			// failed issuance that left the asset disabled is also recoverable.
+			// Any other disable reason (administrator disable, account expiry)
+			// keeps blocking approval until the certificate is restored.
 			revoked, err := s.latestCertificateRevoked(r.Context(), *request.CertificateID)
 			if err != nil {
 				writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_STATE_CHECK_FAILED", "证书状态读取失败", nil)
 				return
 			}
+			failed := false
 			if !revoked {
+				statuses, err := s.Store.ListCertificateAssetCertStatuses(r.Context(), []domain.CertificateAsset{certificate})
+				if err != nil {
+					writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_STATE_CHECK_FAILED", "证书状态读取失败", nil)
+					return
+				}
+				failed = statuses[certificate.ID].CertStatus == store.CertStatusFailed
+			}
+			if approvalTargetBlocked(certificate.State, revoked, failed) {
 				writeError(w, r, http.StatusConflict, "CERTIFICATE_REQUEST_TARGET_DISABLED", "申请关联的设备已停用", nil)
 				return
 			}
 		}
 	}
 	if state == "approved" {
-		var body map[string]json.RawMessage
-		if !decodeJSON(w, r, &body) {
-			return
-		}
 		for _, field := range []string{"vpn_password", "vpn_credential_mode", "vpn_password_hash", "vpn_password_encrypted", "password"} {
 			if _, exists := body[field]; exists {
 				writeError(w, r, http.StatusBadRequest, "VPN_PASSWORD_IMMUTABLE", "密码配置不可在审批时修改", nil)
@@ -137,8 +174,7 @@ func (s *Server) certificateRequestAction(w http.ResponseWriter, r *http.Request
 			ReviewNote            *string               `json:"review_note"`
 		}
 		var cfg reviewConfig
-		raw, _ := json.Marshal(body)
-		if err := json.Unmarshal(raw, &cfg); err != nil {
+		if err := json.Unmarshal(rawBody, &cfg); err != nil {
 			writeError(w, r, http.StatusBadRequest, "INVALID_JSON", "审批配置无效", nil)
 			return
 		}
@@ -273,7 +309,29 @@ func (s *Server) certificateRequestAction(w http.ResponseWriter, r *http.Request
 // approval. Manual passwords are carried only as a hash or ciphertext in the
 // operation input; automatic passwords are generated after all certificate
 // steps succeed.
+// approvalTargetBlocked reports whether approving a reissue request must be
+// rejected. Failed issuance assets may be disabled in legacy rows, so a failed
+// derived status is treated as recoverable just like a revoked certificate.
+func approvalTargetBlocked(state domain.CertificateAssetState, revoked, failed bool) bool {
+	return state == domain.CertificateAssetDisabled && !revoked && !failed
+}
+
+// reusablePolicyRevision reports whether an existing policy revision can be
+// frozen into a new issuance task. Failed/rolled-back revisions must be rebuilt
+// instead of blocking recovery of a failed certificate.
+func reusablePolicyRevision(result string) bool {
+	switch result {
+	case "", "pending", "applied":
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Server) autoIssueForRequest(ctx context.Context, w http.ResponseWriter, r *http.Request, request store.CertificateRequest, actorID *uuid.UUID) (uuid.UUID, error) {
+	if request.Kind == "quick_temp" || request.CertificateType == "temp" {
+		return uuid.Nil, errors.New("temporary certificate requests bypass approval")
+	}
 	certificateID := request.CertificateID
 	if err := s.checkDeleteInProgress(r, certificateID); err != nil {
 		return uuid.Nil, err
@@ -318,7 +376,7 @@ func (s *Server) autoIssueForRequest(ctx context.Context, w http.ResponseWriter,
 	policy.Inherited = false
 	var policyRevisionID *uuid.UUID
 	if certificateID != nil {
-		if revision, err := s.Store.LatestPolicyRevision(ctx, *certificateID); err == nil {
+		if revision, err := s.Store.LatestPolicyRevision(ctx, *certificateID); err == nil && reusablePolicyRevision(revision.Result) {
 			policyRevisionID = &revision.ID
 			policy = domain.RoutingPolicy{Mode: revision.Mode, RouteCIDRs: revision.RouteCIDRs, DNSServers: revision.DNSServers, BypassDHCP: revision.BypassDHCP, Inherited: revision.Inherited, Source: string(revision.Source)}
 		}

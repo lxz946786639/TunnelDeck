@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -237,6 +238,7 @@ type CertificateAsset struct {
 	Name              string                `json:"name"`
 	Platform          string                `json:"platform"`
 	CurrentCN         string                `json:"current_cn,omitempty"`
+	CertificateType   string                `json:"certificate_type"`
 	State             CertificateAssetState `json:"state"`
 	DeviceDescription string                `json:"device_description"`
 	Note              string                `json:"note"`
@@ -302,6 +304,23 @@ const (
 	PurposeRecovery IssuePurpose = "recovery"
 )
 
+// tempCertificateCommonNameRe matches the generated temporary certificate
+// identity: <normalized username>-temp-<6 alphanumeric characters>.
+var tempCertificateCommonNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*-temp-[A-Za-z0-9]{6}$`)
+
+// IsTempCertificateCommonName reports whether cn follows the temporary
+// certificate naming rule. The total length matches the general CN limit.
+func IsTempCertificateCommonName(cn string) bool {
+	cn = strings.TrimSpace(cn)
+	return len(cn) <= 128 && tempCertificateCommonNameRe.MatchString(cn)
+}
+
+// TempCertificateCommonName constructs a temporary certificate name from a
+// normalized username base and a six-character alphanumeric suffix.
+func TempCertificateCommonName(base, suffix string) string {
+	return base + "-temp-" + suffix
+}
+
 // PolicySource records where a routing policy revision came from.
 type PolicySource string
 
@@ -309,6 +328,7 @@ const (
 	PolicySourceServerDefault      PolicySource = "server_default"
 	PolicySourceAdminCustom        PolicySource = "admin_custom"
 	PolicySourceCertificateRequest PolicySource = "certificate_request"
+	PolicySourceTempCertConfig     PolicySource = "temp_cert_config"
 )
 
 // IssueCertificateAssetInput is the frozen, validated payload stored in

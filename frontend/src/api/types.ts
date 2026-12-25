@@ -61,6 +61,7 @@ export type ApiCertificateVersionBrief = {
 export type ApiCertificateAsset = {
   id: string
   user_id?: string
+  certificate_type: "normal" | "temp"
   name: string
   platform: string
   current_cn?: string
@@ -316,6 +317,7 @@ export type ApiCertificateRequest = {
   id: string
   user_id: string
   certificate_id?: string | null
+  certificate_type: "normal" | "temp"
   kind: string
   certificate_name: string
   platform: string

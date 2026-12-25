@@ -30,6 +30,7 @@ export function myProfile(session: Session) {
 export function unavailable(
   session: Session,
   certificate: {
+    certificate_type?: string;
     config_ready: boolean;
     certStatus: string;
     unissued: boolean;
@@ -38,17 +39,18 @@ export function unavailable(
     notAfter?: string;
   },
 ) {
-  if (certificate.certStatus === "revoked") return "证书已吊销，请重新申请";
-  if (certificate.certStatus === "disabled") return "证书已停用，请重新申请";
+  const temp = certificate.certificate_type === "temp";
+  if (certificate.certStatus === "revoked") return temp ? "临时证书已吊销，请删除后重新申请" : "证书已吊销，请重新申请";
+  if (certificate.certStatus === "disabled") return temp ? "临时证书已停用，请删除后重新申请" : "证书已停用，请重新申请";
   if (certificate.certStatus === "rejected") return "证书申请已被拒绝，该证书不可使用";
-  if (certificate.failed) return "证书状态异常，配置不可用，请联系管理员";
+  if (certificate.failed) return temp ? "临时证书签发失败，可删除后重新申请" : "证书状态异常，配置不可用，请联系管理员";
   if (certificate.certStatus === "issuing" || certificate.issuing) return "证书签发中，请稍后刷新查看";
   if (certificate.unissued || certificate.certStatus === "pending") return "尚未完成证书签发";
   if (
     certificate.certStatus === "expired" ||
     (certificate.notAfter && Date.parse(certificate.notAfter) <= Date.now())
   ) {
-    return "证书已过期，请申请重签";
+    return temp ? "临时证书过期后无法连接，请及时关注并续期。" : "证书已过期，请申请重签";
   }
   if (!certificate.config_ready) return "配置尚未就绪";
   if (!session.displayName) return "账号或会话已失效";

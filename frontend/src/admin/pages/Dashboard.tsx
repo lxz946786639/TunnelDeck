@@ -19,7 +19,7 @@ import { LoadingBlock, EmptyState, ErrorState } from "../../ds/feedback";
 import { Drawer } from "../../ds/overlay";
 import { useConfig } from "../ConfigStore";
 import { trafficSummary, trafficSeries, trafficRanks, listOperations } from "../../api/admin";
-import { fmtBytes, fmtDateTime, fmtExactBytes, fmtRelative, TZ_LABEL, requestFailureMessage } from "../../lib/format";
+import { fmtBytes, fmtDateTime, fmtExactBytes, fmtRelative, remainingValidity, TZ_LABEL, requestFailureMessage } from "../../lib/format";
 import { useRouter, Link } from "../../lib/router";
 import { useOps } from "../../state/ops";
 import { useInventory } from "../Inventory";
@@ -474,9 +474,7 @@ export default function Dashboard() {
                 </span>
                 <span className="font-mono">{d.certCN}</span>
                 {fmtDateTime(d.notAfter)}
-                <Tag tone="warn">
-                  剩余 {Math.max(0, Math.ceil((Date.parse(d.notAfter!) - Date.now()) / 86400000))} 天
-                </Tag>
+                <Tag tone="warn">{remainingValidity(d.notAfter)?.text ?? "已过期"}</Tag>
                 <ArrowUpRight size={15} />
               </Link>
             ))

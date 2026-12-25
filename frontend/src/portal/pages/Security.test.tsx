@@ -33,6 +33,7 @@ vi.mock("../../api/portal", () => ({
   myVerificationRequest: mocks.myVerificationRequest,
   submitVerification: mocks.submitVerification,
   updateMyProfile: vi.fn(),
+  mySystemSettings: vi.fn(() => Promise.resolve({ settings: null })),
 }));
 
 vi.mock("../../api/admin", () => ({
