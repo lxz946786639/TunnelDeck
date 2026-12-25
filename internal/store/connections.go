@@ -35,6 +35,11 @@ type VPNSession struct {
 // collector generates a new random ID on every poll, while the unique session
 // key is (server_epoch, connection_id). Using the input ID would violate the
 // traffic_samples foreign key for every reconnect of an existing session.
+//
+// 证书关联以本次快照解析出的结果为准（EXCLUDED 优先）：OpenVPN 重启后连接编号
+// 会复位复用，同一 (server_epoch, connection_id) 可能先后属于不同证书；采集器每
+// 次轮询都会按 CN 重新解析证书，因此冲突时必须用新解析的链接覆盖旧值，仅在
+// 本次未解析到证书（EXCLUDED 为 NULL）时才退回库里已有的关联。
 func (s *Store) UpsertVPNSession(ctx context.Context, session VPNSession) error {
 	var persistedID uuid.UUID
 	err := s.DB.QueryRowContext(ctx, `
@@ -43,8 +48,8 @@ func (s *Store) UpsertVPNSession(ctx context.Context, session VPNSession) error 
 			source_ip, vpn_ip, started_at, last_sampled_at, bytes_in, bytes_out, source, confidence)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		ON CONFLICT (server_epoch, connection_id) DO UPDATE SET
-			certificate_id = COALESCE(vpn_sessions.certificate_id, EXCLUDED.certificate_id),
-			certificate_version_id = COALESCE(vpn_sessions.certificate_version_id, EXCLUDED.certificate_version_id),
+			certificate_id = COALESCE(EXCLUDED.certificate_id, vpn_sessions.certificate_id),
+			certificate_version_id = COALESCE(EXCLUDED.certificate_version_id, vpn_sessions.certificate_version_id),
 			last_sampled_at = EXCLUDED.last_sampled_at,
 			bytes_in = EXCLUDED.bytes_in,
 			bytes_out = EXCLUDED.bytes_out,
