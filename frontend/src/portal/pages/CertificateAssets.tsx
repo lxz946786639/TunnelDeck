@@ -5,7 +5,7 @@ import { Bytes } from "../../ds/status";
 import { unavailable } from "../portalApi";
 import Contact from "../Contact";
 import { useEffect, useRef, useState } from "react";
-import { Download, KeyRound, Laptop, Monitor, Pencil, Plus, RefreshCcw, Smartphone, Trash2, Zap } from "lucide-react";
+import { ClipboardList, Download, KeyRound, Laptop, Monitor, Pencil, Plus, RefreshCcw, Smartphone, Trash2, Zap } from "lucide-react";
 import { Button, Card, CardHeader, DescList, Mono, PageHeader } from "../../ds/primitives";
 import { Tag, certStatusMeta } from "../../ds/status";
 import { Banner, EmptyState, ErrorState, LoadingBlock } from "../../ds/feedback";
@@ -16,6 +16,7 @@ import { fmtDate, fmtDateTime, fmtRelative, remainingValidity, requestFailureMes
 import { useSystemSettings } from "../../state/systemSettings";
 import { usePortal, type PortalCertificateAsset, type PortalRequest } from "../store";
 import { CertificateTypeChoiceDialog, DownloadDialog, NewCertificateAssetDialog, OneTimeCredentialBanner, ReissueDialog, RenameDialog, ResetVpnPasswordDialog, RevealPasswordDialog, TempCertificateCredentialDialog, type TempCredentialTarget } from "../CertificateAssetDialogs";
+import { MyRequestsDialog } from "../RequestsDialogs";
 import { deleteMyCertificateAsset, myCertificateAssetTimeline, myCertificateOperation, myCertificateVpnCredential, renewMyCertificateAsset } from "../../api/portal";
 import type { ApiOperation, ApiVpnCredential } from "../../api/types";
 import { CertificateTimelineCard } from "../../components/CertificateTimeline";
@@ -186,6 +187,9 @@ export default function CertificateAssets({ id }: { id: string }) {
   const [tempCredentialTarget, setTempCredentialTarget] = useState<TempCredentialTarget | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PortalCertificateAsset | null>(null);
   const [deleting, setDeleting] = useState(false);
+  /** 「我的申请」弹窗：null 为关闭；certificateId 存在时只显示该证书相关的申请。 */
+  const [requestsDialog, setRequestsDialog] = useState<{ certificateId?: string } | null>(null);
+  const openRequestsDialog = (certificateId?: string) => setRequestsDialog({ certificateId });
   // Applications now create a real pending certificate immediately. Counting the
   // request separately would double-count that certificate against the quota.
   // Normal and temporary quotas are independent.
@@ -406,7 +410,7 @@ export default function CertificateAssets({ id }: { id: string }) {
           )}
           <DescList
             items={[
-              { label: "证书状态", value: <div className="flex flex-wrap items-center gap-2"><CertTag d={d} /><Tag tone={isTemp(d) ? "warn" : "ok"}>{isTemp(d) ? "临时" : "普通"}</Tag></div> },
+        { label: "证书状态", value: <div className="flex flex-wrap items-center gap-2"><CertTag d={d} /><Tag noIcon tone={isTemp(d) ? "warn" : "ok"}>{isTemp(d) ? "临时" : "普通"}</Tag></div> },
               { label: "到期时间", value: d.notAfter ? `${fmtDate(d.notAfter)}${detailRemaining ? `（${detailRemaining.text}）` : ""}` : "—" },
               { label: "下行合计", value: <Bytes value={history.reduce((n, c) => n + c.bytesIn, 0)} /> },
               { label: "上行合计", value: <Bytes value={history.reduce((n, c) => n + c.bytesOut, 0)} /> },
@@ -482,7 +486,7 @@ export default function CertificateAssets({ id }: { id: string }) {
                       </Button>
                     )}
                     {reissueInProgress ? (
-                      <Button className="min-h-11 flex-auto" onClick={() => navigate("/portal/requests")}>
+                      <Button className="min-h-11 flex-auto" onClick={() => openRequestsDialog(d.id)}>
                         查看重签进度
                       </Button>
                     ) : (
@@ -495,7 +499,7 @@ export default function CertificateAssets({ id }: { id: string }) {
               </>
             )}
             {failed && !isTemp(d) && (
-              <Button className="min-h-11 flex-auto" icon={<RefreshCcw size={16} />} onClick={() => (reissueInProgress ? navigate("/portal/requests") : setReissue(d))}>
+              <Button className="min-h-11 flex-auto" icon={<RefreshCcw size={16} />} onClick={() => (reissueInProgress ? openRequestsDialog(d.id) : setReissue(d))}>
                 {reissueInProgress ? "查看重签进度" : "申请重签"}
               </Button>
             )}
@@ -518,9 +522,9 @@ export default function CertificateAssets({ id }: { id: string }) {
               申请新增证书
             </Button>
           </div>
-          <Link className="mt-3 inline-block text-sm text-brand" to="/portal/requests">
+          <Button className="mt-3" icon={<ClipboardList size={16} />} onClick={() => openRequestsDialog(d.id)}>
             查看申请进度
-          </Link>
+          </Button>
         </Card>
         <div className="mb-4">
           <CertificateTimelineCard load={(signal) => myCertificateAssetTimeline(id, signal)} />
@@ -573,6 +577,7 @@ export default function CertificateAssets({ id }: { id: string }) {
         <RevealPasswordDialog request={revealRequest} onClose={() => setRevealRequest(null)} />
         <TempCertificateCredentialDialog target={tempCredentialTarget} onClose={() => setTempCredentialTarget(null)} />
         {renewDialog}
+        <MyRequestsDialog open={!!requestsDialog} certificateId={requestsDialog?.certificateId} onClose={() => setRequestsDialog(null)} />
         <ConfirmDialog
           open={!!deleteTarget}
           spec={{
@@ -601,9 +606,14 @@ export default function CertificateAssets({ id }: { id: string }) {
         title="我的证书"
         desc="每台证书对应一张独立的 VPN 客户端证书。证书名称可修改，证书 CN 与序列号由系统分配。"
         actions={
-          <Button variant="primary" icon={<Plus className="size-3.5" />} className="min-h-11" disabled={stale} onClick={() => setTypeChoiceOpen(true)}>
-            申请新增证书
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button icon={<ClipboardList className="size-3.5" />} className="min-h-11" onClick={() => openRequestsDialog()}>
+              我的申请
+            </Button>
+            <Button variant="primary" icon={<Plus className="size-3.5" />} className="min-h-11" disabled={stale} onClick={() => setTypeChoiceOpen(true)}>
+              申请新增证书
+            </Button>
+          </div>
         }
       />
 
@@ -675,7 +685,7 @@ export default function CertificateAssets({ id }: { id: string }) {
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <Tag tone={isTemp(d) ? "warn" : "ok"}>{isTemp(d) ? "临时" : "普通"}</Tag>
+                          <Tag noIcon tone={isTemp(d) ? "warn" : "ok"}>{isTemp(d) ? "临时" : "普通"}</Tag>
                           <p className="truncate font-medium">{d.name}</p>
                         </div>
                         <p className="mt-1 text-xs text-ink-3">
@@ -693,7 +703,10 @@ export default function CertificateAssets({ id }: { id: string }) {
                         {migrationNotice && <Banner tone="warn" className="mt-3">{TEMP_MIGRATION_NOTICE}</Banner>}
                         {(pendingReissue || pendingNewRequest) && (
                           <p className="mt-3 rounded-md bg-brand-soft px-2.5 py-1.5 text-xs text-brand">
-                            申请处理中 · <Link to="/portal/requests" className="font-medium hover:underline">查看进度</Link>
+                            申请处理中 ·{" "}
+                            <button type="button" className="font-medium hover:underline" onClick={() => openRequestsDialog(d.id)}>
+                              查看进度
+                            </button>
                           </p>
                         )}
                       </div>
@@ -721,7 +734,7 @@ export default function CertificateAssets({ id }: { id: string }) {
                                   size="sm"
                                   className="min-h-11 flex-auto"
                                   icon={<RefreshCcw className="size-3.5" />}
-                                  onClick={() => (pendingReissue ? navigate("/portal/requests") : setReissue(d))}
+                                  onClick={() => (pendingReissue ? openRequestsDialog(d.id) : setReissue(d))}
                                 >
                                   {pendingReissue ? "查看重签进度" : "申请重签"}
                                 </Button>
@@ -734,7 +747,7 @@ export default function CertificateAssets({ id }: { id: string }) {
                             size="sm"
                             className="min-h-11 flex-auto"
                             icon={<RefreshCcw className="size-3.5" />}
-                            onClick={() => (pendingReissue ? navigate("/portal/requests") : setReissue(d))}
+                            onClick={() => (pendingReissue ? openRequestsDialog(d.id) : setReissue(d))}
                           >
                             {pendingReissue ? "查看重签进度" : "申请重签"}
                           </Button>
@@ -823,6 +836,7 @@ export default function CertificateAssets({ id }: { id: string }) {
       <RevealPasswordDialog request={revealRequest} onClose={() => setRevealRequest(null)} />
       <TempCertificateCredentialDialog target={tempCredentialTarget} onClose={() => setTempCredentialTarget(null)} />
       {renewDialog}
+      <MyRequestsDialog open={!!requestsDialog} certificateId={requestsDialog?.certificateId} onClose={() => setRequestsDialog(null)} />
     </>
   );
 }
