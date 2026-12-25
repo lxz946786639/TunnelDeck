@@ -1,6 +1,6 @@
 import { ShieldCheck, LockKeyhole } from "lucide-react";
 import type { ReactNode } from "react";
-import { LogoMark, PRODUCT_TITLE } from "../ds/brand";
+import { LogoLockup, PRODUCT_TITLE } from "../ds/brand";
 
 function Wave({ right = false }: { right?: boolean }) {
   return (
@@ -42,15 +42,11 @@ export default function AuthFrame({
         <Wave right />
       </svg>
       <header className="flex min-h-20 items-center justify-between gap-2 px-4 sm:px-10">
-        <div className="flex items-center gap-3" aria-label={PRODUCT_TITLE}>
-          <LogoMark size={36} />
-          <div className="flex flex-col leading-tight sm:flex-row sm:items-center">
-            <strong className="text-[20px] tracking-[-.6px]">TunnelDeck</strong>
-            <span className="hidden px-2 text-lg text-slate-400 sm:block">·</span>
-            <span className="text-xs font-medium text-slate-600 sm:text-base">
-              OpenVPN 管理控制台
-            </span>
-          </div>
+        <div className="flex min-w-0 items-center gap-3" aria-label={PRODUCT_TITLE}>
+          <LogoLockup className="h-9 sm:h-10" />
+          <span className="hidden border-l border-slate-200 pl-3 text-sm font-medium text-slate-600 sm:block">
+            OpenVPN 管理控制台
+          </span>
         </div>
         {tools}
       </header>

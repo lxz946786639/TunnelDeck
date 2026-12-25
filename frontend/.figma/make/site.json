@@ -8,5 +8,8 @@
     "ignoreReducedMotion": false
   },
   "title": "TunnelDeck · 您的VPN专业管家",
-  "language": "zh-CN"
+  "language": "zh-CN",
+  "icons": {
+    "icon": "/brand/tunneldeck-favicon.png"
+  }
 }
