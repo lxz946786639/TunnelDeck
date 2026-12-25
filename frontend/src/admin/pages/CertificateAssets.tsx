@@ -434,12 +434,15 @@ export default function CertificateAssets() {
     }
   };
 
-  const credentialText = (state?: string, enabled?: boolean, locked?: boolean) => {
+  // 临时证书的密码由系统自动生成且不允许修改，"初始/已修改"状态对其没有
+  // 意义（也不会再变化），统一显示为 "—" 并由调用方隐藏；锁定/禁用等
+  // 真实状态仍然保留。
+  const credentialText = (state?: string, enabled?: boolean, locked?: boolean, isTempCert?: boolean) => {
     if (locked) return "已锁定";
     if (enabled === false || state === "disabled") return "已禁用";
     if (state === "uninitialized") return "未初始化";
     if (state === "changed") return "已修改";
-    if (state === "initial") return "初始密码未修改";
+    if (state === "initial") return isTempCert ? "—" : "初始密码未修改";
     return "—";
   };
 
@@ -950,9 +953,11 @@ export default function CertificateAssets() {
                   d.vpnUsername ? (
                     <span>
                       <span className="block max-w-40 truncate font-mono text-xs">{d.vpnUsername}</span>
-                      <Tag tone={d.vpnCredentialState === "locked" ? "bad" : d.vpnCredentialState === "disabled" || d.vpnCredentialState === "uninitialized" || d.vpnCredentialState === "changed" ? "warn" : "ok"}>
-                        {credentialText(d.vpnCredentialState, undefined, d.vpnCredentialState === "locked")}
-                      </Tag>
+                      {credentialText(d.vpnCredentialState, undefined, d.vpnCredentialState === "locked", d.certificateType === "temp") !== "—" && (
+                        <Tag tone={d.vpnCredentialState === "locked" ? "bad" : d.vpnCredentialState === "disabled" || d.vpnCredentialState === "uninitialized" || d.vpnCredentialState === "changed" ? "warn" : "ok"}>
+                          {credentialText(d.vpnCredentialState, undefined, d.vpnCredentialState === "locked", d.certificateType === "temp")}
+                        </Tag>
+                      )}
                     </span>
                   ) : (
                     "—"
@@ -1171,7 +1176,7 @@ export default function CertificateAssets() {
           <div className="mt-6 space-y-3 border-t border-line pt-4">
             <div className="flex items-center justify-between">
               <p className="text-sm font-medium">VPN 认证（用户名密码）</p>
-              {credential?.exists && (
+              {credential?.exists && !(detail.certificateType === "temp" && credential.password_status === "initial") && (
                 <Tag tone={credential.locked ? "bad" : !credential.enabled ? "unk" : credential.password_status === "initial" ? "ok" : "warn"}>
                   {credentialText(credential.password_status, credential.enabled, credential.locked)}
                 </Tag>
@@ -1182,7 +1187,7 @@ export default function CertificateAssets() {
                 items={[
                   { label: "VPN 用户名", value: <Mono>{credential.username}</Mono> },
                   { label: "认证模式", value: "强制用户名密码" },
-                  { label: "密码状态", value: credentialText(credential.password_status, credential.enabled, credential.locked) },
+                  { label: "密码状态", value: credentialText(credential.password_status, credential.enabled, credential.locked, detail.certificateType === "temp") },
                   { label: "初始密码来源", value: credential.initial_password_source === "auto" ? "自动生成" : credential.initial_password_source === "manual" ? "管理员/用户手动设置" : "—" },
                   { label: "密码状态更新时间", value: credential.password_changed_at ? fmtDateTime(credential.password_changed_at, true) : "—" },
                   { label: "锁定状态", value: credential.locked ? "已锁定" + (credential.locked_until ? "（至 " + fmtDateTime(credential.locked_until, true) + "）" : "") : "未锁定" },
