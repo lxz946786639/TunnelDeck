@@ -37,6 +37,11 @@ vi.mock("../store", () => ({
   usePortal: () => mocks.portal,
 }));
 
+// 操作引导入口依赖 Onboarding context，本文件只关注概览内容，直接置空。
+vi.mock("../Onboarding", () => ({
+  OnboardingEntry: () => null,
+}));
+
 beforeEach(() => {
   mocks.session.accountType = "temp";
   mocks.portal.certificates = [];

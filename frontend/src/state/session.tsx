@@ -29,6 +29,8 @@ export type Session = {
   realName: string;
   validUntil?: string;
   mustChangePassword: boolean;
+  /** ISO time the user finished/dismissed the portal onboarding guide; empty means not yet. */
+  onboardingCompletedAt?: string;
   startedAt: string;
 };
 
@@ -60,6 +62,7 @@ function fromApiUser(user: ApiUser): Session {
     realName: user.real_name || "",
     validUntil: user.valid_until || undefined,
     mustChangePassword: user.must_change_password || user.state === "first_login",
+    onboardingCompletedAt: user.onboarding_completed_at || undefined,
     startedAt: new Date().toISOString(),
   };
 }
