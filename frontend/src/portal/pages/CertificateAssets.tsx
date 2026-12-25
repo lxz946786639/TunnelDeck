@@ -233,10 +233,15 @@ export default function CertificateAssets({ id }: { id: string }) {
       await Promise.resolve(refresh()).catch(() => undefined);
       if (controller.signal.aborted) return;
       if (outcome?.state === "succeeded") {
+        // Renewal re-issues the certificate, but the previously downloaded
+        // .ovpn profile still embeds the expired cert and is rejected on
+        // reconnect. Open the download dialog right away so the user gets the
+        // fresh profile instead of reconnecting with a dead one.
+        setDownload(d);
         toast({
           tone: "ok",
           title: "临时证书续期成功",
-          desc: `有效期已更新为 ${renewHours} 小时，页面状态已自动刷新。`,
+          desc: `新证书已签发（有效期 ${renewHours} 小时）。旧配置已失效，请在弹窗中重新下载配置后再连接。`,
         });
       } else if (outcome) {
         toast({
@@ -299,7 +304,7 @@ export default function CertificateAssets({ id }: { id: string }) {
         if (!renewing) setRenewTarget(null);
       }}
       title={`确认续期 ${renewHours} 小时？`}
-      desc="请确认续期信息；提交后由后台重新签发证书，页面会自动更新状态。"
+      desc="请确认续期信息；提交后由后台重新签发证书。续期成功后旧配置立即失效，需重新下载配置才能连接。"
       width={480}
       footer={
         <>
