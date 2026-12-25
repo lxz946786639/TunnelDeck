@@ -6,6 +6,7 @@ import { LogoMark, PRODUCT_TITLE } from "./ds/brand";
 import { ErrorState, Skeleton } from "./ds/feedback";
 import LoginPage from "./auth/LoginPage";
 import RegisterPage from "./auth/RegisterPage";
+import PublicHelpPage from "./auth/PublicHelpPage";
 import ChangePasswordPage from "./auth/ChangePasswordPage";
 import AdminApp from "./admin/AdminApp";
 import PortalApp from "./portal/PortalApp";
@@ -17,13 +18,14 @@ function Routes() {
 
   let want: string | null = null;
   if (!session) {
-    if (path !== "/login" && path !== "/register") want = "/login";
+    if (path !== "/login" && path !== "/register" && path !== "/help") want = "/login";
   } else if (session.mustChangePassword) {
     if (path !== "/change-password") want = "/change-password";
   } else if (session.role === "admin") {
     if (!path.startsWith("/admin")) want = "/admin/dashboard";
-  } else if (!path.startsWith("/portal") && !path.startsWith("/admin")) {
-    want = "/portal/overview";
+  } else {
+    if (path === "/help") want = "/portal/help";
+    else if (!path.startsWith("/portal") && !path.startsWith("/admin")) want = "/portal/overview";
   }
 
   useEffect(() => {
@@ -38,7 +40,11 @@ function Routes() {
     document.documentElement.lang = "zh-CN";
   }, []);
 
-  if (!session) return path === "/register" ? <RegisterPage /> : <LoginPage />;
+  if (!session) {
+    if (path === "/register") return <RegisterPage />;
+    if (path === "/help") return <PublicHelpPage />;
+    return <LoginPage />;
+  }
   if (session.mustChangePassword) return <ChangePasswordPage />;
   if (want) return null;
   if (session.role === "admin") return <AdminApp path={path} />;

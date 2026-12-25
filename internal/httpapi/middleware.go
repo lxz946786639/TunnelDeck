@@ -61,6 +61,21 @@ func (s *Server) withSession(next http.Handler) http.Handler {
 	})
 }
 
+// withOptionalSession parses the session cookie when present but never
+// rejects: anonymous requests continue without a session in context. Used by
+// public endpoints that adapt to the caller (e.g. client packages: anonymous
+// visitors only ever see published packages, admins also see drafts).
+func (s *Server) withOptionalSession(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if cookie, err := r.Cookie(s.Config.CookieName); err == nil && cookie.Value != "" {
+			if session, _, err := s.Auth.FromRequest(r.Context(), cookie.Value); err == nil {
+				r = r.WithContext(context.WithValue(r.Context(), sessionKey, session))
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func requireRole(role domain.Role, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		session, ok := sessionFromContext(r.Context())

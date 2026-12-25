@@ -2385,8 +2385,8 @@ func (s *Server) clientPackages(w http.ResponseWriter, r *http.Request) {
 	state := r.URL.Query().Get("state")
 	session, _ := sessionFromContext(r.Context())
 	if session.User.Role != domain.RoleAdmin {
-		// Portal users can only ever enumerate published packages, regardless of
-		// a crafted state query parameter.
+		// Anonymous visitors and portal users can only ever enumerate published
+		// packages, regardless of a crafted state query parameter.
 		state = "published"
 	}
 
@@ -2571,7 +2571,9 @@ func (s *Server) clientPackageDownload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusNotFound, "CLIENT_PACKAGE_NOT_FOUND", "客户端包不存在", nil)
 		return
 	}
-	session, _ := sessionFromContext(r.Context())
+	// Anonymous visitors (no session) are treated as non-admins: only published
+	// packages are downloadable, drafts stay hidden.
+	session, hasSession := sessionFromContext(r.Context())
 	if session.User.Role != domain.RoleAdmin && pkg.State != "published" {
 		writeError(w, r, http.StatusNotFound, "CLIENT_PACKAGE_NOT_FOUND", "客户端包不存在", nil)
 		return
@@ -2591,7 +2593,13 @@ func (s *Server) clientPackageDownload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusNotFound, "CLIENT_PACKAGE_FILE_MISSING", "客户端包文件缺失", nil)
 		return
 	}
-	_ = s.Store.RecordClientPackageEvent(r.Context(), id, &session.User.ID, "download", "succeeded")
+	// Anonymous downloads are audited with a NULL user; signed-in downloads keep
+	// attribution to the downloading account.
+	var downloadUserID *uuid.UUID
+	if hasSession {
+		downloadUserID = &session.User.ID
+	}
+	_ = s.Store.RecordClientPackageEvent(r.Context(), id, downloadUserID, "download", "succeeded")
 	// Browsers name navigation downloads after the last URL segment (the UUID),
 	// so set an explicit Content-Disposition with a human-readable name.
 	w.Header().Set("Content-Disposition", contentDispositionAttachment(clientPackageDownloadFilename(pkg, name)))

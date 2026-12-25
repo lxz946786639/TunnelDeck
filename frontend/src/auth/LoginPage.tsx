@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { CircleHelp, LockKeyhole, UserRound } from "lucide-react";
+import { CircleHelp, LifeBuoy, LockKeyhole, UserRound } from "lucide-react";
 import { Button, Field, Input, PasswordInput } from "../ds/primitives";
 import { Banner } from "../ds/feedback";
 import { Link } from "../lib/router";
@@ -45,7 +45,19 @@ export default function LoginPage() {
   };
 
   return (
-    <AuthFrame tools={<span />} title="账号登录" description="使用 TunnelDeck 本地账号登录">
+    <AuthFrame
+      tools={
+        <Link
+          to="/help"
+          className="flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-brand"
+        >
+          <LifeBuoy size={16} />
+          客户端与帮助
+        </Link>
+      }
+      title="账号登录"
+      description="使用 TunnelDeck 本地账号登录"
+    >
       {errors.form && <Banner tone="bad" className="mb-4">{errors.form}</Banner>}
       <form onSubmit={submit} autoComplete="off" noValidate>
         <Field label="用户名" htmlFor="login" error={errors.name}>

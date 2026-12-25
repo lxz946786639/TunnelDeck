@@ -136,6 +136,111 @@ func TestPortalClientPackagesOnlyExposePublishedDownloads(t *testing.T) {
 	}
 }
 
+// TestAnonymousClientPackagesPublicAccess verifies the public client-package
+// endpoints: anonymous visitors may list only published packages (even with a
+// crafted state=draft) and download published installers while drafts stay
+// hidden, downloads are audited with a NULL user, and protected routes still
+// require a session.
+func TestAnonymousClientPackagesPublicAccess(t *testing.T) {
+	dsn := os.Getenv("TUNNELDECK_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TUNNELDECK_TEST_DATABASE_URL not set")
+	}
+	ctx := context.Background()
+	st, err := store.Open(ctx, dsn)
+	if err != nil {
+		t.Skipf("database unavailable: %v", err)
+	}
+	defer st.Close()
+	if err := st.Migrate(ctx, "../../migrations"); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	publishedID, draftID := uuid.New(), uuid.New()
+	for _, item := range []struct {
+		id   uuid.UUID
+		name string
+	}{{publishedID, "pub-anon.bin"}, {draftID, "draft-anon.bin"}} {
+		if err := os.WriteFile(filepath.Join(root, item.name), []byte(item.name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	published := store.ClientPackage{ID: publishedID, Platform: "Windows", Name: "匿名稳定版", Version: "1.0", Kind: "package", StorageRef: "client-packages/pub-anon.bin"}
+	draft := store.ClientPackage{ID: draftID, Platform: "Windows", Name: "匿名草稿", Version: "2.0", Kind: "package", StorageRef: "client-packages/draft-anon.bin"}
+	for _, pkg := range []store.ClientPackage{published, draft} {
+		if err := st.CreateClientPackage(ctx, pkg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := st.PublishClientPackage(ctx, publishedID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = st.DB.ExecContext(context.Background(), "DELETE FROM client_package_events WHERE package_id IN ($1,$2)", publishedID, draftID)
+		_, _ = st.DB.ExecContext(context.Background(), "DELETE FROM client_packages WHERE id IN ($1,$2)", publishedID, draftID)
+	})
+	server := NewServer(config.Config{ClientPackagePath: root}, st, agentclient.Client{})
+
+	// Anonymous list: even a crafted state=draft must only expose published.
+	listRec := httptest.NewRecorder()
+	server.clientPackages(listRec, httptest.NewRequest(http.MethodGet, "/api/v1/client-packages?state=draft", nil))
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("anonymous list status = %d: %s", listRec.Code, listRec.Body.String())
+	}
+	var listed struct {
+		Items []store.ClientPackage `json:"items"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	var ownPublished int
+	for _, item := range listed.Items {
+		if item.ID == publishedID {
+			ownPublished++
+		}
+		if item.ID == draftID {
+			t.Fatalf("anonymous list exposes draft %+v", item)
+		}
+	}
+	if ownPublished != 1 {
+		t.Fatalf("anonymous list: published rows = %d, want 1", ownPublished)
+	}
+
+	// Anonymous downloads: published succeeds, draft stays hidden.
+	draftRec := httptest.NewRecorder()
+	server.clientPackageDownload(draftRec, httptest.NewRequest(http.MethodGet, "/api/v1/client-packages/"+draftID.String()+"/download", nil))
+	if draftRec.Code != http.StatusNotFound {
+		t.Fatalf("anonymous draft download status = %d, want 404", draftRec.Code)
+	}
+	pubRec := httptest.NewRecorder()
+	server.clientPackageDownload(pubRec, httptest.NewRequest(http.MethodGet, "/api/v1/client-packages/"+publishedID.String()+"/download", nil))
+	if pubRec.Code != http.StatusOK || pubRec.Body.String() != "pub-anon.bin" {
+		t.Fatalf("anonymous published download = %d %q", pubRec.Code, pubRec.Body.String())
+	}
+
+	// Anonymous downloads are audited with a NULL user.
+	var nullUserEvents int
+	if err := st.DB.QueryRowContext(ctx, "SELECT COUNT(*) FROM client_package_events WHERE package_id = $1 AND user_id IS NULL", publishedID).Scan(&nullUserEvents); err != nil {
+		t.Fatal(err)
+	}
+	if nullUserEvents < 1 {
+		t.Fatalf("anonymous download events with NULL user = %d, want >= 1", nullUserEvents)
+	}
+
+	// Routing level: public routes answer without a cookie, protected ones do not.
+	handler := server.Handler()
+	routeRec := httptest.NewRecorder()
+	handler.ServeHTTP(routeRec, httptest.NewRequest(http.MethodGet, "/api/v1/client-packages", nil))
+	if routeRec.Code != http.StatusOK {
+		t.Fatalf("public routed list status = %d, want 200: %s", routeRec.Code, routeRec.Body.String())
+	}
+	meRec := httptest.NewRecorder()
+	handler.ServeHTTP(meRec, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
+	if meRec.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous /me status = %d, want 401", meRec.Code)
+	}
+}
+
 // TestClientPackageDownloadFilename verifies the human-readable download name
 // derived from package metadata and the Content-Disposition header set on the
 // download response (browsers otherwise name navigation downloads after the UUID).
