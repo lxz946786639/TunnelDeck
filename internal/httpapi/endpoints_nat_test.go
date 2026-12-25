@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"ovpn-admin/internal/hostnat"
+	"tunneldeck-openvpn/internal/hostnat"
 )
 
 // stubNatClient is a hostnat.Collector stand-in for handler tests.

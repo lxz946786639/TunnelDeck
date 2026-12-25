@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/store"
 )
 
 // TestCertificateAlertSingleSourceAndAutoResolveWithDB verifies that the

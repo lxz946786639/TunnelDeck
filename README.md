@@ -2,7 +2,7 @@
 
 > **当前实现说明（2026-12-23）**：本文件和《全栈实施运行手册》描述当前代码；《OpenVPN 管理控制台功能设计》保留为范围/历史设计材料，不能代替代码验证。`172.16.30.227` 是测试环境，不是生产环境。
 
-TunnelDeck 使用 Go API、PostgreSQL、低权限 PKI Agent、OpenVPN 和 React/TypeScript 管理端/用户门户。仓库保留旧版 `frontend_bak/`，当前界面位于 `frontend/`；Go module 名仍为 `ovpn-admin`。
+TunnelDeck 使用 Go API、PostgreSQL、低权限 PKI Agent、OpenVPN 和 React/TypeScript 管理端/用户门户。当前界面位于 `frontend/`。
 
 ## 当前模块
 

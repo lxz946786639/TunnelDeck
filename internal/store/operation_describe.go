@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 // applyOperationDisplay fills the read-only description fields of op from

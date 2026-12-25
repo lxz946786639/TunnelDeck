@@ -19,13 +19,13 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/auth"
-	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/hostprobe"
-	"ovpn-admin/internal/operations"
-	"ovpn-admin/internal/profile"
-	"ovpn-admin/internal/serverconf"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/auth"
+	"tunneldeck-openvpn/internal/domain"
+	"tunneldeck-openvpn/internal/hostprobe"
+	"tunneldeck-openvpn/internal/operations"
+	"tunneldeck-openvpn/internal/profile"
+	"tunneldeck-openvpn/internal/serverconf"
+	"tunneldeck-openvpn/internal/store"
 )
 
 const maxClientPackageUploadBytes = 512 << 20

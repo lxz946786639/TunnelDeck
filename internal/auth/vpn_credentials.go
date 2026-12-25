@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 // VpnAuthResult carries the outcome of one VPN credential verification.

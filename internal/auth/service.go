@@ -16,9 +16,9 @@ import (
 	"github.com/google/uuid"
 	"golang.org/x/crypto/argon2"
 
-	"ovpn-admin/internal/config"
-	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/config"
+	"tunneldeck-openvpn/internal/domain"
+	"tunneldeck-openvpn/internal/store"
 )
 
 const (

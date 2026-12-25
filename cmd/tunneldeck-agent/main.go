@@ -8,10 +8,10 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"ovpn-admin/internal/agent"
-	"ovpn-admin/internal/agentprotocol"
-	"ovpn-admin/internal/config"
-	"ovpn-admin/internal/pki"
+	"tunneldeck-openvpn/internal/agent"
+	"tunneldeck-openvpn/internal/agentprotocol"
+	"tunneldeck-openvpn/internal/config"
+	"tunneldeck-openvpn/internal/pki"
 )
 
 func main() {

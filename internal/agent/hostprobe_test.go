@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"ovpn-admin/internal/agentprotocol"
+	"tunneldeck-openvpn/internal/agentprotocol"
 )
 
 var _ = strings.Contains

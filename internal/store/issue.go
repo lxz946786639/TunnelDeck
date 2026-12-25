@@ -11,7 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 // IssuePolicyRevisionInput is the frozen policy payload handed to the

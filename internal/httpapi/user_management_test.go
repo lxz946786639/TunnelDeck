@@ -11,10 +11,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/agentclient"
-	"ovpn-admin/internal/config"
-	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/agentclient"
+	"tunneldeck-openvpn/internal/config"
+	"tunneldeck-openvpn/internal/domain"
+	"tunneldeck-openvpn/internal/store"
 )
 
 // TestUpdateMyProfileRejectsEmptyNameWithoutDB verifies the profile handler

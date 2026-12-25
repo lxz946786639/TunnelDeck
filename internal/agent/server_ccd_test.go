@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"ovpn-admin/internal/config"
+	"tunneldeck-openvpn/internal/config"
 )
 
 func TestWriteCCDUsesSubnetNetmaskForFixedIP(t *testing.T) {

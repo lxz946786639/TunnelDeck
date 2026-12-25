@@ -10,8 +10,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/auth"
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/auth"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 // withUserContext injects a normal-user session, mirroring the middleware

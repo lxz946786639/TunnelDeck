@@ -55,16 +55,16 @@ const (
 	labelKeyName           = "name"
 	labelKeyManagedBy      = "app.kubernetes.io/managed-by"
 	labelValueClientAuth   = "clientAuth"
-	labelValueManagedByApp = "ovpn-admin"
+	labelValueManagedByApp = "tunneldeck-openvpn"
 	prefixStaticRoute      = "ifconfig-push"
 
 	kubeNamespaceFilePath = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 )
 
 var (
-	listenHost               = kingpin.Flag("listen.host", "host for ovpn-admin").Default("0.0.0.0").Envar("OVPN_LISTEN_HOST").String()
-	listenPort               = kingpin.Flag("listen.port", "port for ovpn-admin").Default("18080").Envar("OVPN_LISTEN_PORT").String()
-	listenBaseUrl            = kingpin.Flag("listen.base-url", "base url for ovpn-admin").Default("/").Envar("OVPN_LISTEN_BASE_URL").String()
+	listenHost               = kingpin.Flag("listen.host", "host for tunneldeck-openvpn").Default("0.0.0.0").Envar("OVPN_LISTEN_HOST").String()
+	listenPort               = kingpin.Flag("listen.port", "port for tunneldeck-openvpn").Default("18080").Envar("OVPN_LISTEN_PORT").String()
+	listenBaseUrl            = kingpin.Flag("listen.base-url", "base url for tunneldeck-openvpn").Default("/").Envar("OVPN_LISTEN_BASE_URL").String()
 	serverRole               = kingpin.Flag("role", "server role, master or slave").Default("master").Envar("OVPN_ROLE").HintOptions("master", "slave").String()
 	masterHost               = kingpin.Flag("master.host", "URL for the master server").Default("http://127.0.0.1").Envar("OVPN_MASTER_HOST").String()
 	masterBasicAuthUser      = kingpin.Flag("master.basic-auth.user", "user for master server's Basic Auth").Default("").Envar("OVPN_MASTER_USER").String()

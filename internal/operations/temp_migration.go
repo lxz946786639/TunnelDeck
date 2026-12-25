@@ -12,10 +12,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/agentclient"
-	"ovpn-admin/internal/auth"
-	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/agentclient"
+	"tunneldeck-openvpn/internal/auth"
+	"tunneldeck-openvpn/internal/domain"
+	"tunneldeck-openvpn/internal/store"
 )
 
 // TempCertificateMigrator rebuilds a legacy temporary certificate under the

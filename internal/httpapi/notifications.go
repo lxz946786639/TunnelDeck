@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/store"
 )
 
 func validNotificationType(value string) bool {

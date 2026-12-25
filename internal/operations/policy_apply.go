@@ -6,8 +6,8 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
-	"ovpn-admin/internal/agentclient"
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/agentclient"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 // PolicyApplyExecutor applies a frozen routing policy revision to a certificate by

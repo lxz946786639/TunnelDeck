@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"ovpn-admin/internal/agentprotocol"
-	"ovpn-admin/internal/config"
+	"tunneldeck-openvpn/internal/agentprotocol"
+	"tunneldeck-openvpn/internal/config"
 )
 
 func TestApplyServerConfigPreviewDoesNotWriteActiveConfig(t *testing.T) {

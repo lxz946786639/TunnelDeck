@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"time"
 
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/store"
 )
 
 // mySystemSettings exposes only the settings a portal user needs for input

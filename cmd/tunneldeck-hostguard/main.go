@@ -8,9 +8,9 @@ import (
 	"syscall"
 	"time"
 
-	"ovpn-admin/internal/config"
-	"ovpn-admin/internal/hostguard"
-	"ovpn-admin/internal/hostroute"
+	"tunneldeck-openvpn/internal/config"
+	"tunneldeck-openvpn/internal/hostguard"
+	"tunneldeck-openvpn/internal/hostroute"
 )
 
 func main() {

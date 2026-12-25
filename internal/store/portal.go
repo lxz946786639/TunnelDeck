@@ -11,7 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 // CertificateRequest mirrors one row of the certificate_requests table.

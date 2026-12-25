@@ -7,9 +7,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/auth"
-	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/operations"
+	"tunneldeck-openvpn/internal/auth"
+	"tunneldeck-openvpn/internal/domain"
+	"tunneldeck-openvpn/internal/operations"
 )
 
 // certificateVpnCredentialAction routes administrative certificate VPN credential

@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 // TestDeriveCertificateAssetCertStatus covers the portal status rules: a certificate with an

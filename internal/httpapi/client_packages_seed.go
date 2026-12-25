@@ -13,9 +13,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/config"
-	"ovpn-admin/internal/pathsafe"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/config"
+	"tunneldeck-openvpn/internal/pathsafe"
+	"tunneldeck-openvpn/internal/store"
 )
 
 // bundledClientPackage is one entry of client-packages/seed.json. It maps a

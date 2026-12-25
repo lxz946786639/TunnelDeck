@@ -12,7 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 // generateUnusableHash returns a random placeholder hash that can never match

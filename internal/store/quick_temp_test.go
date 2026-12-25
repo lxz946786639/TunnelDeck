@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 func TestRandomTempCNSuffixFormat(t *testing.T) {

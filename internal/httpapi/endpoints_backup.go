@@ -17,9 +17,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/operations"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/domain"
+	"tunneldeck-openvpn/internal/operations"
+	"tunneldeck-openvpn/internal/store"
 )
 
 const maxBackupUploadBytes = 2 << 30

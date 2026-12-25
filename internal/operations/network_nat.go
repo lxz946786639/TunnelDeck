@@ -8,9 +8,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/hostnat"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/domain"
+	"tunneldeck-openvpn/internal/hostnat"
+	"tunneldeck-openvpn/internal/store"
 )
 
 // HostNATCollector is the subset of hostnat.Collector the executor needs. The

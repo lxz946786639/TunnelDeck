@@ -7,9 +7,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/hostnat"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/domain"
+	"tunneldeck-openvpn/internal/hostnat"
+	"tunneldeck-openvpn/internal/store"
 )
 
 // networkNAT returns the cached host NAT status plus the expected defaults.

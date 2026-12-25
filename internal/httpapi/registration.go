@@ -12,8 +12,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/domain"
+	"tunneldeck-openvpn/internal/store"
 )
 
 var registrationUsernamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]{1,31}$`)

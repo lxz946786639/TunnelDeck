@@ -8,7 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 func TestLifecycleExecuteValidatesConfigBeforeExternalCalls(t *testing.T) {

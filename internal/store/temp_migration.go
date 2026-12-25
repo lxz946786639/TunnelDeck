@@ -11,7 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 // TempCertificateMigrationReason marks the delivery-only request created when a

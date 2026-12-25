@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"ovpn-admin/internal/agentclient"
-	"ovpn-admin/internal/auth"
-	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/hostprobe"
+	"tunneldeck-openvpn/internal/agentclient"
+	"tunneldeck-openvpn/internal/auth"
+	"tunneldeck-openvpn/internal/domain"
+	"tunneldeck-openvpn/internal/hostprobe"
 )
 
 // stubProbeClient is a hostprobe.Client stand-in for handler tests.

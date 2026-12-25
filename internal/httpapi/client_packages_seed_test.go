@@ -9,8 +9,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/config"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/config"
+	"tunneldeck-openvpn/internal/store"
 )
 
 func seedTestConfig(t *testing.T) (config.Config, string) {

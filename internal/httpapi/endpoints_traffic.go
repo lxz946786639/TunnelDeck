@@ -13,8 +13,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/domain"
+	"tunneldeck-openvpn/internal/store"
 )
 
 func (s *Server) trafficSeries(w http.ResponseWriter, r *http.Request) {

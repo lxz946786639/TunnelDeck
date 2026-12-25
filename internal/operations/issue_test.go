@@ -6,9 +6,9 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"ovpn-admin/internal/auth"
-	"ovpn-admin/internal/config"
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/auth"
+	"tunneldeck-openvpn/internal/config"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 func TestValidateIssueInput(t *testing.T) {
