@@ -1,7 +1,7 @@
 import { useRouter } from "../../lib/router";
 import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
 import { useCallback, useEffect, useState } from "react";
-import { LockKeyhole, Save, ShieldCheck } from "lucide-react";
+import { Archive, LockKeyhole, MonitorSmartphone, Save, ShieldCheck, Users } from "lucide-react";
 import {
   Button,
   Card,
@@ -254,7 +254,7 @@ function Policies() {
       {form && !loading && (
         <div className="grid gap-4 lg:grid-cols-2">
           <Card>
-            <CardHeader title={<span className="flex items-center gap-2"><ShieldCheck size={18} className="text-ok" />账号与证书</span>} />
+            <CardHeader title={<span className="flex items-center gap-2"><Users size={18} className="text-ok" />账号策略</span>} />
             <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
               <Field label="默认账号类型" hint="新建账号对话框的默认选择">
                 <Select value={form.default_account_type} onChange={(e) => set({ default_account_type: e.target.value as "long" | "temp" })}>
@@ -268,39 +268,60 @@ function Policies() {
               <Field label="账号到期提醒（天）" hint="1–3650；有效临时账号剩余有效期不超过该天数时生成告警">
                 <Input inputMode="numeric" value={form.account_expiry_warn_days} onChange={(e) => set({ account_expiry_warn_days: e.target.value })} />
               </Field>
+            </div>
+          </Card>
+          <Card>
+            <CardHeader title={<span className="flex items-center gap-2"><MonitorSmartphone size={18} className="text-brand" />证书策略</span>} />
+            <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
               <Field label="每用户证书上限（台）" hint="1–100；影响签发与申请的额度校验">
                 <Input inputMode="numeric" value={form.certificate_limit_per_user} onChange={(e) => set({ certificate_limit_per_user: e.target.value })} />
               </Field>
-              <Field label="密码最小长度（位）" hint="6–128；影响所有密码校验">
-                <Input inputMode="numeric" value={form.password_min_length} onChange={(e) => set({ password_min_length: e.target.value })} />
+              <Field
+                label="证书到期提醒梯度（天）"
+                hint="逗号分隔，1–3650，去重后自动降序；保存后每轮检测对每个梯度生成告警"
+              >
+                <Input value={form.cert_expiry_warn_days} onChange={(e) => set({ cert_expiry_warn_days: e.target.value })} placeholder="30, 14, 7, 1" />
               </Field>
             </div>
           </Card>
           <Card>
             <CardHeader title={<span className="flex items-center gap-2"><ShieldCheck size={18} className="text-brand" />会话与安全</span>} />
-            <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
-              <Field label="会话空闲时长（分钟）" hint="1–1440；新登录生效">
-                <Input inputMode="numeric" value={form.session_idle_minutes} onChange={(e) => set({ session_idle_minutes: e.target.value })} />
-              </Field>
-              <Field label="会话绝对时长（分钟）" hint="1–14400；新登录生效">
-                <Input inputMode="numeric" value={form.session_absolute_minutes} onChange={(e) => set({ session_absolute_minutes: e.target.value })} />
-              </Field>
-              <Field label="登录锁定阈值（次）" hint="1–100；连续失败达到该次数即锁定">
-                <Input inputMode="numeric" value={form.login_limit} onChange={(e) => set({ login_limit: e.target.value })} />
-              </Field>
-              <Field label="登录锁定时长（分钟）" hint="1–1440">
-                <Input inputMode="numeric" value={form.login_lock_minutes} onChange={(e) => set({ login_lock_minutes: e.target.value })} />
-              </Field>
-              <Field label="VPN 认证锁定阈值（次）" hint="1–100；VPN 连接密码连续输错达到该次数即锁定">
-                <Input inputMode="numeric" value={form.vpn_auth_fail_limit} onChange={(e) => set({ vpn_auth_fail_limit: e.target.value })} />
-              </Field>
-              <Field label="VPN 认证锁定时长（分钟）" hint="1–1440；到期自动解锁">
-                <Input inputMode="numeric" value={form.vpn_auth_lock_minutes} onChange={(e) => set({ vpn_auth_lock_minutes: e.target.value })} />
-              </Field>
+            <div className="flex flex-col gap-5 px-4 py-4">
+              <div>
+                <p className="mb-3 text-xs font-semibold text-ink-3">会话时长</p>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="会话空闲时长（分钟）" hint="1–1440；新登录生效">
+                    <Input inputMode="numeric" value={form.session_idle_minutes} onChange={(e) => set({ session_idle_minutes: e.target.value })} />
+                  </Field>
+                  <Field label="会话绝对时长（分钟）" hint="1–14400；新登录生效">
+                    <Input inputMode="numeric" value={form.session_absolute_minutes} onChange={(e) => set({ session_absolute_minutes: e.target.value })} />
+                  </Field>
+                </div>
+              </div>
+              <div>
+                <p className="mb-3 text-xs font-semibold text-ink-3">认证与锁定</p>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="登录锁定阈值（次）" hint="1–100；连续失败达到该次数即锁定">
+                    <Input inputMode="numeric" value={form.login_limit} onChange={(e) => set({ login_limit: e.target.value })} />
+                  </Field>
+                  <Field label="登录锁定时长（分钟）" hint="1–1440">
+                    <Input inputMode="numeric" value={form.login_lock_minutes} onChange={(e) => set({ login_lock_minutes: e.target.value })} />
+                  </Field>
+                  <Field label="VPN 认证锁定阈值（次）" hint="1–100；VPN 连接密码连续输错达到该次数即锁定">
+                    <Input inputMode="numeric" value={form.vpn_auth_fail_limit} onChange={(e) => set({ vpn_auth_fail_limit: e.target.value })} />
+                  </Field>
+                  <Field label="VPN 认证锁定时长（分钟）" hint="1–1440；到期自动解锁">
+                    <Input inputMode="numeric" value={form.vpn_auth_lock_minutes} onChange={(e) => set({ vpn_auth_lock_minutes: e.target.value })} />
+                  </Field>
+                  <Field label="密码最小长度（位）" hint="6–128；影响所有密码校验">
+                    <Input inputMode="numeric" value={form.password_min_length} onChange={(e) => set({ password_min_length: e.target.value })} />
+                  </Field>
+                </div>
+              </div>
             </div>
           </Card>
           <Card>
-            <CardHeader title={<span className="flex items-center gap-2"><ShieldCheck size={18} className="text-warn" />保留与备份</span>} desc="0 表示禁用该类自动清理" />
+            <CardHeader title={<span className="flex items-center gap-2"><Archive size={18} className="text-warn" />保留与备份</span>} desc="0 表示禁用该类自动清理" />
             <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
               <Field label="审计记录保留期限（天）" hint="0 禁用；1–3650">
                 <Input inputMode="numeric" value={form.audit_retention_days} onChange={(e) => set({ audit_retention_days: e.target.value })} />
@@ -310,19 +331,9 @@ function Policies() {
               </Field>
               <Field label="备份保留期限（天）" hint="0 禁用；1–3650；到期自动删除归档与记录">
                 <Input inputMode="numeric" value={form.backup_retention_days} onChange={(e) => set({ backup_retention_days: e.target.value })} />
-              </Field>              <Field label="通知保留期限（天）" hint="0 禁用；1–3650；仅自动删除已处理通知，待处理通知始终保留">
-                <Input inputMode="numeric" value={form.notification_retention_days} onChange={(e) => set({ notification_retention_days: e.target.value })} />
               </Field>
-            </div>
-          </Card>
-          <Card>
-            <CardHeader title={<span className="flex items-center gap-2"><ShieldCheck size={18} className="text-brand" />证书提醒</span>} />
-            <div className="grid gap-4 px-4 py-4">
-              <Field
-                label="证书到期提醒梯度（天）"
-                hint="逗号分隔，1–3650，去重后自动降序；保存后每轮检测对每个梯度生成告警"
-              >
-                <Input value={form.cert_expiry_warn_days} onChange={(e) => set({ cert_expiry_warn_days: e.target.value })} placeholder="30, 14, 7, 1" />
+              <Field label="通知保留期限（天）" hint="0 禁用；1–3650；仅自动删除已处理通知，待处理通知始终保留">
+                <Input inputMode="numeric" value={form.notification_retention_days} onChange={(e) => set({ notification_retention_days: e.target.value })} />
               </Field>
             </div>
           </Card>
