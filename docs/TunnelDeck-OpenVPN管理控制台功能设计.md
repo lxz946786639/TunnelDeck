@@ -118,7 +118,7 @@ TunnelDeck 本地账号与 OpenVPN 客户端证书是两套凭据。客户端 CN
 | 回收站 | 查看、恢复和永久删除已删除的用户与证书 | 否 | 否 |
 | 证书 VPN 密码 | 查看未修改的初始密码、手动设置或自动生成新密码、解锁未初始化凭据 | 查看本人证书密码状态、修改本人证书 VPN 密码 | 否 |
 | 在线与历史连接/统计 | 全局查询、断开指定会话 | 本人查询 | 否 |
-| 配置下载/客户端安装包 | 受审计下载任一有效证书配置；上传安装包、管理外部链接及发布状态 | 仅本人有效证书配置及已发布客户端来源 | 否 |
+| 配置下载/客户端安装包 | 受审计下载任一可正常连接使用的证书配置（有效/即将到期，且配置与凭据就绪）；上传安装包、管理外部链接及发布状态 | 仅本人可连接使用的证书配置及已发布客户端来源 | 否 |
 | 服务、网络、NAT、日志、重启、备份 | 管理操作并审计 | 否 | 否 |
 | 告警、任务、审计 | 管理查询和处理 | 本人申请状态 | 否 |
 | 通知中心 | 查看和处理管理员聚合通知（申请/认证/告警/任务），保留并删除历史 | 否 | 否 |
@@ -236,7 +236,7 @@ graph LR
 | 管理员签发 | 管理员选择已有证书或新建独立证书，指定归属用户 → 在提交前集中设置密码方式（手动设置/自动生成）、有效期、可选固定 VPN IP 和路由策略 → 后端规范化并预览有效 CCD、NAT/DNS 覆盖及风险 → 先生成并加密 VPN 密码，再创建 operation 和不可变策略版本 → 代理对 CA 加锁、签发并核验 serial/fingerprint/有效期和 PKI index → 原子写入该 CN 的 CCD 并回读 → 核对 CRL、策略、地址、凭据和证书状态 → 成功才启用 VPN 凭据并开放下载。手动密码由管理员输入，自动生成密码由系统生成；初始密码用 AES-GCM 密文保存，未修改前管理员可在证书列表/详情查看，查看写审计 |
 | 用户申请 | 用户申请时填写密码方式（手动/自动）、申请有效期、可选固定 VPN IP、访问网段、路由模式和 DNS → 手动密码在申请时加密保存，自动密码在签发时生成 → 创建待审 request；用户不能触发签发。管理员审批可修改证书名、平台、有效期、固定 IP、路由模式、访问网段和 DNS；密码方式与密码内容对管理员只读，审批不能修改 → 审批通过后使用审批后的非密码配置创建同一签发流程 |
 | 路由策略 | 列表和详情统一显示“路由策略”。查看抽屉展示当前生效版本、路由模式、可访问网段、DNS、DHCP 兼容、来源和生效时间，并列出策略版本历史；点击“修改路由策略”加载当前策略进入编辑态，预检通过后创建新的不可变版本。签发后修改不覆盖历史，备份旧 CCD、原子替换目标 CN、回读并记录已应用版本。OpenVPN 不会保证向既有连接重新推送路由，界面显示“已应用，重连后生效”，必要时由管理员断开该证书 |
-| 证书下载 | 签发成功的当前证书在管理员证书列表/详情和用户证书列表提供下载。下载接口按证书和证书归属校验权限，并检查证书状态、`config_ready`、VPN 凭据就绪、策略/CCD 应用状态；响应设置 `no-store`，审计只记录下载元数据。历史证书只展示 serial、fingerprint、有效期、策略版本和生命周期状态 |
+| 证书下载 | 下载资格以「证书能正常连接使用」为准：证书状态为有效/即将到期（即将到期仍属有效，允许下载），且 `config_ready`、VPN 凭据已初始化、策略/CCD 已应用。下载接口按证书和证书归属校验权限并执行上述检查；门户与管理端的列表/详情仅对该类证书显示下载按钮，已过期（先续期/重签）、已吊销（走删除/重签）或停用的证书不提供下载入口。响应设置 `no-store`，审计只记录下载元数据。历史证书只展示 serial、fingerprint、有效期、策略版本和生命周期状态 |
 | 续期 | 续期统一约定仅在证书已过期后进行：续期是到期后的恢复手段，普通证书到期前的延期走重签申请（管理员审批）流程；未过期时返回 `409 CERTIFICATE_STATE_INVALID`。已过期证书的新到期时间 = 当前时间 + 续期天数，后端把目标到期时间换算成 Easy-RSA 实际签发天数，签发后回读真实 `not_after` 写库。续期保留当前 CN、私钥、VPN 密码、固定 IP 和当前路由策略，不重置密码或策略；旧证书不被吊销（Easy-RSA `renew` 仅归档），但因已过期被服务器拒绝，续期成功后须下载新配置并重新导入客户端才能连接。临时证书不支持在续期请求中指定 `validity_days`，过期后在门户通过 `POST /me/certificates/{id}/renew` 按后台当前有效期（小时）和当前开放网段续期，沿用原 CN、私钥、自动生成密码与不可变约束；未过期时返回 `409 TEMP_CERT_NOT_EXPIRED` |
 | 密钥轮换 | 生成新密钥、新 CN/serial 和证书；默认沿用现有 VPN 密码，只有明确选择密码重置时才替换。先用临时/动态地址验证新配置，再进入有审计的切换窗口：停止旧配置下载、断开旧会话、吊销旧 serial 并核验 CRL、将固定地址与当前路由策略从旧 CN 的 CCD 迁移到新 CN、验证新连接。CN 变化时不允许两个 CCD 同时占用同一固定 IP；失败则停在受限状态并按 checkpoint 恢复或人工处理 |
 | 吊销 | 按 serial/CN 唯一对应证书吊销 → 生成 CRL 到临时文件 → 检验 CRL 可解析、签名、版本与更新时间 → 原子发布 → 按需重载/确认服务可见 → 断开会话 → 禁止配置下载并禁用 VPN 凭据 → 回读核对。仅当该 CN 已无有效证书时清理该 CN 的 CCD 文件；数据库中的固定 IP 占用仍归属证书记录 |
@@ -356,7 +356,7 @@ API 使用 `/api/v1`、JSON、统一分页/错误格式、request ID、服务端
 | 证书申请 | `POST/GET /me/certificate-requests`、`POST /me/quick-certificate-requests`、`POST /certificate-requests/{id}/{action}`（批准/拒绝） | 用户提交本人普通证书申请（待审）或临时证书快捷申请（`202 Accepted`，免审批）；`POST /me/quick-certificate-requests` 接受 `certificate_type=normal|temp`，临时证书需账号有效、开关开启、开放网段与 VPN 凭据加密密钥就绪且未超 `temp_cert_limit_per_user`；管理员审核普通申请，批准和签发任务在一个事务中关联 |
 | 证书生命周期 | `POST /certificates/{id}/renew`、`POST /certificates/{id}/rotate`、`POST /certificates/{id}/revoke`、`POST /me/certificates/{id}/renew` | 管理员操作携带预期当前签发版本 ID，过期请求冲突；续期/轮换/吊销均任务化。管理员 `POST /certificates/{id}/renew` 仅在证书已过期后允许（未过期返回 `409 CERTIFICATE_STATE_INVALID`）；轮换在有效/即将到期/已过期时均可主动操作。门户 `POST /me/certificates/{id}/renew` 仅用于本人已过期临时证书，不接受 `validity_days`，按后台当前有效期与开放网段续期，禁止临时证书重签 |
 | 路由策略 | `GET /certificates/{id}/routing-policy`、`POST /certificates/{id}/routing-policy/{action}`（预览/应用） | 仅管理员；只接受结构化模式/CIDR/DNS 字段；预览结果和任务 ID，不接受原始 CCD/OpenVPN 指令 |
-| 配置下载 | `GET /me/certificates/{id}/profile`、`POST /certificates/{id}/profile-download` | 用户仅限本人有效证书；管理员可受审计下载任一有效证书（含独立证书）；不返回已吊销、过期或停用证书 |
+| 配置下载 | `GET /me/certificates/{id}/profile`、`POST /certificates/{id}/profile-download` | 仅证书能正常连接使用时可下载：状态为有效/即将到期、配置就绪且凭据已初始化；用户仅限本人证书，管理员可受审计下载（含独立证书）；不返回已吊销、过期或停用证书，前端两端入口仅对有效/即将到期证书显示 |
 | 在线/连接历史与流量 | `GET /sessions/active`、`GET /sessions`、`GET /traffic/summary`、`GET /traffic/series`、`GET /traffic/ranks`、`POST /sessions/{id}/disconnect` | 管理员全局；普通用户仅本人；断开后重查状态。`summary` 与 `series` 接受 `window=day|week|month`（北京时间自然日/周一自然周/自然月）；`series` 返回补零后的按小时或按日流量点。`ranks` 接受 `window`、`group_by=certificate|user`（默认 `certificate`）与 `limit`（首页取 5）；返回 `key`、`label`、可选 `subtitle`、`bytes_in`、`bytes_out`、`sessions`，非法 `group_by` 返回 400 |
 | IP/地址池 | `GET /network/pool`、`GET/PUT /certificates/{id}/ip-allocation` | 管理员；固定 IP 与稳定证书绑定，返回预览/operation；独立证书同样适用 |
 | NAT/服务配置 | `GET /network/nat`、`POST /network/nat/{action}`（校验/应用）、`GET /server/config/revisions`、`POST /server/config/{action}`（校验/应用/回滚） | 管理员；字段白名单、版本并发校验 |

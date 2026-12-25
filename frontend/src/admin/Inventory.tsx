@@ -92,6 +92,11 @@ export const canRotate = (d: Asset) =>
 // 吊销：额外允许 revoking（重试卡住的吊销）。
 export const canRevoke = (d: Asset) =>
   !d.unissued && ["valid", "expiring", "expired", "revoking"].includes(d.certStatus);
+// 下载：仅证书当前能正常连接使用时提供下载（与后端
+// downloadableCertificateAsset 门禁一致）。即将到期仍属有效；过期、吊销、
+// 停用证书不可下载，需先续期或重签。就绪细节（配置/凭据）由按钮
+// disabled 条件做第二层门禁。
+export const canDownload = (d: Asset) => ["valid", "expiring"].includes(d.certStatus);
 // Deletion revokes active certificates asynchronously; only pending approval
 // and live issuance/revocation tasks must settle first. A failed issuance is
 // terminal and must be removable so the user's quota can be recovered.

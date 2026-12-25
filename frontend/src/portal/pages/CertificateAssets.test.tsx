@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import CertificateAssets, { certificateDeletable, certificateReissuable, certificateRevoked, expiryText } from "./CertificateAssets";
+import CertificateAssets, { certificateDeletable, certificateDownloadable, certificateReissuable, certificateRevoked, expiryText } from "./CertificateAssets";
 import { RouterProvider } from "../../lib/router";
 import { ApiClientError } from "../../api/client";
 
@@ -125,6 +125,15 @@ describe("certificate reissuable predicate", () => {
   it("guides the user to reissue revoked and disabled certificates", () => {
     expect(expiryText({ ...base, certStatus: "revoked" } as never)).toContain("请重新申请");
     expect(expiryText({ ...base, certStatus: "disabled" } as never)).toContain("请重新申请");
+  });
+
+  it("offers download only while the certificate can still be used for connections", () => {
+    expect(certificateDownloadable({ ...base, certStatus: "valid" } as never)).toBe(true);
+    expect(certificateDownloadable({ ...base, certStatus: "expiring" } as never)).toBe(true);
+    expect(certificateDownloadable({ ...base, certStatus: "expired" } as never)).toBe(false);
+    expect(certificateDownloadable({ ...base, certStatus: "revoked" } as never)).toBe(false);
+    expect(certificateDownloadable({ ...base, certStatus: "disabled" } as never)).toBe(false);
+    expect(certificateDownloadable({ ...base, certStatus: "pending" } as never)).toBe(false);
   });
 
   it("allows reissue and deletion recovery for failed certificates", () => {
