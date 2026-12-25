@@ -18,6 +18,8 @@ export const SYSTEM_SETTINGS_DEFAULTS: ApiSystemSettings = {
   session_absolute_minutes: 720,
   login_limit: 5,
   login_lock_minutes: 15,
+  vpn_auth_fail_limit: 5,
+  vpn_auth_lock_minutes: 15,
   audit_retention_days: 180,
   connection_retention_days: 90,
   backup_retention_days: 30,

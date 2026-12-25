@@ -276,6 +276,8 @@ export type ApiSystemSettings = {
   session_absolute_minutes: number;
   login_limit: number;
   login_lock_minutes: number;
+  vpn_auth_fail_limit: number;
+  vpn_auth_lock_minutes: number;
   audit_retention_days: number;
   connection_retention_days: number;
   backup_retention_days: number;
@@ -315,6 +317,8 @@ export const saveSystemSettings = (settings: ApiSystemSettings) =>
       session_absolute_minutes: settings.session_absolute_minutes,
       login_limit: settings.login_limit,
       login_lock_minutes: settings.login_lock_minutes,
+      vpn_auth_fail_limit: settings.vpn_auth_fail_limit,
+      vpn_auth_lock_minutes: settings.vpn_auth_lock_minutes,
       audit_retention_days: settings.audit_retention_days,
       connection_retention_days: settings.connection_retention_days,
       backup_retention_days: settings.backup_retention_days,
