@@ -117,7 +117,7 @@ Agent、OpenVPN 入口或 Dockerfile 变更必须一并重建对应镜像（`age
 
 - 新增 `017_system_settings.sql`：单例行 `system_settings`（`id = true`），首次迁移自动播种默认值；API 启动时预热缓存并运行迁移，无需手工写入初始行。
 - 管理端 `GET/PUT /api/v1/system/settings`（仅管理员）提供完整策略的读写，严格校验入参并写 `system.settings_updated` 审计；门户 `GET /api/v1/me/system-settings` 仅返回密码最小长度供输入校验。
-- 可编辑项及默认值：默认账号类型 `long`、临时账号默认 7 天、每用户证书上限 3、密码最小长度 6（范围 6–128）、证书提醒梯度 `[30,14,7,1]`、账号到期提醒 3 天、会话空闲 30 / 绝对 720 分钟、登录失败 5 次锁定 15 分钟、审计/连接/备份保留 180/90/30 天（0 表示禁用清理）、RPO/RTO 说明（仅保存展示）。
+- 可编辑项及默认值：默认账号类型 `long`、临时账号默认 7 天、每用户证书上限 3、密码最小长度 6（范围 6–128）、证书提醒梯度 `[30,14,7,1]`、账号到期提醒 3 天、会话空闲 30 / 绝对 720 分钟、登录失败 5 次锁定 15 分钟、审计/连接/备份保留 180/90/30 天（0 表示禁用清理）。RPO/RTO 目标说明已下线（`034_drop_rpo_rto_settings.sql` 删除 `rpo_target` / `rto_target` 列，前后端字段一并移除）。
 - 证书上限、密码最小长度、会话时长、登录锁定、证书提醒梯度、账号到期提醒全部从缓存读取并即时生效；不再使用 `TUNNELDECK_SESSION_*` / `TUNNELDECK_LOGIN_*` 环境变量作为第二配置源。
 - `RetentionWorker` 每小时按保留期清理过期 `audit_events`、`vpn_sessions`（级联连接事件/流量样本）以及超期且非 `running` 的 `backup_records` 与 `BackupPath/<id>/` 归档目录，并写 `system.retention_cleanup` 审计；将保留期设为 0 可禁用对应清理。
 - 前端「系统管理 → 全局策略」以及「网络管理」「服务配置」「客户端接入」页统一使用底部全局操作栏 `FormActionBar`（左侧状态提示 + 右侧重置/主操作）；通过 Dockerfile 重建前端时记得同步 `frontend/src`，不能只复制 `frontend/static`。
@@ -164,6 +164,16 @@ Agent、OpenVPN 入口或 Dockerfile 变更必须一并重建对应镜像（`age
 - 更新安装包 = 撤回旧版 + 在「系统管理 → 客户端安装包」上传新版并发布；门户用户始终看到已发布版本。
 - 要更换内置基线（如面向新部署的初始化版本），替换 `client-packages/` 文件并更新 `seed.json`；仅对空库（全新环境）生效，已有环境需清库或运营手动维护。
 - 内置版本号采用官方版本号（如 Windows `3.9.1.5153`、macOS `3.9.2.6318`），门户与下载文件名均展示「名称+版本」；内置包 SHA-256 为空显示 `—`（播种不哈希），上传的包仍计算 SHA-256。已播种的包可由运营在详情中编辑名称、版本与说明（外链可改地址）。
+## 临时证书免审批快捷申请（迁移 031）
+
+- 新增 `migrations/031_temp_certificates.sql`，API 启动时自动应用：`certificates` 和 `certificate_requests` 增加 `certificate_type`（`normal` / `temp`），`certificate_requests.kind` 增加 `quick_temp`，`routing_policy_revisions.source` 增加 `temp_cert_config`，`system_settings` 增加 `temp_cert_enabled`（默认 `true`）、`temp_cert_allowed_routes`（默认 `[]`）、`temp_cert_validity_hours`（1–720，默认 24）、`temp_cert_limit_per_user`（1–20，默认 1）。
+- 后台「证书管理」右上角「临时证书配置」弹窗维护以上四项，对应 `GET/PUT /api/v1/system/temp-certificate-settings`；启用时必须配置至少一个 IPv4 CIDR 开放网段，且不得超出「网络管理」批准路由范围。保存后立即生效并写 `system.temp_certificate_settings_updated` 审计；普通「全局策略」保存不会覆盖这些字段。
+- 门户「申请证书」弹窗支持选择普通证书或临时证书，两类名额独立。临时证书走 `POST /api/v1/me/quick-certificate-requests` 免审批快速下发：校验账号有效、开关与开放网段已配置、VPN 凭据加密密钥就绪、本人临时证书数未达上限后，事务内创建 `quick_temp` 已批准申请、`certificate_type='temp'` 资产和 `certificate_issue` 任务，返回 `202`。
+- 临时证书名称与 VPN 用户名固定为 `用户名-temp-6位随机字母数字`（历史 CN 查重）；路由策略取后台开放网段（`temp_cert_config`），有效期取后台小时数，密码固定系统自动生成，明文不进入任务输入，仅经申请表加密字段交付。门户弹窗轮询任务并展示凭据，管理员后台也可查看。
+- 临时证书因不能改密，凭据支持重复查看：门户 `GET /api/v1/me/certificates/{id}/vpn-credential/initial-password` 与后台 `GET /api/v1/certificates/{id}/vpn-credential/initial-password` 均返回 `certificate_id`、`vpn_username`、`password`，响应 `no-store` 并写审计，但不消费密码。普通证书仍沿用一次性查看流程，误调临时证书接口返回 `TEMP_CERTIFICATE_ONLY`。
+- 临时证书禁止修改名称、密码、路由策略、轮换和重签，服务端统一返回 `409 CERTIFICATE_TYPE_IMMUTABLE`；过期提示文案为「临时证书过期后无法连接，请及时关注并续期。」。到期后由门户 `POST /api/v1/me/certificates/{id}/renew` 续期，不接受自定义有效期，按当前后台有效期与开放网段重新签发，仍受开关与配额约束。后台可吊销或删除临时证书。
+- 对不符合新命名规则的存量临时证书，提供 `certificate_migrate_temp` 重建流程，完成后门户提示重新下载配置并查看新凭据。
+
 ## 用户管理优化（管理员保护、停用吊销证书、资料修改）
 
 - **管理员账号保护**：所有 admin 角色账号一律不允许停用或删除。前端在列表与详情抽屉隐藏「停用」「删除」按钮并显示提示；服务端在 `POST /api/v1/users/{id}/disable` 与 `DELETE /api/v1/users/{id}` 返回 409 `ADMIN_PROTECTED` 硬拦截（原有「最后一个管理员」保护保留，作为降权等场景的第二道防线）。
