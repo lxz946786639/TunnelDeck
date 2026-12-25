@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowDown,
@@ -24,9 +24,13 @@ import { useRouter, Link } from "../../lib/router";
 import { useOps } from "../../state/ops";
 import { useInventory } from "../Inventory";
 import type { ApiTrafficPoint, ApiTrafficRank, ApiTrafficSummary } from "../../api/types";
+import { startVisiblePolling } from "../../lib/requests";
 
 type Window = "day" | "week" | "month";
 type RankMode = "certificate" | "user";
+
+// 工作台统计（流量趋势/排行）在页面可见时每 30 秒自动刷新。
+const DASHBOARD_POLL_INTERVAL_MS = 30_000;
 
 const hourLabel = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",
@@ -51,8 +55,6 @@ function Traffic({ refreshKey }: { refreshKey: number }) {
   useEffect(() => {
     let alive = true;
     setError("");
-    setPoints(null);
-    setSummary(null);
     Promise.all([trafficSeries(range), trafficSummary(range)])
       .then(([series, sum]) => {
         if (!alive) return;
@@ -224,14 +226,19 @@ export default function Dashboard() {
   const [rankError, setRankError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
   const [maintenance, setMaintenance] = useState<string>("");
+  const rankLoaded = useRef(false);
 
   useEffect(() => {
     let alive = true;
-    setRankLoading(true);
+    // 仅首次加载显示骨架屏；后续轮询/切换维度保留旧数据，避免闪烁。
+    if (!rankLoaded.current) setRankLoading(true);
     setRankError("");
     trafficRanks("day", rankMode, 5)
       .then((result) => {
-        if (alive) setRanks(result.items);
+        if (alive) {
+          rankLoaded.current = true;
+          setRanks(result.items);
+        }
       })
       .catch((cause) => {
         if (alive) {
@@ -246,6 +253,11 @@ export default function Dashboard() {
       alive = false;
     };
   }, [rankMode, refreshKey]);
+
+  useEffect(() => {
+    const stopPolling = startVisiblePolling(() => setRefreshKey((key) => key + 1), DASHBOARD_POLL_INTERVAL_MS);
+    return stopPolling;
+  }, []);
 
   useEffect(() => {
     listOperations()
