@@ -43,7 +43,9 @@ export default function RegisterPage() {
     setErrors({});
     try {
       await register(name.trim(), pwd, captchaState.captcha!.captcha_id, captchaText.trim());
-      navigate("/login");
+      // Carry the new account back to the login page so it can confirm the
+      // registration and guide the user straight into logging in.
+      navigate("/login?registered=1&u=" + encodeURIComponent(name.trim()));
     } catch (cause) {
       setErrors({ form: cause instanceof ApiClientError ? cause.message : "注册失败，请稍后重试" });
       refreshCaptcha();
