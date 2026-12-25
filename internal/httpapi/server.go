@@ -59,6 +59,13 @@ func (s *Server) Handler() http.Handler {
 	// Restricted internal endpoint used by the OpenVPN auth-user-pass-verify script.
 	mux.Handle("POST /api/v1/openvpn/auth", http.HandlerFunc(s.openvpnAuth))
 
+	// Public client-package endpoints: anonymous visitors may browse published
+	// packages and download installers without logging in. Signed-in callers
+	// keep role-based visibility (admins also see drafts) via the optional
+	// session; exact patterns win over the /api/v1/ catch-all below.
+	mux.Handle("GET /api/v1/client-packages", s.withOptionalSession(http.HandlerFunc(s.clientPackages)))
+	mux.Handle("GET /api/v1/client-packages/{id}/download", s.withOptionalSession(http.HandlerFunc(s.clientPackageDownload)))
+
 	protected := http.NewServeMux()
 	protected.HandleFunc("POST /api/v1/auth/logout", s.logout)
 	protected.HandleFunc("GET /api/v1/me", s.me)
@@ -135,10 +142,8 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/network/apply", requireRole(domain.RoleAdmin, http.HandlerFunc(s.networkApply)))
 	protected.Handle("/api/v1/logs", requireRole(domain.RoleAdmin, http.HandlerFunc(s.logs)))
 	protected.Handle("/api/v1/diagnostics/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.diagnostics)))
-	protected.HandleFunc("/api/v1/client-packages", s.clientPackages)
 	protected.Handle("/api/v1/client-packages/upload", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientPackageCreate)))
 	protected.Handle("/api/v1/client-packages/link", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientPackageCreate)))
-	protected.Handle("GET /api/v1/client-packages/{id}/download", http.HandlerFunc(s.clientPackageDownload))
 	protected.Handle("/api/v1/client-packages/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientPackageSub)))
 	protected.Handle("/api/v1/users/import/preview", requireRole(domain.RoleAdmin, http.HandlerFunc(s.userImportPreview)))
 	protected.Handle("/api/v1/users/import/apply", requireRole(domain.RoleAdmin, http.HandlerFunc(s.userImportApply)))
