@@ -1,5 +1,5 @@
 import { useRouter } from "../../lib/router";
-import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
+import { fromApiOperation, useOps, useRefreshOnOpsComplete, type Operation } from "../../state/ops";
 import { useCallback, useEffect, useState } from "react";
 import { Archive, LockKeyhole, MonitorSmartphone, Save, ShieldCheck, Users } from "lucide-react";
 import {
@@ -16,12 +16,12 @@ import {
   DescList,
 } from "../../ds/primitives";
 import { DataTable, FilterBar } from "../../ds/table";
-import { Tag } from "../../ds/status";
+import { OpStatusTag, Tag } from "../../ds/status";
 import { Drawer, useToast } from "../../ds/overlay";
 import { Banner, EmptyState } from "../../ds/feedback";
 import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import { Filter } from "../Inventory";
-import { getOperation, getSystemSettings, listAuditEvents, saveSystemSettings, type ApiOperation, type ApiSystemSettings } from "../../api/admin";
+import { getOperation, getSystemSettings, listAuditEvents, saveSystemSettings, type ApiSystemSettings } from "../../api/admin";
 import { invalidateSystemSettings, SYSTEM_SETTINGS_DEFAULTS } from "../../state/systemSettings";
 import type { ApiAuditEvent } from "../../api/types";
 import Clients from "./Clients";
@@ -34,6 +34,119 @@ const resultTone = (x: string): "ok" | "brand" | "bad" | "warn" =>
       : ["失败", "failed", "error"].includes(x)
         ? "bad"
         : "warn";
+
+/** 审计目标类型中文映射。 */
+const auditTargetTypeNames: Record<string, string> = {
+  certificate: "证书",
+  user: "账号",
+  certificate_request: "证书申请",
+  backup: "备份",
+  session: "会话",
+  client_package: "客户端安装包",
+  system: "系统",
+};
+
+/** 审计结果中文映射（原始码保留在 tooltip 中）。 */
+const auditResultLabels: Record<string, string> = {
+  succeeded: "成功",
+  accepted: "已受理",
+  failed: "失败",
+  disabled: "已停用",
+};
+
+/** 审计来源中文映射。 */
+const auditSourceLabels: Record<string, string> = {
+  api: "API 接口",
+  portal: "用户门户",
+  orchestrator: "编排器",
+  system: "系统",
+};
+
+const auditTargetLabel = (x: ApiAuditEvent) => {
+  const type = auditTargetTypeNames[x.target_type] || x.target_type;
+  const name = x.target_name || x.target_id || "";
+  return name ? `${type} · ${name}` : type;
+};
+
+/** 审计差异常见键的中文标签，未收录的键回退原始键名。 */
+const auditDiffKeyLabels: Record<string, string> = {
+  username: "用户名",
+  user_id: "用户",
+  certificate_id: "证书",
+  certificate_name: "证书名称",
+  common_name: "通用名称",
+  operation_id: "关联任务",
+  request_id: "请求 ID",
+  type: "类型",
+  kind: "类型",
+  state: "状态",
+  role: "角色",
+  display_name: "显示名",
+  days: "天数",
+  valid_until_before: "原到期时间",
+  valid_until_after: "新到期时间",
+  certificates_reset: "重置证书数",
+  remote_host: "远端地址",
+  remote_port: "远端端口",
+  routes_found: "发现路由数",
+  dns_found: "发现 DNS 数",
+  chain: "NAT 链",
+  exists: "已存在",
+  count: "数量",
+  certificate_count: "证书数量",
+  revision_id: "配置版本",
+  mode: "模式",
+  validity_days: "有效期（天）",
+  validity_hours: "有效期（小时）",
+  fixed_ip: "固定 IP",
+  vpn_credential_mode: "凭据模式",
+  sha256: "校验和",
+  size: "大小",
+  filename: "文件",
+  audit_events: "审计记录",
+  backup_records: "备份记录",
+  notifications: "通知",
+  vpn_sessions: "VPN 会话",
+  source: "来源",
+  account_type: "账号类型",
+  platform: "平台",
+  version: "版本",
+  name: "名称",
+  publish_crl: "发布 CRL",
+  confirm: "已确认",
+};
+
+function auditDiffValue(value: unknown): string {
+  if (typeof value === "boolean") return value ? "是" : "否";
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+/** 审计差异：中文键名键值列表，折叠保留原始 JSON 供取证。 */
+function AuditDiffView({ diff }: { diff?: Record<string, unknown> }) {
+  if (!diff || !Object.keys(diff).length) {
+    return <span className="text-xs text-ink-3">无差异内容</span>;
+  }
+  return (
+    <div className="space-y-2">
+      <ul className="space-y-1">
+        {Object.entries(diff).map(([key, value]) => (
+          <li key={key} className="flex gap-2 text-xs">
+            <span className="w-28 shrink-0 text-ink-3">{auditDiffKeyLabels[key] || key}</span>
+            <span className="min-w-0 break-all text-ink">{auditDiffValue(value)}</span>
+          </li>
+        ))}
+      </ul>
+      <details>
+        <summary className="cursor-pointer text-xs text-ink-3 hover:text-ink">原始 JSON</summary>
+        <pre className="mt-1 overflow-x-auto rounded bg-subtle p-2 text-xs text-ink-2">
+          {JSON.stringify(diff, null, 2)}
+        </pre>
+      </details>
+    </div>
+  );
+}
 
 const warnDaysText = (days: number[]) => days.join(", ");
 
@@ -364,7 +477,7 @@ function Journal({ request }: { request: string }) {
   const [error, setError] = useState("");
   const [filters, set] = useState<Record<string, string>>({ request });
   const [selected, show] = useState<ApiAuditEvent>();
-  const [detail, setDetail] = useState<ApiOperation | null>(null);
+  const [detail, setDetail] = useState<Operation | null>(null);
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -386,12 +499,14 @@ function Journal({ request }: { request: string }) {
   const openDetail = (ev: ApiAuditEvent) => {
     show(ev);
     setDetail(null);
-    const target = (ev.target_id || "").trim();
-    if (target) {
+    // The linked operation (if any) is resolved server-side through the
+    // shared request_id; target_id points at the entity, not an operation.
+    const operationId = (ev.operation_id || "").trim();
+    if (operationId) {
       void (async () => {
         try {
-          const res = await getOperation(target);
-          setDetail(res.operation);
+          const res = await getOperation(operationId);
+          setDetail(fromApiOperation(res.operation));
         } catch (cause) {
           setError(requestFailureMessage(cause, "关联任务详情读取失败"));
         }
@@ -404,9 +519,18 @@ function Journal({ request }: { request: string }) {
     set: (v: string) => set({ ...filters, [k]: v }),
   });
   const rows = entries.filter((x) =>
-    (["actor", "action", "request_id", "target_id"] as const).every((k) =>
-      String(x[k] ?? "").toLowerCase().includes((filters[k] || "").trim().toLowerCase()),
-    ) &&
+    (["actor", "action", "request_id", "target_id"] as const).every((k) => {
+      const q = (filters[k] || "").trim().toLowerCase();
+      if (!q) return true;
+      // Action and target searches also match the Chinese label and name.
+      if (k === "action") {
+        return `${x.action} ${x.action_label ?? ""}`.toLowerCase().includes(q);
+      }
+      if (k === "target_id") {
+        return `${x.target_id ?? ""} ${x.target_name ?? ""}`.toLowerCase().includes(q);
+      }
+      return String(x[k] ?? "").toLowerCase().includes(q);
+    }) &&
     (["source", "result"] as const).every((k) => !filters[k] || x[k] === filters[k]),
   );
   return (
@@ -431,7 +555,10 @@ function Journal({ request }: { request: string }) {
             <Filter
               key={k}
               label={["全部来源", "全部结果"][i]}
-              options={[...new Set(entries.map((x) => x[k]).filter(Boolean))]}
+              options={[...new Set(entries.map((x) => x[k]).filter(Boolean))].map((v) => ({
+                value: v,
+                label: (k === "source" ? auditSourceLabels[v] : auditResultLabels[v]) || v,
+              }))}
               {...control(k)}
             />
           ))}
@@ -453,22 +580,36 @@ function Journal({ request }: { request: string }) {
               sortValue: (x) => x.created_at,
               render: (x) => fmtDateTime(x.created_at, true),
             },
-            { key: "actor", title: "操作者" },
-            { key: "action", title: "动作" },
+            { key: "actor", title: "操作者", render: (x) => x.actor || "系统" },
+            {
+              key: "action",
+              title: "动作",
+              render: (x) => (
+                <span className="block max-w-52">
+                  <span className="block truncate">{x.action_label || x.action}</span>
+                  {x.action_label && x.action_label !== x.action && (
+                    <span className="block truncate font-mono text-xs text-ink-3">{x.action}</span>
+                  )}
+                </span>
+              ),
+            },
             {
               key: "target",
               title: "目标",
               render: (x) => (
-                <span className="block max-w-44 truncate">
-                  {x.target_type}
-                  {x.target_id ? " · " + x.target_id : ""}
+                <span className="block max-w-44 truncate" title={x.target_id}>
+                  {auditTargetLabel(x)}
                 </span>
               ),
             },
             {
               key: "result",
               title: "结果",
-              render: (x) => <Tag tone={resultTone(x.result)}>{x.result}</Tag>,
+              render: (x) => (
+                <span title={x.result}>
+                  <Tag tone={resultTone(x.result)}>{auditResultLabels[x.result] || x.result}</Tag>
+                </span>
+              ),
             },
             {
               key: "request_id",
@@ -477,7 +618,11 @@ function Journal({ request }: { request: string }) {
                 <button className="font-mono text-xs text-brand">{x.request_id}</button>
               ),
             },
-            { key: "source", title: "来源" },
+            {
+              key: "source",
+              title: "来源",
+              render: (x) => auditSourceLabels[x.source] || x.source,
+            },
             {
               key: "open",
               title: "操作",
@@ -502,28 +647,58 @@ function Journal({ request }: { request: string }) {
         >
           <DescList
             items={[
-              { label: "操作者", value: selected.actor },
-              { label: "动作", value: selected.action },
+              { label: "操作者", value: selected.actor || "系统" },
+              {
+                label: "动作",
+                value: (
+                  <span>
+                    {selected.action_label || selected.action}
+                    {selected.action_label && selected.action_label !== selected.action && (
+                      <span className="mt-0.5 block font-mono text-xs text-ink-3">{selected.action}</span>
+                    )}
+                  </span>
+                ),
+              },
               {
                 label: "目标",
-                value: selected.target_type + (selected.target_id ? " · " + selected.target_id : ""),
+                value: (
+                  <span>
+                    {auditTargetLabel(selected)}
+                    {selected.target_id && selected.target_id !== selected.target_name && (
+                      <span className="mt-0.5 block break-all font-mono text-xs text-ink-3">
+                        {selected.target_id}
+                      </span>
+                    )}
+                  </span>
+                ),
               },
-              { label: "结果", value: <Tag tone={resultTone(selected.result)}>{selected.result}</Tag> },
+              {
+                label: "结果",
+                value: (
+                  <span title={selected.result}>
+                    <Tag tone={resultTone(selected.result)}>{auditResultLabels[selected.result] || selected.result}</Tag>
+                  </span>
+                ),
+              },
               { label: "北京时间（UTC+08:00）", value: fmtDateTime(selected.created_at, true) },
               {
                 label: "UTC 时间",
                 value: selected.created_at.replace("T", " ").slice(0, 19),
               },
-              { label: "来源", value: selected.source },
+              { label: "来源", value: auditSourceLabels[selected.source] || selected.source },
               { label: "请求 ID", value: <span className="font-mono text-xs">{selected.request_id}</span> },
               {
                 label: "关联任务",
                 value: detail ? (
-                  <button className="text-brand" onClick={() => openOp(detail.id)}>
-                    {detail.type}（{detail.state}）
+                  <button
+                    className="inline-flex items-center gap-1.5 text-brand"
+                    onClick={() => openOp(detail.id)}
+                  >
+                    {detail.title}
+                    <OpStatusTag status={detail.status} />
                   </button>
-                ) : selected.target_id ? (
-                  selected.target_id
+                ) : selected.operation_id ? (
+                  "加载中…"
                 ) : (
                   "—"
                 ),
@@ -531,9 +706,7 @@ function Journal({ request }: { request: string }) {
             ]}
           />
           <Banner className="mt-6" title="审计差异（已脱敏）" tone="neutral">
-            {selected.diff && Object.keys(selected.diff).length
-              ? JSON.stringify(selected.diff, null, 2)
-              : "无差异内容"}
+            <AuditDiffView diff={selected.diff} />
           </Banner>
           <Button
             className="mt-4"

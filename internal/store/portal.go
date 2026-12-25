@@ -470,8 +470,7 @@ func (s *Store) ListCertificateRequestsByCertificateAsset(ctx context.Context, c
 // certificate request, oldest first. The caller must have verified ownership.
 func (s *Store) ListCertificateRequestAuditEvents(ctx context.Context, requestID uuid.UUID) ([]AuditEvent, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT e.id, e.actor_id, COALESCE(u.username, ''), e.action, e.target_type, e.target_id,
-		       e.request_id, e.source, e.result, e.diff, e.created_at
+		SELECT `+auditBaseColumns+`
 		FROM audit_events e LEFT JOIN users u ON u.id = e.actor_id
 		WHERE e.target_type = 'certificate_request' AND e.target_id = $1
 		ORDER BY e.created_at ASC, e.id ASC`, requestID)
@@ -483,12 +482,15 @@ func (s *Store) ListCertificateRequestAuditEvents(ctx context.Context, requestID
 	for rows.Next() {
 		var event AuditEvent
 		var diff []byte
-		if err := rows.Scan(&event.ID, &event.Actor, &event.ActorName, &event.Action, &event.TargetType, &event.TargetID, &event.RequestID, &event.Source, &event.Result, &diff, &event.CreatedAt); err != nil {
+		var display auditDisplayScan
+		if err := rows.Scan(&event.ID, &event.Actor, &event.ActorName, &event.Action, &event.TargetType, &event.TargetID, &event.RequestID, &event.Source, &event.Result, &diff, &event.CreatedAt,
+			&display.TargetName, &display.OperationID); err != nil {
 			return nil, err
 		}
 		if len(diff) > 0 {
 			_ = json.Unmarshal(diff, &event.Diff)
 		}
+		applyAuditDisplay(&event, event.Action, display)
 		result = append(result, event)
 	}
 	return result, rows.Err()

@@ -274,6 +274,15 @@ type Operation struct {
 	ErrorCode    string          `json:"error_code,omitempty"`
 	ErrorMessage string          `json:"error_message,omitempty"`
 	Result       any             `json:"result,omitempty"`
+	// Actor is the resolved username of the person who submitted the
+	// operation; empty for system-created operations.
+	Actor string `json:"actor,omitempty"`
+	// TargetName is the human-readable display name of the target entity
+	// (certificate name, username, backup file, ...), resolved at read time.
+	TargetName string `json:"target_name,omitempty"`
+	// Summary is a one-sentence Chinese description of what the operation
+	// does, computed at read time from the frozen input payload.
+	Summary string `json:"summary,omitempty"`
 	CreatedAt    time.Time       `json:"created_at"`
 	UpdatedAt    time.Time       `json:"updated_at"`
 	Steps        []OperationStep `json:"steps,omitempty"`

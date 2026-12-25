@@ -103,6 +103,13 @@ export type ApiAuditEvent = {
   result: string
   diff?: Record<string, unknown>
   created_at: string
+  // action_label is the server-computed Chinese label of action.
+  action_label?: string
+  // target_name is the human-readable display name of the target entity.
+  target_name?: string
+  // operation_id links the event to the operation created under the same
+  // request_id, when one exists.
+  operation_id?: string
 }
 
 export type ApiOperationStep = {
@@ -120,6 +127,12 @@ export type ApiOperation = {
   type: string
   target_type: string
   target_id?: string
+  // actor is the resolved username of the submitter; empty for system tasks.
+  actor?: string
+  // target_name is the human-readable display name of the target entity.
+  target_name?: string
+  // summary is a one-sentence Chinese description of what the task does.
+  summary?: string
   state: string
   request_id: string
   current_step: number

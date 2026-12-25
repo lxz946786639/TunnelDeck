@@ -208,6 +208,12 @@ export function OperationDetail({ op }: { op: Operation }) {
             : "自动回滚未通过核验，系统已停止自动处理。请按运维手册现场检查服务。"}
         </Banner>
       )}
+      {op.summary && (
+        <div className="rounded-md border border-line bg-subtle px-3 py-2.5">
+          <p className="text-xs text-ink-3">任务说明</p>
+          <p className="mt-1 text-sm leading-relaxed text-ink">{op.summary}</p>
+        </div>
+      )}
       <DescList
         items={[
           { label: "任务编号", value: <Mono>{op.id}</Mono> },
@@ -244,7 +250,7 @@ export function OperationDetail({ op }: { op: Operation }) {
                           : "等待最终核验结果",
           },
           { label: "目标", value: op.target },
-          { label: "发起人", value: op.initiator },
+          { label: "发起人", value: op.initiator || "系统自动" },
           { label: "创建时间", value: fmtDateTime(op.createdAt, true) },
           { label: "最后更新", value: fmtDateTime(op.updatedAt, true) },
         ]}

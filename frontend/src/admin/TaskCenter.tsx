@@ -30,8 +30,13 @@ export function OpRow({ op, onClick }: { op: Operation; onClick: () => void }) {
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-sm font-medium text-ink">{op.title}</p>
+          {op.summary && (
+            <p className="mt-0.5 truncate text-xs text-ink-2" title={op.summary}>
+              {op.summary}
+            </p>
+          )}
           <p className="mt-0.5 truncate text-xs text-ink-3">
-            <span className="font-mono">{op.id}</span> · {op.initiator} ·{" "}
+            <span className="font-mono">{op.id}</span> · {op.initiator || "系统"} ·{" "}
             {fmtRelative(op.createdAt)}
           </p>
         </div>

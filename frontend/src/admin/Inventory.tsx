@@ -360,14 +360,19 @@ export function Filter({
   label: string;
   value: string;
   set: (v: string) => void;
-  options: string[];
+  options: Array<string | { value: string; label: string }>;
 }) {
   return (
     <Select aria-label={label} value={value} onChange={(e) => set(e.target.value)}>
       <option value="">{label}</option>
-      {options.map((v) => (
-        <option key={v}>{v}</option>
-      ))}
+      {options.map((o) => {
+        const opt = typeof o === "string" ? { value: o, label: o } : o;
+        return (
+          <option key={opt.value} value={opt.value}>
+            {opt.label}
+          </option>
+        );
+      })}
     </Select>
   );
 }
