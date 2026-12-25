@@ -511,7 +511,14 @@ export default function CertificateAssets({ id }: { id: string }) {
           {history.map((c) => (
             <div key={c.id} className="flex flex-wrap justify-between gap-2 border-t border-line p-4 text-sm">
               <div>
-                {fmtDateTime(c.startedAt)} 至 {c.endedAt ? fmtDateTime(c.endedAt) + (c.inferred ? "（推断）" : "") : stale ? "未知" : "在线"}
+                {fmtDateTime(c.startedAt)} 至{" "}
+                {c.endedAt ? (
+                  fmtDateTime(c.endedAt) + (c.inferred ? "（推断）" : "")
+                ) : stale ? (
+                  "未知"
+                ) : (
+                  <Tag tone="ok">在线</Tag>
+                )}
                 <p className="text-xs text-ink-3">
                   来源 {c.sourceAddr} · VPN {c.vpn}
                 </p>
