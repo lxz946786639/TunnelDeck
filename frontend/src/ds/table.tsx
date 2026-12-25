@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { cx } from "./cx";
 import { Checkbox, Select } from "./primitives";
-import { EmptyState, ErrorState, Skeleton } from "./feedback";
+import { EmptyState, ErrorState, LoadingBlock, Skeleton } from "./feedback";
 
 export type Column<T> = {
   key: string;
@@ -30,6 +30,7 @@ export function DataTable<T>({
   onRetry,
   defaultSort,
   rowClassName,
+  mobileCard,
 }: {
   columns: Column<T>[];
   rows: T[];
@@ -44,6 +45,9 @@ export function DataTable<T>({
   onRetry?: () => void;
   defaultSort?: { key: string; dir: "asc" | "desc" };
   rowClassName?: (r: T) => string | undefined;
+  /** Optional mobile layout: below `lg` rows render as cards via this renderer
+   * instead of the table; pagination stays shared. Selection stays on the table. */
+  mobileCard?: (row: T) => ReactNode;
 }) {
   const [sort, setSort] = useState(defaultSort ?? null);
   const [page, setPage] = useState(1);
@@ -77,7 +81,37 @@ export function DataTable<T>({
 
   return (
     <div>
-      <div className="overflow-x-auto">
+      {mobileCard && (
+        <div className="lg:hidden">
+          {effState === "loading" ? (
+            <LoadingBlock rows={4} />
+          ) : effState === "error" ? (
+            <ErrorState compact onRetry={onRetry} />
+          ) : effState === "empty" ? (
+            empty ?? <EmptyState compact title="没有符合条件的记录" desc="调整筛选条件后重试" />
+          ) : (
+            <ul className="divide-y divide-line">
+              {view.map((r) => {
+                const id = rowKey(r);
+                return (
+                  <li
+                    key={id}
+                    onClick={onRowClick ? () => onRowClick(r) : undefined}
+                    className={cx(
+                      onRowClick && "cursor-pointer active:bg-subtle",
+                      sel.includes(id) && "bg-brand-soft/60",
+                      rowClassName?.(r),
+                    )}
+                  >
+                    {mobileCard(r)}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+      <div className={cx("overflow-x-auto", mobileCard && "hidden lg:block")}>
         <table className="w-full border-collapse text-sm">
           <thead>
             <tr className="border-b border-line bg-subtle">
