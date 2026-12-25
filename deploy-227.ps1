@@ -3,7 +3,8 @@
     TunnelDeck 227 one-click deploy/update script.
 .DESCRIPTION
     Cross-compiles Go binaries, syncs changed files to 227, rebuilds
-    Docker images, restarts services and verifies health.
+    Docker images, restarts services, verifies health and prunes old
+    deployment backups (latest 3 are kept).
 .PARAMETER Full
     Force full sync (first deploy or when remote state is suspect).
 .PARAMETER SkipBuild
@@ -211,6 +212,34 @@ $backupDir = "$RemoteDir/.backup-$stamp"
 Invoke-Remote "set -euo pipefail; mkdir -p $backupDir; cp -a $RemoteDir/migrations $RemoteDir/internal $RemoteDir/cmd $RemoteDir/.env $RemoteDir/$ComposeFile $RemoteDir/Dockerfile.tunneldeck $RemoteDir/Dockerfile.tunneldeck-agent $RemoteDir/frontend $backupDir/; echo backup_done" | Out-Null
 Invoke-Remote "docker exec tunneldeck-postgres pg_dump -U tunneldeck -d tunneldeck -Fc > $backupDir/tunneldeck.dump && docker cp tunneldeck-agent:/var/lib/tunneldeck/pki $backupDir/pki && docker cp tunneldeck-agent:/var/lib/tunneldeck/ccd $backupDir/ccd" | Out-Null
 Write-Ok "Backup at $backupDir"
+
+# 备份保留策略：只保留最近 3 份部署备份，自动清理更旧的，避免长期堆积占用磁盘。
+Write-Step 'Prune old backups (keep latest 3)'
+$pruneScript = @'
+#!/bin/bash
+set -euo pipefail
+cd __REMOTE_DIR__
+keep=3
+mapfile -t backups < <(ls -1d .backup-2* 2>/dev/null | sort)
+total=${#backups[@]}
+removed=0
+if [ "$total" -gt "$keep" ]; then
+  for d in "${backups[@]:0:$((total - keep))}"; do
+    rm -rf -- "$d"
+    removed=$((removed + 1))
+    echo "removed old backup: $d"
+  done
+fi
+echo "backup retention: keep=$keep total_before=$total removed=$removed"
+'@
+$pruneScript = $pruneScript.Replace('__REMOTE_DIR__', $RemoteDir)
+$pruneScriptPath = Join-Path $repoRoot ".build\remote-prune-$stamp.sh"
+Write-LfScript $pruneScript $pruneScriptPath
+scp $pruneScriptPath "${RemoteHost}:/tmp/remote-prune.sh" | Out-Null
+$pruneOutput = Invoke-Remote 'bash /tmp/remote-prune.sh'
+Invoke-Remote 'rm -f /tmp/remote-prune.sh' | Out-Null
+Write-Host $pruneOutput
+Write-Ok 'Backup pruning done'
 
 Write-Step 'Remote extract'
 Invoke-Remote "cd $RemoteDir && tar -xzf $remoteTar && rm -f $remoteTar && echo extract_done" | Out-Null
