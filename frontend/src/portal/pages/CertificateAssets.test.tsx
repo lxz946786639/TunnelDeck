@@ -415,6 +415,9 @@ describe("CertificateAssets page", () => {
     expect(mocks.myCertificateOperation.mock.calls[0]?.[0]).toBe("op-renew");
     await waitFor(() => expect(mocks.refresh).toHaveBeenCalled());
     await waitFor(() => expect(screen.getByRole("button", { name: "续期" })).toBeEnabled());
+    // Renewal invalidates the old .ovpn, so the download dialog opens right
+    // away and hands the user the fresh profile.
+    expect(screen.getByRole("dialog", { name: /下载证书配置/ })).toBeInTheDocument();
   });
   it("shows a re-download notice for a migrated temporary certificate until its new password is revealed", () => {
     mocks.certificates = [
