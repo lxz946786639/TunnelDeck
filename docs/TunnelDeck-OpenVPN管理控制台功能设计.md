@@ -1,6 +1,6 @@
 # TunnelDeck · OpenVPN 管理控制台功能设计 v2
 
-> 本文是产品范围和历史设计基线，不保证每条规划与当前源码一致；不要据此推断功能已交付。当前实现、配置、证书生命周期和验证命令以 [`README.md`](../README.md) 与 [`TunnelDeck-全栈实施运行手册.md`](TunnelDeck-全栈实施运行手册.md) 为准。`172.16.30.227` 是测试环境。
+> 本文是产品范围和设计基线，不保证每条规划与当前源码一致；不要据此推断功能已交付。当前实现、配置、证书生命周期和验证命令以 [`README.md`](../README.md) 与 [`TunnelDeck-全栈实施运行手册.md`](TunnelDeck-全栈实施运行手册.md) 为准；临时证书免审批快捷申请（迁移 031）的业务规则以第 8、11、12、16 章补充的具体实现说明为准。`172.16.30.227` 是测试环境。
 
 | 项目 | 内容 |
 |---|---|
@@ -86,7 +86,7 @@ TunnelDeck 本地账号与 OpenVPN 客户端证书是两套凭据。客户端 CN
 | 工作台 | OpenVPN/代理/数据库状态及新鲜度、在线证书和人数、流量趋势、今日流量 Top 5 排行（用户/证书切换）、证书到期、未处理告警、异常任务、常用安全操作；告警与异常任务各显示最近更新的前 5 条，并通过“更多”进入对应业务列表，点击单条打开详情 |
 | 用户管理 | 本地账号、角色、来源、认证状态、真实姓名、有效期、临时账号、启停、密码重置、批量导入、备注及证书概览 |
 | 用户认证 | 查看注册用户提交的实名认证申请并审批；通过后转为已认证长期账号，拒绝后允许重新申请 |
-| 证书管理 | 绑定用户的证书及独立证书、状态、系统信息、证书生命周期、证书 VPN 密码状态、路由策略、固定 IP、证书下载和连接概况；含签发申请 Tab，挂载时加载待审批数量并支持 `?request=<id>` 深链直达审批抽屉 |
+| 证书管理 | 绑定用户的证书及独立证书、状态、系统信息、证书生命周期、证书 VPN 密码状态、路由策略、固定 IP、证书下载和连接概况；含签发申请 Tab，挂载时加载待审批数量并支持 `?request=<id>` 深链直达审批抽屉；右上角提供「临时证书配置」入口，弹窗维护开放网段、有效期（小时）和每用户同时拥有数量（默认 1） |
 | VPN 连接 | 实时会话、历史会话、断开指定证书、用户/证书/时间流量统计和排行 |
 | 网络管理 | 地址池视图、IP 分配与冲突、全局默认路由/DNS 与网段白名单、证书生效策略预览、受管转发/NAT 预览和应用 |
 | 服务配置 | 结构化参数、模板、配置版本/差异、预检、应用、回滚与重载/重启 |
@@ -97,7 +97,7 @@ TunnelDeck 本地账号与 OpenVPN 客户端证书是两套凭据。客户端 CN
 
 用户界面为独立「我的 VPN」门户：个人 VPN 状态、证书和本人连接历史、流量、证书有效期、证书改名、有效配置下载、经管理员发布的客户端安装包/外部链接、增加证书/重签申请、教程与 FAQ。普通用户看不到其他人的资料、管理菜单、服务日志、策略与运维操作。管理员在系统管理中维护安装包版本、平台、SHA-256 校验摘要和发布状态；上传文件保存在受限应用数据卷，外部链接要求 HTTPS，上传/改链/发布均写审计，未发布内容用户不可见。
 
-独立证书不出现在普通用户门户中，仅管理员可签发、查看、变更策略、吊销和下载其配置。用户管理和证书管理页右上角提供回收站快捷入口，统一进入运维管理内的回收站 Tab。
+独立证书不出现在普通用户门户中，仅管理员可签发、查看、变更策略、吊销和下载其配置。用户管理和证书管理页右上角提供回收站快捷入口，统一进入运维管理内的回收站 Tab。普通用户门户提供快捷申请证书入口，可选择普通证书（提交待审申请）或临时证书（符合条件免审批自动签发）。
 
 ## 5. 账号和权限设计
 
@@ -225,7 +225,7 @@ graph LR
 
 ### 8.1 证书管理
 
-管理员创建/修改/停用/恢复/删除逻辑证书，维护显示名、类型（桌面/手机/平板/其他）、操作系统及备注。创建证书时 `user_id` 可选：指定本地用户即为用户证书，留空即为独立证书；独立证书不计入 3 台额度、不出现在用户门户，其管理、策略变更、吊销和配置下载仅管理员可执行。归属用户的证书在创建或绑定时事务校验每用户最多 3 台。列表显示归属（用户/独立）、在线状态、最后连接时间、活动证书、证书有效期、当前与已应用路由策略、IP 和申请状态。证书停用后禁止配置下载、撤销活动连接并吊销证书；恢复证书须由管理员确认当前路由策略并签发新证书，不能恢复已吊销凭据。删除是可审计逻辑删除，仅在没有有效证书时允许：未签发、证书已过期或已吊销可删除；有效/即将到期、签发中、吊销中、失败待处理或存在进行中的证书任务时禁止删除。删除不自动吊销证书、不发布 CRL，只隐藏证书、禁用凭据、断开残留会话，并保留证书序列号、会话、审计和固定 IP 占用。用户只能改本人证书名称，其他字段由管理员维护。
+证书通过 `certificate_type` 区分普通证书（`normal`，默认）与临时证书（`temp`），申请记录通过 `certificate_type` 与 `kind`（`new_certificate`/`reissue`/`quick_temp`）标识类型与来源；列表和详情在名称开头展示证书类型标签。管理员创建/修改/停用/恢复/删除逻辑证书，维护显示名、类型（桌面/手机/平板/其他）、操作系统及备注。创建证书时 `user_id` 可选：指定本地用户即为用户证书，留空即为独立证书；独立证书不计入 3 台额度、不出现在用户门户，其管理、策略变更、吊销和配置下载仅管理员可执行。归属用户的普通证书在创建或绑定时事务校验每用户最多 3 台；临时证书使用独立配额 `temp_cert_limit_per_user`（默认 1），不占用普通证书名额。列表显示归属（用户/独立）、在线状态、最后连接时间、活动证书、证书有效期、当前与已应用路由策略、IP 和申请状态。证书停用后禁止配置下载、撤销活动连接并吊销证书；恢复证书须由管理员确认当前路由策略并签发新证书，不能恢复已吊销凭据。删除是可审计逻辑删除，仅在没有有效证书时允许：未签发、证书已过期或已吊销可删除；有效/即将到期、签发中、吊销中、失败待处理或存在进行中的证书任务时禁止删除。删除不自动吊销证书、不发布 CRL，只隐藏证书、禁用凭据、断开残留会话，并保留证书序列号、会话、审计和固定 IP 占用。用户只能改本人普通证书名称，其他字段由管理员维护；临时证书禁止修改名称、密码、路由策略、轮换或重签，仅允许到期后续期，违规操作统一返回 `409 CERTIFICATE_TYPE_IMMUTABLE`（提示“临时证书不允许修改名称、密码、路由策略、轮换或重签”）。
 
 ### 8.2 证书生命周期
 
@@ -237,17 +237,17 @@ graph LR
 | 用户申请 | 用户申请时填写密码方式（手动/自动）、申请有效期、可选固定 VPN IP、访问网段、路由模式和 DNS → 手动密码在申请时加密保存，自动密码在签发时生成 → 创建待审 request；用户不能触发签发。管理员审批可修改证书名、平台、有效期、固定 IP、路由模式、访问网段和 DNS；密码方式与密码内容对管理员只读，审批不能修改 → 审批通过后使用审批后的非密码配置创建同一签发流程 |
 | 路由策略 | 列表和详情统一显示“路由策略”。查看抽屉展示当前生效版本、路由模式、可访问网段、DNS、DHCP 兼容、来源和生效时间，并列出策略版本历史；点击“修改路由策略”加载当前策略进入编辑态，预检通过后创建新的不可变版本。签发后修改不覆盖历史，备份旧 CCD、原子替换目标 CN、回读并记录已应用版本。OpenVPN 不会保证向既有连接重新推送路由，界面显示“已应用，重连后生效”，必要时由管理员断开该证书 |
 | 证书下载 | 签发成功的当前证书在管理员证书列表/详情和用户证书列表提供下载。下载接口按证书和证书归属校验权限，并检查证书状态、`config_ready`、VPN 凭据就绪、策略/CCD 应用状态；响应设置 `no-store`，审计只记录下载元数据。历史证书只展示 serial、fingerprint、有效期、策略版本和生命周期状态 |
-| 续期 | 续期是有效期累加：`新到期时间 = max(旧到期时间, 当前时间) + 续期天数`。未过期证书严格累加；已过期证书从当前时间恢复为未来有效。后端把目标到期时间换算成 Easy-RSA 实际签发天数，签发后回读真实 `not_after` 写库。续期保留当前 CN、私钥、VPN 密码、固定 IP 和当前路由策略，不重置密码或策略；旧 serial 是否吊销是独立步骤 |
+| 续期 | 普通证书续期是有效期累加：`新到期时间 = max(旧到期时间, 当前时间) + 续期天数`。未过期证书严格累加；已过期证书从当前时间恢复为未来有效。后端把目标到期时间换算成 Easy-RSA 实际签发天数，签发后回读真实 `not_after` 写库。续期保留当前 CN、私钥、VPN 密码、固定 IP 和当前路由策略，不重置密码或策略；旧 serial 是否吊销是独立步骤。临时证书不支持在续期请求中指定 `validity_days`，过期后在门户通过 `POST /me/certificates/{id}/renew` 按后台当前有效期（小时）和当前开放网段续期，沿用原 CN、私钥、自动生成密码与不可变约束；未过期时返回 `409 TEMP_CERT_NOT_EXPIRED` |
 | 密钥轮换 | 生成新密钥、新 CN/serial 和证书；默认沿用现有 VPN 密码，只有明确选择密码重置时才替换。先用临时/动态地址验证新配置，再进入有审计的切换窗口：停止旧配置下载、断开旧会话、吊销旧 serial 并核验 CRL、将固定地址与当前路由策略从旧 CN 的 CCD 迁移到新 CN、验证新连接。CN 变化时不允许两个 CCD 同时占用同一固定 IP；失败则停在受限状态并按 checkpoint 恢复或人工处理 |
 | 吊销 | 按 serial/CN 唯一对应证书吊销 → 生成 CRL 到临时文件 → 检验 CRL 可解析、签名、版本与更新时间 → 原子发布 → 按需重载/确认服务可见 → 断开会话 → 禁止配置下载并禁用 VPN 凭据 → 回读核对。仅当该 CN 已无有效证书时清理该 CN 的 CCD 文件；数据库中的固定 IP 占用仍归属证书记录 |
 | 批量签发/吊销 | 管理员上传经校验清单，展示预览和重复/未知项；每项明确归属用户或独立证书以及路由策略；拆成每对象子任务，保存成功/失败项；同 CA 加锁、限速；不会将“部分成功”报告成全成功 |
 | 删除 | 不直接擦除 PKI 索引；产品删除是逻辑停用，且只在有效证书已解除后允许。删除本身不吊销证书、不发布 CRL，保留证据和审计。物理清理需独立保留期/备份策略 |
-| 到期提醒 | 按证书 `not_after` 生成可合并告警，建议 30/14/7/1 天梯度，可配置；过期证书不提供下载，显示过期而非误报撤销 |
+| 到期提醒 | 按证书 `not_after` 生成可合并告警，建议 30/14/7/1 天梯度，可配置；过期证书不提供下载，显示过期而非误报撤销。临时证书过期提示固定为“临时证书过期后无法连接，请及时关注并续期。”，不允许申请重签，仅提供续期入口 |
 | 历史/CRL | 记录每张证书的 serial、fingerprint、签发的路由策略版本、签发/续期/吊销时间、操作者、操作任务、CRL generation 和发布核验状态；定期比对 Easy-RSA index 与 CRL |
 
 Easy-RSA 是命令行 PKI 工具，不提供管理台所需的事务和跨文件回滚保证。适配器按固定动作/参数执行，CA 级互斥；每一步落 operation checkpoint。证书、CCD、CRL、启用和凭据都必须成功，才能把任务标记为成功并开放下载。任一必需步骤失败时执行补偿：撤销本次签发的证书、发布 CRL、关闭 `config_ready`、禁用凭据、标记策略失败并保留步骤记录；不得把“证书已生效但凭据失败”报告为签发成功。生成 CRL/写证书失败时读取 PKI 实态后再决定重试；不得盲目重复吊销/轮换，不得通过手改 `index.txt`、移动私钥等方式实现续期。生产 CA 操作前备份状态并校验可恢复性。
 
-密码由管理员或用户设置，密文只存于受限字段。管理员可在证书列表/详情手动设置或自动生成新密码，也可查看未修改的初始密码；用户可在门户修改本人证书 VPN 密码，需输入当前密码、新密码和确认密码。修改或重置后旧初始密码密文清空、状态变为 `changed`，旧密码不再展示。证书吊销、证书停用、账号到期时自动禁用凭据；没有单独启用/禁用密码认证的操作。
+普通证书密码由管理员或用户设置，密文只存于受限字段。管理员可在证书列表/详情手动设置或自动生成新密码，也可查看未修改的初始密码；用户可在门户修改本人证书 VPN 密码，需输入当前密码、新密码和确认密码。修改或重置后旧初始密码密文清空、状态变为 `changed`，旧密码不再展示。临时证书密码由系统在快捷免审批签发时自动生成（`vpn_credential_mode='auto'`），禁止修改或解锁，也不消费一次性查看；门户与后台均可重复查看初始密码，响应设置 `Cache-Control: no-store` 并写审计 `certificate.vpn_credential_initial_revealed`。证书吊销、证书停用、账号到期时自动禁用凭据；没有单独启用/禁用密码认证的操作。
 
 ### 8.3 证书 VPN 密码管理
 
@@ -256,7 +256,7 @@ Easy-RSA 是命令行 PKI 工具，不提供管理台所需的事务和跨文件
 | 管理员签发 | 签发前选择手动设置或自动生成密码；手动密码由管理员输入，自动密码由系统生成，初始来源分别记录为 `admin_manual` 或 `auto_generated` |
 | 用户申请 | 申请时选择手动设置或自动生成密码；手动密码在申请时加密保存，来源为 `user_manual`；自动密码在签发时生成 |
 | 审批 | 密码方式和密码内容只读，管理员不能修改；审批可以修改有效期、固定 IP、路由模式、访问网段、DNS、证书名和平台 |
-| 初始密码查看 | 仅 `initial` 状态可查看，接口返回 AES-GCM 解密后的明文并写审计；`changed` 和 `uninitialized` 状态不返回旧密码 |
+| 初始密码查看 | 普通证书仅 `initial` 状态可查看，接口返回 AES-GCM 解密后的明文并写审计；`changed` 和 `uninitialized` 状态不返回旧密码。临时证书密码不可修改，门户与后台均可通过 `/vpn-credential/initial-password` 重复查看解密后的明文密码，不消费密码，响应 `no-store` 并写审计；普通证书调用临时证书专用接口返回 `409 TEMP_CERTIFICATE_ONLY` |
 | 管理员改密/重置 | 手动设置或自动生成新密码；更新 Argon2ID 哈希，清空初始密码密文，状态设为 `changed`，记录修改时间；用户下次连接使用新密码 |
 | 用户改密 | 用户提供当前密码、新密码和确认密码；校验当前密码后才更新哈希，状态设为 `changed` |
 | 未初始化恢复 | 存量或异常证书为 `uninitialized`，不能连接；管理员设置密码或重新签发后才启用凭据 |
@@ -350,11 +350,11 @@ API 使用 `/api/v1`、JSON、统一分页/错误格式、request ID、服务端
 | 用户 | `GET/POST /users`、`GET/PATCH /users/{id}`、`POST /users/{id}/{action}`（禁用/恢复/重置密码）、`POST /users/import/{action}`（预览/应用） | 管理员；导入先预览；保护最后管理员 |
 | 个人资料/门户 | `GET/PATCH /me/profile`、`GET/POST /me/verification`、`GET /me/certificates`、`GET /me/sessions`、`GET /me/traffic`、`GET /client-packages` | 已登录，仅本人；资料接口只允许修改显示姓名；实名认证仅注册来源的未认证临时用户可提交，门户不能直接修改认证状态或真实姓名 |
 | 用户认证审批 | `GET /user-verifications?state=pending|approved|rejected`、`POST /user-verifications/{id}/approve|reject` | 仅管理员；通过后账号转为已认证长期用户并永久有效；拒绝后可重新申请；防重复审批 |
-| 证书 VPN 凭据 | `GET /certificates/{id}/vpn-credential`、`GET /certificates/{id}/vpn-credential/initial-password`、`POST /certificates/{id}/vpn-credential/password`、`POST /certificates/{id}/vpn-credential/unlock`、`GET /me/certificates/{id}/vpn-credential`、`POST /me/certificates/{id}/vpn-credential/password` | 管理员可查看未修改初始密码、设置或生成新密码、解锁未初始化凭据；用户仅可查看本人证书密码状态和修改本人证书密码；明文密码不进入普通响应 |
+| 证书 VPN 凭据 | `GET /certificates/{id}/vpn-credential`、`GET /certificates/{id}/vpn-credential/initial-password`、`POST /certificates/{id}/vpn-credential/password`、`POST /certificates/{id}/vpn-credential/unlock`、`GET /me/certificates/{id}/vpn-credential`、`GET /me/certificates/{id}/vpn-credential/initial-password`、`POST /me/certificates/{id}/vpn-credential/password` | 管理员可查看未修改初始密码、设置或生成新密码、解锁未初始化凭据；用户仅可查看本人证书密码状态和修改本人普通证书密码；临时证书通过专用 `initial-password` 接口可重复查看自动生成的初始密码（不消费、响应 `no-store`、写审计），禁止改密/解锁；明文密码不进入普通响应 |
 | 客户端安装包 | `GET /client-packages`、`POST /client-packages/upload`、`POST /client-packages/link`、`POST /client-packages/{id}/{action}`（发布/取消发布） | 登录用户只读已发布条目；上传、外链和发布仅管理员 |
 | 证书 | `GET /certificates`、`GET /certificates/{id}`、`DELETE /certificates/{id}`（安全删除任务）、`POST /certificates/issue`、`POST /certificates/issuance-preview`、`POST /certificates/{id}/disable`、`POST /certificates/{id}/restore` | 仅管理员；签发请求一次提交证书资料和签发配置，`user_id` 可空；返回 operation，不允许单独创建空证书记录 |
-| 证书申请 | `POST/GET /me/certificate-requests`、`POST /certificate-requests/{id}/{action}`（批准/拒绝） | 用户提交本人申请；管理员审核；批准和签发任务在一个事务中关联 |
-| 证书生命周期 | `POST /certificates/{id}/renew`、`POST /certificates/{id}/rotate`、`POST /certificates/{id}/revoke` | 仅管理员；携带预期当前签发版本 ID，过期请求冲突；续期/轮换/吊销均任务化 |
+| 证书申请 | `POST/GET /me/certificate-requests`、`POST /me/quick-certificate-requests`、`POST /certificate-requests/{id}/{action}`（批准/拒绝） | 用户提交本人普通证书申请（待审）或临时证书快捷申请（`202 Accepted`，免审批）；`POST /me/quick-certificate-requests` 接受 `certificate_type=normal|temp`，临时证书需账号有效、开关开启、开放网段与 VPN 凭据加密密钥就绪且未超 `temp_cert_limit_per_user`；管理员审核普通申请，批准和签发任务在一个事务中关联 |
+| 证书生命周期 | `POST /certificates/{id}/renew`、`POST /certificates/{id}/rotate`、`POST /certificates/{id}/revoke`、`POST /me/certificates/{id}/renew` | 管理员操作携带预期当前签发版本 ID，过期请求冲突；续期/轮换/吊销均任务化。门户 `POST /me/certificates/{id}/renew` 仅用于本人已过期临时证书，不接受 `validity_days`，按后台当前有效期与开放网段续期，禁止临时证书重签 |
 | 路由策略 | `GET /certificates/{id}/routing-policy`、`POST /certificates/{id}/routing-policy/{action}`（预览/应用） | 仅管理员；只接受结构化模式/CIDR/DNS 字段；预览结果和任务 ID，不接受原始 CCD/OpenVPN 指令 |
 | 配置下载 | `GET /me/certificates/{id}/profile`、`POST /certificates/{id}/profile-download` | 用户仅限本人有效证书；管理员可受审计下载任一有效证书（含独立证书）；不返回已吊销、过期或停用证书 |
 | 在线/连接历史与流量 | `GET /sessions/active`、`GET /sessions`、`GET /traffic/summary`、`GET /traffic/series`、`GET /traffic/ranks`、`POST /sessions/{id}/disconnect` | 管理员全局；普通用户仅本人；断开后重查状态。`summary` 与 `series` 接受 `window=day|week|month`（北京时间自然日/周一自然周/自然月）；`series` 返回补零后的按小时或按日流量点。`ranks` 接受 `window`、`group_by=certificate|user`（默认 `certificate`）与 `limit`（首页取 5）；返回 `key`、`label`、可选 `subtitle`、`bytes_in`、`bytes_out`、`sessions`，非法 `group_by` 返回 400 |
@@ -363,7 +363,7 @@ API 使用 `/api/v1`、JSON、统一分页/错误格式、request ID、服务端
 | 健康/告警/运维 | `GET /health`、`GET/PATCH /alerts`、`GET /logs`、`GET /operations/{id}`、`POST /server/restart` | 详细信息/运维仅管理员；重启返回任务 ID |
 | 通知中心 | `GET /notifications?type=&status=&limit=&offset=`、`POST /notifications/read`（`{"id":"..."}` 或 `{"all":true}`）、`DELETE /notifications/{id}`、`DELETE /notifications/resolved` | 仅管理员；返回快照项、未读总数、筛选总数与按类型统计；已处理可删除，待处理删除返回 409；已读/删除按管理员隔离 |
 | 备份/诊断/审计 | `POST /backups`、`GET /backups/{id}/download`、`POST /backups/{id}/{action}`（校验/恢复）、`POST /backups/restore-upload`、`POST /diagnostics/{fixed-check}`、`GET /audit-events` | 管理员；下载加密归档，恢复强确认，诊断只能选预定义代码 |
-| 全局策略 | `GET/PUT /system/settings`；`GET /me/system-settings`（仅返回 `password_min_length`） | 完整策略读写仅管理员；严格 JSON 入参，保存写 `system.settings_updated` 审计（含 old→new diff）；门户接口供普通用户密码输入校验 |
+| 全局策略 | `GET/PUT /system/settings`、`GET/PUT /system/temp-certificate-settings`；`GET /me/system-settings`（返回 `password_min_length` 及临时证书开关、开放网段、有效期小时数、每用户配额） | 完整策略读写仅管理员；严格 JSON 入参，保存写 `system.settings_updated` 审计（含 old→new diff）；门户接口供普通用户密码输入校验及展示临时证书规则 |
 
 API 不提供任意命令、任意 OpenVPN 指令或任意文件 API。代理 RPC 同样版本化并限制操作枚举，例如 ReadHealth、ReadStatus、IssueCertificate、RenewCertificate、RevokeCertificate、GenerateAndPublishCRL、WriteCcd、ApplyConfigRevision、ApplyManagedNetworkRevision、DisconnectSession、ReadRecentLogs、RunPredefinedDiagnostic。RPC 校验主体、参数 schema、目标对象、超时和幂等键。
 
@@ -377,7 +377,11 @@ API 不提供任意命令、任意 OpenVPN 指令或任意文件 API。代理 RP
 |---|---|---|---|
 | 默认账号类型 | `default_account_type` | `long` / `temp`，默认 `long` | 新建用户对话框的默认值；不覆盖管理员显式选择 |
 | 临时账号默认期限 | `temp_account_default_days` | 1–3650 天，默认 7 | 新建临时账号的有效期默认值 |
-| 每用户证书上限 | `certificate_limit_per_user` | 1–100 张，默认 3 | 证书申请、签发队列和提交时配额检查；独立证书不占额度，已批准申请在原子创建证书时抵扣预占额度 |
+| 每用户证书上限 | `certificate_limit_per_user` | 1–100 张，默认 3 | 普通证书申请、签发队列和提交时配额检查；独立证书和临时证书不占额度，已批准申请在原子创建证书时抵扣预占额度 |
+| 临时证书开关 | `temp_cert_enabled` | 布尔，默认 `true` | 门户临时证书快捷申请与续期；关闭时拒绝新申请 |
+| 临时证书开放网段 | `temp_cert_allowed_routes` | IPv4 CIDR 数组，默认 `[]`；启用时至少 1 个，不得为 `/0`，须在网络管理批准路由范围内（批准范围为空时不限制） | 后台「证书管理 → 临时证书配置」通过 `GET/PUT /api/v1/system/temp-certificate-settings` 维护，保存后立即生效；作为临时证书 `split_tunnel` 策略路由与续期路由来源 |
+| 临时证书有效期 | `temp_cert_validity_hours` | 1–720 小时，默认 24 | 临时证书快捷申请与到期续期的有效期，不允许单证书自行指定 |
+| 每用户临时证书上限 | `temp_cert_limit_per_user` | 1–20 张，默认 1 | 按用户统计未吊销临时证书数量，与普通证书名额独立；超配额返回 `409 TEMP_CERT_QUOTA_EXCEEDED` |
 | 密码最小长度 | `password_min_length` | 6–128 位，默认 6（安全基线不可低于 6） | `auth.Service.HashPassword`（建号/重置/改密/引导/VPN 凭据哈希）与 `operations.ValidateManualVpnPassword` 及前端各密码表单；门户通过 `GET /me/system-settings` 仅读取这一项 |
 | 证书到期提醒梯度 | `cert_expiry_warn_days` | 1–20 个 1–3650 的整数，去重并降序，默认 `[30,14,7,1]` | `ExpiryWorker` 按每个阈值生成告警（指纹 `cert-expiring:<days>:<cn>`）；`MarkCertificateExpiring` / `ListExpiringCertificates` / `Alerter` 使用最大阈值，旧格式指纹按前缀自动关闭 |
 | 会话空闲时长 | `session_idle_minutes` | 1–1440 分钟，默认 30；不得大于绝对时长 | 新登录会话空闲超时 |
@@ -403,11 +407,13 @@ API 不提供任意命令、任意 OpenVPN 指令或任意文件 API。代理 RP
 
 ### 12.2 证书创建与证书签发
 
-管理员直接签发独立证书时不需要选择用户；为用户签发时须校验用户状态和证书归属，新建归属证书要校验 `certificate_limit_per_user` 额度（默认 3 张）。普通用户新证书申请只创建申请记录，不提前落库证书；管理员批准、稳定证书记录创建和签发任务排队在同一事务中完成，已批准申请不额外增加额度。
+管理员直接签发独立证书时不需要选择用户；为用户签发时须校验用户状态和证书归属，新建归属普通证书要校验 `certificate_limit_per_user` 额度（默认 3 张）。普通用户普通证书新申请只创建申请记录，不提前落库证书；管理员批准、稳定证书记录创建和签发任务排队在同一事务中完成，已批准申请不额外增加额度。临时证书走免审批快捷申请：门户选择“临时证书”后调用 `POST /me/quick-certificate-requests`，后端校验账号有效、`temp_cert_enabled`、开放网段非空、`VpnCredentialConfigured()` 和 `temp_cert_limit_per_user`，写审计 `temp_certificate.quick_requested` 并返回 `202 Accepted` 与 `request_id`/`certificate_id`/`operation_id`；任一条件不满足时明确拒绝（如 `TEMP_CERT_DISABLED`、`TEMP_CERT_QUOTA_EXCEEDED`），不返回假成功。
 
 管理员填写证书名称、可选归属用户/设备说明、密码方式、有效期、可选固定 VPN IP 和路由策略 → 后端规范化并预览有效 CCD、NAT/DNS 覆盖及风险 → 以幂等键在单事务中写入稳定证书记录和 operation → 物化不可变策略版本并预留 CN/IP → 代理对 CA 加锁、签发并核验 serial/证书 → 原子写入该 CN 的 CCD（固定 IP、有效路由/DNS）并回读 → 核对 PKI、CRL、CCD、地址、策略版本、凭据与证书状态 → 全部一致后启用凭据并开放下载 → 审计完成。新证书创建和签发是一次操作；设备说明只作备注。
 
-用户申请时填写密码方式、有效期、固定 IP、访问网段和路由模式；手动密码在申请时加密保存，自动密码在签发时生成。管理员审批可修改证书名、平台、有效期、固定 IP、路由模式、访问网段和 DNS，密码方式与密码内容只读；审批通过后使用审批后的配置创建同一签发任务。
+用户申请普通证书时填写密码方式、有效期、固定 IP、访问网段和路由模式；手动密码在申请时加密保存，自动密码在签发时生成。管理员审批可修改证书名、平台、有效期、固定 IP、路由模式、访问网段和 DNS，密码方式与密码内容只读；审批通过后使用审批后的配置创建同一签发任务。
+
+临时证书快捷申请在同一事务中创建 `pending`、`config_ready=false` 的 `certificates`（`certificate_type='temp'`）、`kind='quick_temp'`、`state='approved'`、`reason='临时证书免审批快速申请'`、`vpn_credential_mode='auto'`、`credential_delivery_ready=false` 的 `certificate_requests` 以及 `certificate_issue` operation。CN 采用规范化用户名派生 `<base>-temp-<6 位 A-Za-z0-9>` 并校验 `certificate_versions.common_name` 防重名；策略来源为 `temp_cert_config` 的 `split_tunnel`，路由为后台当前开放网段，有效期为后台当前小时数，密码系统自动生成且明文密码不进入 operation 输入，经申请表加密字段交付。代理签发成功后开放配置下载，门户与后台可重复查看自动生成的初始密码。
 
 失败时保留任务步骤并执行补偿：撤销本次签发的证书、发布 CRL、关闭 `config_ready`、禁用凭据、标记策略失败；不能删除痕迹后重试，也不能把“证书已生效但凭据失败”报告为成功。证书、CCD、CRL、启用和凭据全部成功后，当前证书才可在列表下载。
 ### 12.3 路由策略变更与重连
@@ -441,7 +447,9 @@ API 不提供任意命令、任意 OpenVPN 指令或任意文件 API。代理 RP
 
 ### 12.4.3 续期与证书 VPN 密码
 
-续期按 `新到期时间 = max(旧到期时间, 当前时间) + 续期天数` 计算。未过期证书在原到期时间上严格累加；已过期证书从当前时间恢复为未来有效。后端把目标到期时间换算成 Easy-RSA 实际签发天数，签发后回读真实 `not_after` 写库。续期保留当前 CN、私钥、VPN 密码、固定 IP 和当前路由策略，不重置密码或策略。
+普通证书续期按 `新到期时间 = max(旧到期时间, 当前时间) + 续期天数` 计算。未过期证书在原到期时间上严格累加；已过期证书从当前时间恢复为未来有效。后端把目标到期时间换算成 Easy-RSA 实际签发天数，签发后回读真实 `not_after` 写库。续期保留当前 CN、私钥、VPN 密码、固定 IP 和当前路由策略，不重置密码或策略。
+
+临时证书仅在已过期时由门户 `POST /me/certificates/{id}/renew` 续期，不接受 `validity_days`（否则返回 `409 TEMP_CERT_VALIDITY_IMMUTABLE`），未过期返回 `409 TEMP_CERT_NOT_EXPIRED`；续期按后台当前 `temp_cert_validity_hours` 与 `temp_cert_allowed_routes` 更新有效期和路由策略，沿用原 CN、私钥与自动生成密码。临时证书禁止修改名称、密码、路由策略、轮换或重签，统一返回 `409 CERTIFICATE_TYPE_IMMUTABLE`；过期提示为“临时证书过期后无法连接，请及时关注并续期。”，不能申请重签。临时证书因密码不可修改，门户与后台可重复查看初始密码（`GET /me/certificates/{id}/vpn-credential/initial-password`、`GET /certificates/{id}/vpn-credential/initial-password`），不消费密码、响应 `no-store` 并写审计。
 
 密钥轮换生成新 CN 和新私钥，默认沿用现有 VPN 密码；只有管理员明确选择密码重置时才生成新密码。管理员可在证书列表/详情手动设置或自动生成新密码，用户可在门户输入当前密码、新密码和确认密码修改本人证书密码。修改或重置后旧初始密码密文清空并标记 `changed`，VPN 认证立即使用新密码。
 
@@ -523,18 +531,19 @@ API 不提供任意命令、任意 OpenVPN 指令或任意文件 API。代理 RP
 - **操作恢复：**每个多步骤任务在关键 checkpoint 崩溃重启，worker 先读实态再安全续作或转人工；证书已签发但 CCD 失败时下载保持禁用并可补偿重试/吊销；幂等重试不会重复创建证书/覆盖凭据或留下两个固定 IP 的 CCD。
 - **备份/恢复：**归档篡改/缺件被校验发现；恢复后核对 users/certificates/certificate_versions、routing_policy_revisions、device_vpn_credentials 与 PKI index、CRL、CCD（固定 IP/路由/DNS）、配置版本、session 和审计；记录达到公司设定 RPO/RTO 的结果。
 - **全局策略生效：**越界值和非法证书提醒梯度被拒绝；修改密码最小长度后短密码在管理密码哈希与手动 VPN 密码校验中均被拒；修改会话/登录参数后新登录 Cookie `Max-Age` 与锁定阈值同步变化；修改证书提醒梯度后 ExpiryWorker 按各阈值产出告警并按最大阈值关闭超窗告警；设置保留期后 `RetentionWorker` 清理过期审计/连接/备份与归档目录，设为 0 时停止对应清理。
-- **敏感数据：**扫应用日志、审计、错误、APM、浏览器缓存/存储和数据库普通字段，确认无明文密码、私钥、完整 `.ovpn` 或 session cookie；只有受限初始密码接口在 `initial` 状态返回明文且写审计；下载响应 `no-store`。
+- **敏感数据：**扫应用日志、审计、错误、APM、浏览器缓存/存储和数据库普通字段，确认无明文密码、私钥、完整 `.ovpn` 或 session cookie；只有受限初始密码接口在 `initial` 状态返回明文且写审计，临时证书初始密码接口可重复查看但同样受鉴权、`no-store` 与审计约束；下载响应 `no-store`。
+- **临时证书快捷申请：**配置开关、开放网段、有效期（小时）和每用户配额保存后立即生效；禁用、开放网段为空、配额超限或凭据加密密钥未就绪时明确拒绝并返回对应错误码；快捷申请返回 `202 Accepted`，签发成功后 CN 为 `<base>-temp-<6 位随机字母数字>`、密码自动生成且不可修改、路由来源为 `temp_cert_config`；临时证书过期后仅能续期，不能改名、改密、改路由、轮换或重签，过期提示为“临时证书过期后无法连接，请及时关注并续期。”，门户与后台可重复查看凭据。
 ### 16.2 业务验收
 
 1. 管理员能本地创建、调整角色、设置期限、停用/恢复、重置密码、批量导入账号并查看其证书；门户登录密码与证书 VPN 密码互不影响。
-2. 一个账号可拥有多台 VPN 证书（最多 3 台）；独立证书可不绑定用户、不占额度且只由管理员管理；每台证书有独立 CN/serial、VPN 用户名密码和生命周期。账号停用/到期只处置其归属证书，独立证书保持独立。
+2. 一个账号可拥有多台普通 VPN 证书（最多 3 台）；独立证书可不绑定用户、不占额度且只由管理员管理；临时证书使用独立配额（默认每用户 1 张），符合条件免审批快捷签发，每台证书有独立 CN/serial、VPN 用户名密码和生命周期。账号停用/到期只处置其归属证书，独立证书保持独立。
 3. 管理员可直接签发独立证书，无需先创建用户；签发前能集中设置手动或自动生成密码、有效期、固定 IP 和路由策略，预览有效配置后完成签发；签发成功列表可随时下载证书；续期、轮换、批量/单个吊销均核对 PKI index、serial、CRL、在线连接和配置下载资格。
 4. 用户申请时可设置密码方式、有效期、固定 VPN IP、访问网段和路由模式；原始访问网段独立保存，审批修改不会覆盖。默认策略已包含申请网段时提示“已覆盖，无需重复添加”，相邻或重叠策略网段按区间并集计算，合并后覆盖完整申请网段也视为已覆盖；全流量模式覆盖所有申请网段。用户可提交未覆盖网段，管理员审批必须调整策略覆盖或填写例外说明，否则返回 `POLICY_ROUTE_COVERAGE_REQUIRED`；例外说明写入审计。管理员审批可修改除密码外的配置，审批通过后按审批配置签发，签发任务创建失败返回 `DEVICE_REQUEST_AUTO_ISSUE_FAILED` 409，不得返回假成功；自动密码在门户一次性展示，手动密码沿用用户申请值。
 5. 管理员可在证书列表/详情查看未修改的初始密码、手动设置新密码或自动生成新密码；用户可在门户修改本人证书 VPN 密码；修改或重置后旧密码隐藏并标记“已修改”，VPN 连接立即使用新密码。所有有效证书必须有可用证书 VPN 密码才能连接。
 6. 续期按 `max(旧到期时间, 当前时间) + 续期天数` 累加，未过期证书严格延长、已过期证书恢复为未来有效；续期保留密码、固定 IP 和路由策略；密钥轮换默认沿用密码，明确重置时才替换。
 7. 路由策略可预览、预检、应用和回滚；列表和详情统一显示“路由策略”，查看界面展示当前策略与版本历史，修改界面默认加载当前策略；签发、续期、轮换和审批后签发统一复用当前不可变策略版本。固定 VPN IP 是隧道地址，不参与访问网段覆盖判断；用户申请要求与审批最终配置同时展示，差异高亮。全流量与指定网段互不干扰，全局配置不会无条件覆盖单证书策略，NAT 不覆盖时明确提示或阻断；策略变更后清楚显示“已应用、待重连”，不误报既有会话即时生效。
 8. 活动列表和历史页区分实时快照、实测事件和对账推断，展示来源 IP、VPN IP、连接时长、字节量及最后采集时间；流量历史在服务重启后存在。
-9. 用户门户只能查看本人绑定证书的状态、历史、统计和证书期限；只能修改证书名、证书 VPN 密码、提交新增/重签申请，不能自行签发或看到独立证书；仅本人有效证书可下载配置。
+9. 用户门户只能查看本人绑定证书的状态、历史、统计和证书期限；普通证书可修改证书名、证书 VPN 密码、提交新增/重签申请，不能自行签发或看到独立证书；临时证书可免审批快捷申请、到期续期和重复查看自动生成密码，不能改名、改密、改路由、轮换或重签，过期提示为“临时证书过期后无法连接，请及时关注并续期。”；仅本人有效证书可下载配置。
 10. IP 池占用数、静态分配唯一性、冲突检测及 CCD/数据库读回一致；固定 IP、路由策略和密码状态在签发、续期、轮换后符合预期。
 11. 全局默认路由、地址池、NAT 与服务配置可预览、预检、应用、回滚并保存版本差异；保存默认值不会静默批量改写已有证书。
 12. 日志、重启、任务、告警、备份/校验/恢复与诊断按角色限制；诊断仅固定检查；无通用 Shell/配置命令输入框。

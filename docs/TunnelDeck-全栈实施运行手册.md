@@ -89,16 +89,20 @@ bash scripts/e2e-issue-test.sh
 
 **证书管理**：证书列表/详情/创建/停用/恢复、独立证书支持、13 步证书签发编排、续期/轮换/吊销/CRL 发布、配置未就绪状态、管理员和用户按证书归属下载有效配置。13 步为凭据准备、预览、签发、回读、CCD 写入、CCD 回读、CRL、启用、VPN 凭据、策略、审计等步骤；凭据密钥和初始密码必须在证书签发前准备，签发后任一必需步骤失败时执行补偿回滚，避免“证书已生效但任务失败”。
 
-**证书 VPN 凭据**：管理员读取凭据状态、查看未修改的初始密码、手动设置或自动生成新密码、解锁未初始化凭据；用户读取本人证书凭据状态、修改本人证书 VPN 密码。主要接口：
+**临时证书快捷申请（迁移 031）**：门户「申请证书」弹窗区分普通证书与临时证书，两类名额相互独立。临时证书免审批，满足后台配置与账号状态条件后由 `POST /api/v1/me/quick-certificate-requests` 创建 `quick_temp` 已批准交付申请、`certificate_type='temp'` 证书资产和 `certificate_issue` 任务，返回 `202 Accepted`（`request_id`、`certificate_id`、`operation_id`）；申请记录与证书资产均带 `certificate_type`（`normal` / `temp`）。条件包括：账号有效且未删除、临时证书开关开启且配置至少一个开放网段、VPN 凭据加密密钥已配置、本人临时证书数未达上限。名称与 VPN 用户名固定为 `用户名-temp-6位随机字母数字`（检查历史 `certificate_versions` 防重名），路由策略为 `temp_cert_config` 来源的 split-tunnel，网段取后台开放网段，有效期取后台小时数，密码方式固定 `auto`。密码明文不写入任务输入，签发后通过申请表的加密交付字段提供；门户 `TempCertificateCredentialDialog` 轮询任务状态并展示凭据，因密码不可修改，临时证书凭据可多次读取而不消耗。临时证书不允许改名、改密、改路由策略、轮换、重签或调整续期有效期；服务端统一返回 `409 CERTIFICATE_TYPE_IMMUTABLE`，门户过期提示为「临时证书过期后无法连接，请及时关注并续期。」，过期后仅可通过 `POST /api/v1/me/certificates/{id}/renew` 按后台当前有效期与开放网段续期（需仍满足开关与配额）。后台「证书管理」右上角「临时证书配置」弹窗通过 `GET/PUT /api/v1/system/temp-certificate-settings` 维护 `temp_cert_enabled`、`temp_cert_allowed_routes`（IPv4 CIDR，启用时至少一个，不得超出网络管理的批准路由范围）、`temp_cert_validity_hours`（1–720，默认 24）、`temp_cert_limit_per_user`（1–20，默认 1），保存写 `system.temp_certificate_settings_updated` 审计并即时生效；保存全局策略时保留临时证书字段。接口主要错误码：`TEMP_CERT_DISABLED`、`TEMP_CERT_QUOTA_EXCEEDED`、`TEMP_CERT_ISSUE_FAILED`、`TEMP_CERT_NOT_EXPIRED`、`TEMP_CERT_VALIDITY_IMMUTABLE`、`INITIAL_PASSWORD_UNAVAILABLE`、`TEMP_CERTIFICATE_ONLY`。
+
+**证书 VPN 凭据**：管理员读取凭据状态、查看未修改的初始密码、手动设置或自动生成新密码、解锁未初始化凭据；用户读取本人证书凭据状态、修改本人证书 VPN 密码。临时证书额外提供可重复读取的凭据接口，且禁用一切密码变更入口。主要接口：
 
 - `GET /api/v1/certificates/{id}/vpn-credential`
 - `GET /api/v1/certificates/{id}/vpn-credential/initial-password`
 - `POST /api/v1/certificates/{id}/vpn-credential/password`
 - `POST /api/v1/certificates/{id}/vpn-credential/unlock`
 - `GET /api/v1/me/certificates/{id}/vpn-credential`
-- `POST /api/v1/me/certificates/{id}/vpn-credential/password`
+- `GET /api/v1/me/certificates/{id}/vpn-credential/initial-password`（仅临时证书，所有者与管理员均可重复读取；普通证书调用返回 `TEMP_CERTIFICATE_ONLY`）
+- `GET /api/v1/certificates/{id}/vpn-credential/initial-password`（仅临时证书，管理员重复读取）
+- `POST /api/v1/me/certificates/{id}/vpn-credential/password`（仅普通证书）
 
-密码状态为 `uninitialized`、`initial`、`changed`。初始密码仅在 `initial` 状态可查看，查看操作写审计；修改或重置后旧密文清空并标记 `changed`。不存在“启用/禁用密码认证”的业务开关；证书吊销、证书停用、账号到期时自动禁用凭据。
+密码状态为 `uninitialized`、`initial`、`changed`。临时证书凭据读取仍写审计且响应 `Cache-Control: no-store`，但不消费或清空密码；请求 `password_revealed_at` 仍用于交付确认。初始密码仅在 `initial` 状态可查看，查看操作写审计；修改或重置后旧密文清空并标记 `changed`。不存在“启用/禁用密码认证”的业务开关；证书吊销、证书停用、账号到期时自动禁用凭据。
 
 **证书下载**：管理员可下载任一有效证书配置，用户只能下载本人有效证书配置。下载前检查证书归属、证书状态、`config_ready`、VPN 凭据就绪和策略/CCD 状态；响应设置 `Cache-Control: no-store`，审计只记录下载元数据。
 
