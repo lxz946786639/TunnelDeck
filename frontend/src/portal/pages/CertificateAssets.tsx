@@ -127,6 +127,15 @@ export function certificateReissuable(d: PortalCertificateAsset) {
   return ["valid", "expiring", "expired", "revoked", "disabled", "failed"].includes(d.certStatus);
 }
 
+/** True when the certificate can currently be used for a VPN connection, so
+ * downloading its configuration makes sense. Mirrors the backend
+ * downloadableCertificateAsset gate: only valid/expiring certificates whose
+ * config is ready are downloadable; expired or revoked ones must renew or
+ * reissue first. */
+export function certificateDownloadable(d: PortalCertificateAsset) {
+  return ["valid", "expiring"].includes(d.certStatus);
+}
+
 /** True when the owner may remove the certificate. Failed issuances never
  * produced a usable certificate and can be deleted to free the quota. */
 export function certificateDeletable(d: PortalCertificateAsset) {
@@ -472,7 +481,7 @@ export default function CertificateAssets({ id }: { id: string }) {
           <div className="mt-4 flex flex-wrap gap-2">
             {!failed && certificateReissuable(d) && (
               <>
-                {!revoked && (
+                {certificateDownloadable(d) && (
                   <Button
                     className="min-h-11 flex-auto"
                     variant="primary"
@@ -723,7 +732,7 @@ export default function CertificateAssets({ id }: { id: string }) {
                       <div className="flex flex-wrap gap-2 border-t border-line px-4 py-3">
                         {!failed && certificateReissuable(d) && (
                           <>
-                            {!certificateRevoked(d) && (
+                            {certificateDownloadable(d) && (
                               <Button size="sm" variant="primary" icon={<Download className="size-3.5" />} disabled={!!reason || certificateUnavailable(d)} className="min-h-11 flex-auto" onClick={() => setDownload(d)}>
                                 下载配置
                               </Button>

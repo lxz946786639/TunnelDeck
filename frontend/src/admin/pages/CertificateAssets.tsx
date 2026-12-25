@@ -19,7 +19,7 @@ import {
 } from "../../ds/primitives";
 import { Banner, EmptyState } from "../../ds/feedback";
 import { Tag } from "../../ds/status";
-import { Cert, expiring, canRenew, canRotate, canRevoke, canDelete, Filter, useInventory, type Account, type Asset } from "../Inventory";
+import { Cert, expiring, canRenew, canRotate, canRevoke, canDelete, canDownload, Filter, useInventory, type Account, type Asset } from "../Inventory";
 import { ConfirmDialog, Drawer, Modal, useToast } from "../../ds/overlay";
 import { DataTable, FilterBar } from "../../ds/table";
 import { fmtDateTime, remainingValidity, requestFailureMessage } from "../../lib/format";
@@ -989,8 +989,8 @@ export default function CertificateAssets() {
                       </>
                     ) : (
                       <>
-                    {/* 已吊销证书只保留重新签发与删除；配置下载与策略调整对死证书无意义。 */}
-                    {d.certStatus !== "revoked" && (
+                    {/* 仅能正常连接使用（有效/即将到期）的证书提供下载；过期、吊销、停用证书需先续期或重签。 */}
+                    {canDownload(d) && (
                       <Button
                         size="sm"
                         icon={<Download size={13} />}
@@ -1263,7 +1263,7 @@ export default function CertificateAssets() {
                   </>
                 ) : (
                   <>
-                    {detail.certStatus !== "revoked" && (
+                    {canDownload(detail) && (
                       <Button icon={<Download size={14} />} disabled={!detail.configReady || !detail.vpnUsername || credential?.password_status === "uninitialized"} onClick={() => void doDownload(detail)}>
                         下载证书
                       </Button>

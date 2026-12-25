@@ -53,6 +53,8 @@ vi.mock("../Inventory", () => ({
   canRotate: mocks.canRotate,
   canRevoke: mocks.canRevoke,
   canDelete: () => true,
+  // 与 Inventory 真实门禁保持一致：仅有效/即将到期证书提供下载。
+  canDownload: (d: { certStatus?: string }) => ["valid", "expiring"].includes(d.certStatus ?? ""),
   Filter: () => null,
   Cert: () => null,
 }));
@@ -505,5 +507,24 @@ describe("admin temporary certificate settings and immutability", () => {
     expect(within(validRow).getByRole("button", { name: "轮换" })).toBeInTheDocument();
     const expiredRow = screen.getByText("过期笔记本").closest("tr") as HTMLTableRowElement;
     expect(within(expiredRow).getByRole("button", { name: "续期" })).toBeInTheDocument();
+  });
+
+  it("offers download only for certificates that can still connect (valid/expiring)", () => {
+    mocks.certificates = [
+      { ...baseCert, id: "c-2", name: "即将到期笔记本", certificateType: "normal", certCN: "zhangsan-soon", certStatus: "expiring" },
+      { ...baseCert, id: "c-3", name: "过期笔记本", certificateType: "normal", certCN: "zhangsan-old", certStatus: "expired" },
+      { ...baseCert, id: "c-4", name: "吊销笔记本", certificateType: "normal", certCN: "zhangsan-dead", certStatus: "revoked" },
+    ];
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+    const expiringRow = screen.getByText("即将到期笔记本").closest("tr") as HTMLTableRowElement;
+    expect(within(expiringRow).getByRole("button", { name: "下载证书" })).toBeInTheDocument();
+    const expiredRow = screen.getByText("过期笔记本").closest("tr") as HTMLTableRowElement;
+    expect(within(expiredRow).queryByRole("button", { name: "下载证书" })).not.toBeInTheDocument();
+    const revokedRow = screen.getByText("吊销笔记本").closest("tr") as HTMLTableRowElement;
+    expect(within(revokedRow).queryByRole("button", { name: "下载证书" })).not.toBeInTheDocument();
   });
 });
