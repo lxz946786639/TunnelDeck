@@ -49,6 +49,21 @@ export function sessionRow(
 export const identity = (c: VpnRow) =>
   [c.id, c.client, c.epoch, c.startedAt, c.cn, c.certificateId, c.userId, c.sourceAddr, c.vpn].join("|");
 
+// 会话结束原因码 → 中文描述。数据库与 API 保留稳定的机器标识符，
+// 仅展示层中文化；未收录的原因码原样返回，保证前向兼容。
+const sessionEndReasonLabels: Record<string, string> = {
+  admin_disconnect: "管理员断开",
+  absent_from_status: "连接中断",
+  client_disconnect_hook: "客户端断开",
+  certificate_expired: "证书到期",
+  certificate_lifecycle: "证书吊销/换发",
+  certificate_migration: "证书迁移",
+};
+
+export function sessionEndReasonLabel(reason: string): string {
+  return sessionEndReasonLabels[reason] ?? reason;
+}
+
 export function scope(data: VpnRow[], row: VpnRow) {
   return data.filter(
     (c) => !c.endedAt && (row.byCN ? c.cn === row.cn : identity(c) === identity(row)),

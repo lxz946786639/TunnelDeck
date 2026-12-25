@@ -19,7 +19,7 @@ import { useRouter, Link } from "../../lib/router";
 import { fmtDateTime, fmtDuration, TZ_LABEL, requestFailureMessage } from "../../lib/format";
 import { listSessions, listSessionHistory, disconnectSession } from "../../api/admin";
 import { useInventory } from "../Inventory";
-import { sessionRow, type VpnRow } from "../vpn";
+import { sessionEndReasonLabel, sessionRow, type VpnRow } from "../vpn";
 import TrafficStats from "./TrafficStats";
 import type { ApiSession } from "../../api/types";
 import { startVisiblePolling } from "../../lib/requests";
@@ -266,7 +266,8 @@ export default function Connections() {
         <>
           {fmtDateTime(c.endedAt).slice(5)}
           <div className={small}>
-            {c.inferred && <Tag tone="warn">推断</Tag>} {c.reason}
+            {c.inferred && <Tag tone="warn">推断</Tag>}{" "}
+            {c.reason ? <span title={c.reason}>{sessionEndReasonLabel(c.reason)}</span> : ""}
           </div>
         </>
       ),
@@ -531,7 +532,13 @@ export default function Connections() {
                 },
                 {
                   label: "状态 / 结束原因",
-                  value: session.reason || (stale ? "状态未知" : <OnlineBadge />),
+                  value: session.reason ? (
+                    <span title={session.reason}>{sessionEndReasonLabel(session.reason)}</span>
+                  ) : stale ? (
+                    "状态未知"
+                  ) : (
+                    <OnlineBadge />
+                  ),
                 },
                 {
                   label: "累计上传 / 下载",
