@@ -107,7 +107,7 @@ export default function Security() {
   return (
     <>
       <PageHeader title="个人安全" desc="显示姓名可自行修改；真实姓名和认证状态由认证审批维护。" />
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <Card>
           <CardHeader title="本人资料" />
           <div className="p-5">

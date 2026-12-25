@@ -152,6 +152,34 @@ export default function History() {
                 rows={rows}
                 rowKey={(c) => c.id}
                 pageSize={10}
+                mobileCard={(c) => (
+                  <div className="flex flex-col gap-2 px-4 py-3 text-sm">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 truncate font-medium text-ink">{name(c.certificateId)}</span>
+                      <Tag tone={c.inferred ? "warn" : "neutral"}>
+                        {c.inferred ? "结束时间推断" : !c.endedAt && stale ? "采集过期" : "实测"}
+                      </Tag>
+                    </div>
+                    <div className="text-ink-2">
+                      {fmtDateTime(c.startedAt)}
+                      {c.endedAt ? (
+                        <> 至 {fmtDateTime(c.endedAt)}</>
+                      ) : stale ? (
+                        " 至 未知"
+                      ) : (
+                        <> 至 <OnlineBadge /></>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3">
+                      <span>时长 {fmtDuration(dur(c))}</span>
+                      <span>来源 {c.sourceAddr || "—"}</span>
+                      <span>VPN {c.vpn || "—"}</span>
+                    </div>
+                    <div className="text-ink-2">
+                      ↓ <Bytes value={c.bytesIn} /> · ↑ <Bytes value={c.bytesOut} />
+                    </div>
+                  </div>
+                )}
                 columns={[
                   {
                     key: "certificate",

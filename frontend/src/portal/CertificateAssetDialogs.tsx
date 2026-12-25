@@ -686,7 +686,7 @@ export function CertificateTypeChoiceDialog({
     >
       <div className="space-y-4">
         {err && <Banner tone="warn">{err}</Banner>}
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div className="flex flex-col rounded-lg border border-line bg-surface p-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="flex items-center gap-2 text-sm font-semibold text-ink"><ShieldCheck className="size-4 text-brand" />普通证书</h3>
