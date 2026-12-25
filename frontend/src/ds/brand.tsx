@@ -1,21 +1,46 @@
+import logoLockup from '../assets/brand/tunneldeck-lockup.png'
+import logoMark from '../assets/brand/tunneldeck-mark.png'
 import { cx } from './cx'
 
 export const PRODUCT_TITLE = 'TunnelDeck · OpenVPN 管理控制台'
 
 export function LogoMark({ size = 28, className }: { size?: number; className?: string }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" className={className} aria-hidden>
-      <rect width="32" height="32" rx="7" fill="#2458D6" />
-      <path d="M7 23V16a9 9 0 0 1 18 0v7" fill="none" stroke="#fff" strokeWidth="2.6" strokeLinecap="round" />
-      <path d="M12 23v-6.5a4 4 0 0 1 8 0V23" fill="none" stroke="#fff" strokeOpacity=".55" strokeWidth="2.6" strokeLinecap="round" />
-    </svg>
+    <img
+      src={logoMark}
+      width={size}
+      height={size}
+      className={cx('shrink-0 select-none object-contain', className)}
+      alt=""
+      aria-hidden
+      draggable={false}
+    />
+  )
+}
+
+export function LogoLockup({ className }: { className?: string }) {
+  return (
+    <img
+      src={logoLockup}
+      width={1400}
+      height={306}
+      className={cx('block w-auto max-w-full select-none object-contain', className)}
+      alt="TunnelDeck"
+      draggable={false}
+    />
   )
 }
 
 export function ProductName({ dark, compact }: { dark?: boolean; compact?: boolean }) {
   return (
     <div className="flex min-w-0 items-center gap-2.5">
-      <LogoMark />
+      {dark ? (
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-white shadow-[0_2px_8px_rgba(0,0,0,.18)]">
+          <LogoMark size={32} />
+        </span>
+      ) : (
+        <LogoMark />
+      )}
       <div className="min-w-0 leading-tight">
         <p className={cx('truncate text-[15px] font-semibold', dark ? 'text-white' : 'text-ink')}>TunnelDeck</p>
         {!compact && <p className={cx('truncate text-[11px]', dark ? 'text-sidebar-ink' : 'text-ink-3')}>OpenVPN 管理控制台</p>}

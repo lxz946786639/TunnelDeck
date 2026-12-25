@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { ArrowLeft, LockKeyhole } from "lucide-react";
-import { LogoMark } from "../ds/brand";
+import { LogoLockup } from "../ds/brand";
 import { Link } from "../lib/router";
 import HelpContent from "../portal/HelpContent";
 
@@ -20,13 +20,14 @@ export default function PublicHelpPage() {
   return (
     <div className="flex min-h-dvh flex-col bg-[#f5f8fe]">
       <header className="flex min-h-20 items-center justify-between gap-2 px-4 sm:px-10">
-        <div className="flex items-center gap-3" aria-label="TunnelDeck">
-          <LogoMark size={36} />
-          <div className="flex flex-col leading-tight sm:flex-row sm:items-center">
-            <strong className="text-[20px] tracking-[-.6px]">TunnelDeck</strong>
-            <span className="hidden px-2 text-lg text-slate-400 sm:block">·</span>
-            <span className="text-xs font-medium text-slate-600 sm:text-base">OpenVPN 管理控制台</span>
-          </div>
+        <div
+          className="flex min-w-0 items-center gap-3"
+          aria-label="TunnelDeck · OpenVPN 管理控制台"
+        >
+          <LogoLockup className="h-9 sm:h-10" />
+          <span className="hidden border-l border-slate-200 pl-3 text-sm font-medium text-slate-600 sm:block">
+            OpenVPN 管理控制台
+          </span>
         </div>
         <Link
           to="/login"
@@ -39,7 +40,9 @@ export default function PublicHelpPage() {
       <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-8 sm:px-6">
         <div className="mb-6">
           <h1 className="text-2xl font-semibold tracking-tight text-ink">客户端与帮助</h1>
-          <p className="mt-1 text-sm text-ink-3">无需登录即可下载客户端、查看使用教程与常见问题。</p>
+          <p className="mt-1 text-sm text-ink-3">
+            无需登录即可下载客户端、查看使用教程与常见问题。
+          </p>
         </div>
         <HelpContent />
       </main>
