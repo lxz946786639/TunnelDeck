@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowDown,
@@ -22,8 +22,11 @@ import { useInventory } from "../Inventory";
 import { sessionRow, type VpnRow } from "../vpn";
 import TrafficStats from "./TrafficStats";
 import type { ApiSession } from "../../api/types";
+import { startVisiblePolling } from "../../lib/requests";
 
 const unknown = "未知";
+// 采集器每 15 秒刷新一次会话快照；页面可见时按同频轮询，保证统计及时更新。
+const SESSION_POLL_INTERVAL_MS = 15_000;
 const small = "mt-0.5 block text-xs text-ink-3";
 const confidence = (c: VpnRow) => (c.inferred ? "推断" : c.confidence || "实测");
 const source = (c: VpnRow) => (c.source ? c.source : "采集");
@@ -66,8 +69,9 @@ export default function Connections() {
   const [refreshing, setRefreshing] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const load = async () => {
-    setRefreshing(true);
+  // silent 轮询不触发"刷新采样"按钮的加载态，避免每 15 秒闪烁一次。
+  const load = async (silent = false) => {
+    if (!silent) setRefreshing(true);
     try {
       const [liveResult, historyResult] = await Promise.all([listSessions(), listSessionHistory()]);
       const all = [...liveResult.items, ...historyResult.items];
@@ -76,14 +80,20 @@ export default function Connections() {
     } catch (cause) {
       setError(requestFailureMessage(cause, "会话读取失败"));
     } finally {
-      setRefreshing(false);
+      if (!silent) setRefreshing(false);
       setLoading(false);
     }
   };
 
+  // 轮询始终调用最新闭包，certificates/users 映射更新后归属解析保持最新。
+  const loadRef = useRef(load);
+  loadRef.current = load;
+
   useRefreshOnOpsComplete(() => load());
   useEffect(() => {
     void load();
+    const stopPolling = startVisiblePolling(() => loadRef.current(true), SESSION_POLL_INTERVAL_MS);
+    return stopPolling;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

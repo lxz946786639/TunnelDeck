@@ -34,6 +34,7 @@ import {
 import { useSystemSettings } from "../../state/systemSettings";
 import { useOps } from "../../state/ops";
 import { useRouter } from "../../lib/router";
+import { startVisiblePolling } from "../../lib/requests";
 
 const usernamePattern = /^[A-Za-z][A-Za-z0-9._-]{1,31}$/;
 const future = (days = 7) => new Date(Date.now() + days * 86400000).toISOString();
@@ -99,6 +100,12 @@ export default function Users() {
       });
     return () => controller.abort();
   }, [verificationRefreshKey, pendingCountRefreshKey]);
+
+  // 待审核计数徽标在页面可见时每 60 秒静默刷新。
+  useEffect(() => {
+    const stopPolling = startVisiblePolling(() => setPendingCountRefreshKey((value) => value + 1), 60_000);
+    return stopPolling;
+  }, []);
 
   useEffect(() => {
     if (!linkedUser || handledLinkedUser.current === linkedUser) return;

@@ -11,9 +11,13 @@ import { listVerificationRequests, reviewVerificationRequest } from "../../api/a
 import type { ApiUserVerificationRequest } from "../../api/types";
 import { useInventory } from "../Inventory";
 import { useRouter } from "../../lib/router";
+import { startVisiblePolling } from "../../lib/requests";
 
 type StatusFilter = "" | "pending" | "approved" | "rejected";
 type ReviewDecision = "" | "approve" | "reject";
+
+// 认证申请队列在页面可见时每 60 秒静默刷新，及时出现新申请。
+const VERIFICATION_POLL_INTERVAL_MS = 60_000;
 
 const MAX_REVIEW_NOTE_LENGTH = 500;
 
@@ -57,6 +61,7 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
   const [linkedMissing, setLinkedMissing] = useState(false);
   const [busy, setBusy] = useState(false);
   const handledLinkedRequest = useRef("");
+  const silentReload = useRef(false);
   useEffect(() => {
     if (linkedRequest) setStatus("");
   }, [linkedRequest]);
@@ -71,7 +76,10 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
 
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
+    const silent = silentReload.current;
+    silentReload.current = false;
+    // 轮询触发的刷新不显示骨架屏，避免列表每 60 秒闪烁。
+    if (!silent) setLoading(true);
     setError("");
     listVerificationRequests(
       { state: linkedRequest && handledLinkedRequest.current !== linkedRequest ? "" : status, username: debouncedUsername, real_name: debouncedRealName },
@@ -99,6 +107,14 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
       });
     return () => controller.abort();
   }, [status, debouncedUsername, debouncedRealName, linkedRequest, reload, refreshKey]);
+
+  useEffect(() => {
+    const stopPolling = startVisiblePolling(() => {
+      silentReload.current = true;
+      setReload((value) => value + 1);
+    }, VERIFICATION_POLL_INTERVAL_MS);
+    return stopPolling;
+  }, []);
 
   const openReview = (request: ApiUserVerificationRequest) => {
     setReviewTarget(request);
