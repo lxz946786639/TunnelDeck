@@ -83,11 +83,12 @@ export const expiring = (d: Asset) =>
   valid(d) && !!d.notAfter && Date.parse(d.notAfter) <= Date.now() + 30 * 86400000;
 
 // 证书操作门禁谓词：与后端 certificateAction 的状态校验保持一致。
-// 续期/轮换：未签发且证书处于 有效/即将到期/已过期 时可操作。
-export const canRenew = (d: Asset) =>
+// 续期：仅在证书已过期后可操作（续期是到期后的恢复手段，与门户临时
+// 证书续期语义一致）；到期前的延期走重签申请（管理员审批）。
+export const canRenew = (d: Asset) => !d.unissued && d.certStatus === "expired";
+// 轮换：签发新 CN 并吊销旧证书，有效/即将到期/已过期时均可主动操作。
+export const canRotate = (d: Asset) =>
   !d.unissued && ["valid", "expiring", "expired"].includes(d.certStatus);
-// 轮换与续期门禁相同：旧证书需处于可续期状态才能轮换。
-export const canRotate = (d: Asset) => canRenew(d);
 // 吊销：额外允许 revoking（重试卡住的吊销）。
 export const canRevoke = (d: Asset) =>
   !d.unissued && ["valid", "expiring", "expired", "revoking"].includes(d.certStatus);

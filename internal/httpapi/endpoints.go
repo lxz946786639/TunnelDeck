@@ -2132,7 +2132,15 @@ func (s *Server) certificateAction(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch parts[1] {
-	case "renew", "rotate":
+	case "renew":
+		// 续期只允许在证书到期后进行：续期定位为到期后的恢复手段
+		//（与门户临时证书续期语义一致）；到期前的延期走重签申请
+		//（管理员审批）流程。
+		if cert.State != domain.CertificateExpired {
+			writeError(w, r, http.StatusConflict, "CERTIFICATE_STATE_INVALID", fmt.Sprintf("当前证书状态为 %s，无法续期：证书到期后才允许续期，到期前延期请走重签申请", cert.State), nil)
+			return
+		}
+	case "rotate":
 		switch cert.State {
 		case domain.CertificateValid, domain.CertificateExpiring, domain.CertificateExpired:
 		default:
