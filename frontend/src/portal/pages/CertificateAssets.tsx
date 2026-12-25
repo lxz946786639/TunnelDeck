@@ -386,7 +386,7 @@ export default function CertificateAssets({ id }: { id: string }) {
           )}
           <DescList
             items={[
-              { label: "证书状态", value: <div className="flex flex-wrap items-center gap-2"><CertTag d={d} /><Tag tone={isTemp(d) ? "ok" : "neutral"}>{isTemp(d) ? "临时" : "普通"}</Tag></div> },
+              { label: "证书状态", value: <div className="flex flex-wrap items-center gap-2"><CertTag d={d} /><Tag tone={isTemp(d) ? "warn" : "ok"}>{isTemp(d) ? "临时" : "普通"}</Tag></div> },
               { label: "到期时间", value: d.notAfter ? `${fmtDate(d.notAfter)}${detailRemaining ? `（${detailRemaining.text}）` : ""}` : "—" },
               { label: "下行合计", value: <Bytes value={history.reduce((n, c) => n + c.bytesIn, 0)} /> },
               { label: "上行合计", value: <Bytes value={history.reduce((n, c) => n + c.bytesOut, 0)} /> },
@@ -647,9 +647,9 @@ export default function CertificateAssets({ id }: { id: string }) {
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
+                          <Tag tone={isTemp(d) ? "warn" : "ok"}>{isTemp(d) ? "临时" : "普通"}</Tag>
                           <p className="truncate font-medium">{d.name}</p>
                           <CertTag d={d} />
-                          <Tag tone={isTemp(d) ? "ok" : "neutral"}>{isTemp(d) ? "临时" : "普通"}</Tag>
                         </div>
                         <p className="mt-1 text-xs text-ink-3">
                           {d.platform} · {d.current_cn ? <Mono className="text-ink-2">{d.current_cn}</Mono> : "未签发"}
