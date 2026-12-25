@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import Contact from "./Contact";
 import PortalShell from "./PortalShell";
 import { PortalStoreProvider } from "./store";
@@ -10,7 +10,6 @@ import { useSession } from "../state/session";
 const Security = lazy(() => import("./pages/Security"));
 const Overview = lazy(() => import("./pages/Overview"));
 const CertificateAssets = lazy(() => import("./pages/CertificateAssets"));
-const Requests = lazy(() => import("./pages/Requests"));
 const History = lazy(() => import("./pages/History"));
 const Help = lazy(() => import("./pages/Help"));
 
@@ -21,6 +20,10 @@ const Help = lazy(() => import("./pages/Help"));
 export default function PortalApp({ path }: { path: string }) {
   const { session } = useSession();
   const { navigate } = useRouter();
+  // 「我的申请」已合并进「我的证书」弹窗，旧地址直接重定向。
+  useEffect(() => {
+    if (path.startsWith("/portal/requests")) navigate("/portal/certificates");
+  }, [path, navigate]);
   let page;
   if (path.startsWith("/admin")) {
     page = (
@@ -38,8 +41,8 @@ export default function PortalApp({ path }: { path: string }) {
       />
     );
   } else if (path.startsWith("/portal/overview")) page = <Overview />;
-  else if (path.startsWith("/portal/requests")) page = <Requests />;
   else if (path === "/portal/security") page = <Security />;
+  else if (path.startsWith("/portal/requests")) page = <LoadingBlock rows={6} label="正在跳转…" />;
   else if (path === "/portal/certificates" || path.startsWith("/portal/certificates/"))
     page = <CertificateAssets key={path} id={path.slice("/portal/certificates/".length)} />;
   else if (path.startsWith("/portal/history")) page = <History />;

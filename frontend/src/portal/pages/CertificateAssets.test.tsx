@@ -67,6 +67,7 @@ vi.mock("../../state/systemSettings", () => ({
 vi.mock("../../api/portal", () => ({
   myCertificateVpnCredential: vi.fn(() => Promise.resolve({ credential: { exists: false } })),
   myCertificateInitialPassword: mocks.myCertificateInitialPassword,
+  myCertificateRequestDetail: vi.fn(() => Promise.resolve({ audits: [], operations: [] })),
   deleteMyCertificateAsset: vi.fn(),
   myCertificateOperation: mocks.myCertificateOperation,
   renewMyCertificateAsset: mocks.renewMyCertificateAsset,
@@ -535,4 +536,66 @@ describe("CertificateAssets page", () => {
     );
     expect(screen.getByRole("button", { name: "查看一次性凭据" })).toBeInTheDocument();
     expect(screen.getByText("有一次性 VPN 凭据尚未保存")).toBeInTheDocument();
+  });
+
+  it("opens the merged requests dialog from the certificate list header", () => {
+    mocks.certificates = [{ ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" }];
+    mocks.requests = [
+      {
+        id: "r-5",
+        certificateId: "c-1",
+        kind: "new_certificate",
+        certificateName: "工作电脑",
+        platform: "Windows",
+        reason: "",
+        status: "approved",
+        displayState: "completed",
+        createdAt: "2026-12-25T08:45:00Z",
+        validityDays: 365,
+        fixedIp: "",
+        vpnCredentialMode: "auto",
+        credentialDeliveryReady: true,
+      },
+    ];
+    render(
+      <RouterProvider>
+        <CertificateAssets id="" />
+      </RouterProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "我的申请" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("我的申请")).toBeInTheDocument();
+    expect(within(dialog).getByText("新增证书 · 工作电脑")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "查看处理记录" })).toBeInTheDocument();
+  });
+
+  it("opens the filtered requests dialog from the certificate detail progress button", async () => {
+    mocks.certificates = [{ ...base, id: "c-1", certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" }];
+    mocks.requests = [
+      {
+        id: "r-6",
+        certificateId: "c-1",
+        kind: "reissue",
+        certificateName: "工作电脑",
+        platform: "Windows",
+        reason: "",
+        status: "approved",
+        displayState: "completed",
+        createdAt: "2026-12-25T08:45:00Z",
+        validityDays: 365,
+        fixedIp: "",
+        vpnCredentialMode: "auto",
+        credentialDeliveryReady: true,
+      },
+    ];
+    render(
+      <RouterProvider>
+        <CertificateAssets id="c-1" />
+      </RouterProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "查看申请进度" }));
+    // 单条相关申请：弹窗直接进入处理记录视图。
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => expect(within(dialog).getByText("申请信息")).toBeInTheDocument());
+    expect(within(dialog).getByText("申请处理记录")).toBeInTheDocument();
   });});
