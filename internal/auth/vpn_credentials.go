@@ -184,7 +184,8 @@ func (s *Service) VerifyVpnAuth(ctx context.Context, username, password, commonN
 		return VpnAuthResult{CertificateID: cred.CertificateID.String(), Username: cred.Username, Rejected: true, Reason: "credential_locked"}, nil
 	}
 	if !s.VerifyPassword(cred.PasswordHash, password) {
-		_ = s.Store.RecordVpnAuthFailure(ctx, cred.CertificateID, s.Config.VpnAuthFailLimit, s.Config.VpnAuthLock)
+		settings := s.Store.SystemSettingsValue()
+		_ = s.Store.RecordVpnAuthFailure(ctx, cred.CertificateID, settings.VpnAuthFailLimit, settings.VpnAuthLock())
 		return VpnAuthResult{CertificateID: cred.CertificateID.String(), Username: cred.Username, Rejected: true, Reason: "password_mismatch"}, nil
 	}
 	if err := s.Store.RecordVpnAuthSuccess(ctx, cred.CertificateID); err != nil {

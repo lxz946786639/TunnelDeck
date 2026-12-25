@@ -66,6 +66,8 @@ type SettingsFormState = {
   session_absolute_minutes: string;
   login_limit: string;
   login_lock_minutes: string;
+  vpn_auth_fail_limit: string;
+  vpn_auth_lock_minutes: string;
   audit_retention_days: string;
   connection_retention_days: string;
   backup_retention_days: string;
@@ -88,6 +90,8 @@ function formFrom(s: ApiSystemSettings): SettingsFormState {
     session_absolute_minutes: int(s.session_absolute_minutes),
     login_limit: int(s.login_limit),
     login_lock_minutes: int(s.login_lock_minutes),
+    vpn_auth_fail_limit: int(s.vpn_auth_fail_limit),
+    vpn_auth_lock_minutes: int(s.vpn_auth_lock_minutes),
     audit_retention_days: int(s.audit_retention_days),
     connection_retention_days: int(s.connection_retention_days),
     backup_retention_days: int(s.backup_retention_days),
@@ -109,6 +113,8 @@ function editableKey(s: ApiSystemSettings): string {
     session_absolute_minutes: s.session_absolute_minutes,
     login_limit: s.login_limit,
     login_lock_minutes: s.login_lock_minutes,
+    vpn_auth_fail_limit: s.vpn_auth_fail_limit,
+    vpn_auth_lock_minutes: s.vpn_auth_lock_minutes,
     audit_retention_days: s.audit_retention_days,
     connection_retention_days: s.connection_retention_days,
     backup_retention_days: s.backup_retention_days,
@@ -131,6 +137,8 @@ function formToSettings(form: SettingsFormState): ApiSystemSettings {
     session_absolute_minutes: Number(form.session_absolute_minutes),
     login_limit: Number(form.login_limit),
     login_lock_minutes: Number(form.login_lock_minutes),
+    vpn_auth_fail_limit: Number(form.vpn_auth_fail_limit),
+    vpn_auth_lock_minutes: Number(form.vpn_auth_lock_minutes),
     audit_retention_days: Number(form.audit_retention_days),
     connection_retention_days: Number(form.connection_retention_days),
     backup_retention_days: Number(form.backup_retention_days),
@@ -155,6 +163,8 @@ function validateForm(form: SettingsFormState): string {
     ["session_absolute_minutes", 1, 14400, "会话绝对时长"],
     ["login_limit", 1, 100, "登录锁定阈值"],
     ["login_lock_minutes", 1, 1440, "登录锁定时长"],
+    ["vpn_auth_fail_limit", 1, 100, "VPN 认证锁定阈值"],
+    ["vpn_auth_lock_minutes", 1, 1440, "VPN 认证锁定时长"],
   ] as const) {
     const err = intField(num(form[key]), min, max, label);
     if (err) return err;
@@ -289,6 +299,12 @@ function Policies() {
               </Field>
               <Field label="登录锁定时长（分钟）" hint="1–1440">
                 <Input inputMode="numeric" value={form.login_lock_minutes} onChange={(e) => set({ login_lock_minutes: e.target.value })} />
+              </Field>
+              <Field label="VPN 认证锁定阈值（次）" hint="1–100；VPN 连接密码连续输错达到该次数即锁定">
+                <Input inputMode="numeric" value={form.vpn_auth_fail_limit} onChange={(e) => set({ vpn_auth_fail_limit: e.target.value })} />
+              </Field>
+              <Field label="VPN 认证锁定时长（分钟）" hint="1–1440；到期自动解锁">
+                <Input inputMode="numeric" value={form.vpn_auth_lock_minutes} onChange={(e) => set({ vpn_auth_lock_minutes: e.target.value })} />
               </Field>
             </div>
           </Card>

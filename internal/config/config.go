@@ -44,11 +44,10 @@ type Config struct {
 	CSRFSecret string
 	// OpenVPN second-factor (auth-user-pass-verify) settings. The shared
 	// secret authenticates the restricted internal auth endpoint used by the
-	// OpenVPN verification script.
+	// OpenVPN verification script. Lockout thresholds are managed in the
+	// global policy settings (系统管理 → 全局策略), not here.
 	VpnCredentialSecret string
 	VpnAuthSharedSecret string
-	VpnAuthFailLimit    int
-	VpnAuthLock         time.Duration
 	// ServerConfPath points at the OpenVPN server.conf template used by the
 	// agent to render approved structured changes. The API uses its separate
 	// ServerConfDefaultsPath for reading recommended defaults and its own
@@ -145,8 +144,6 @@ func load() Config {
 		CSRFSecret:             csrfSecret(),
 		VpnCredentialSecret:    os.Getenv("TUNNELDECK_VPN_CREDENTIAL_SECRET"),
 		VpnAuthSharedSecret:    os.Getenv("TUNNELDECK_VPN_AUTH_SHARED_SECRET"),
-		VpnAuthFailLimit:       envInt("TUNNELDECK_VPN_AUTH_FAIL_LIMIT", 5),
-		VpnAuthLock:            envDuration("TUNNELDECK_VPN_AUTH_LOCK", 15*time.Minute),
 		ServerConfPath:         env("TUNNELDECK_SERVER_CONF_PATH", ""),
 		ServerConfDefaultsPath: env("TUNNELDECK_SERVER_CONF_DEFAULTS_PATH", ""),
 		ClientProfileProtocol:  env("TUNNELDECK_CLIENT_PROFILE_PROTOCOL", ""),
