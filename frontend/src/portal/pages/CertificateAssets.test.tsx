@@ -171,7 +171,8 @@ describe("CertificateAssets page", () => {
     );
     expect(screen.getByRole("button", { name: "申请重签" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "删除证书" })).toBeInTheDocument();
-    expect(screen.getByText("已吊销 · 请重新申请")).toBeInTheDocument();
+    expect(screen.getByText("已吊销")).toBeInTheDocument();
+    expect(screen.getByText("请重新申请")).toBeInTheDocument();
     // Credential reads, download and rename are closed for revoked certificates:
     // they only return through the reissue flow.
     expect(screen.queryByRole("button", { name: "下载配置" })).not.toBeInTheDocument();
@@ -212,7 +213,8 @@ describe("CertificateAssets page", () => {
       </RouterProvider>,
     );
     expect(screen.getByRole("button", { name: "申请重签" })).toBeInTheDocument();
-    expect(screen.getByText("已停用 · 请重新申请")).toBeInTheDocument();
+    expect(screen.getByText("已停用")).toBeInTheDocument();
+    expect(screen.getByText("请重新申请")).toBeInTheDocument();
   });
 
   it("offers reissue and delete for failed normal certificates", () => {
@@ -224,7 +226,8 @@ describe("CertificateAssets page", () => {
         <CertificateAssets id="" />
       </RouterProvider>,
     );
-    expect(screen.getByText("签发失败，可申请重签或删除")).toBeInTheDocument();
+    expect(screen.getByText("签发失败")).toBeInTheDocument();
+    expect(screen.getByText("可申请重签或删除")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "申请重签" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "删除证书" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "下载配置" })).not.toBeInTheDocument();
@@ -240,7 +243,8 @@ describe("CertificateAssets page", () => {
         <CertificateAssets id="" />
       </RouterProvider>,
     );
-    expect(screen.getByText("签发失败，可删除后重新申请")).toBeInTheDocument();
+    expect(screen.getByText("签发失败")).toBeInTheDocument();
+    expect(screen.getByText("可删除后重新申请")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "删除证书" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "申请重签" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "下载配置" })).not.toBeInTheDocument();
