@@ -527,4 +527,20 @@ describe("admin temporary certificate settings and immutability", () => {
     const revokedRow = screen.getByText("吊销笔记本").closest("tr") as HTMLTableRowElement;
     expect(within(revokedRow).queryByRole("button", { name: "下载证书" })).not.toBeInTheDocument();
   });
+
+  it("hides the initial-password tag for temporary certificates that can never change the password", () => {
+    mocks.certificates = [
+      { ...baseCert, id: "c-2", name: "临时笔记本", certificateType: "temp", certCN: "zhangsan-temp-ab12cd", vpnCredentialState: "initial" },
+      { ...baseCert, id: "c-3", name: "普通笔记本", certificateType: "normal", certCN: "zhangsan-normal", vpnCredentialState: "initial" },
+    ];
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+    const tempRow = screen.getByText("临时笔记本").closest("tr") as HTMLTableRowElement;
+    expect(within(tempRow).queryByText("初始密码未修改")).not.toBeInTheDocument();
+    const normalRow = screen.getByText("普通笔记本").closest("tr") as HTMLTableRowElement;
+    expect(within(normalRow).getByText("初始密码未修改")).toBeInTheDocument();
+  });
 });
