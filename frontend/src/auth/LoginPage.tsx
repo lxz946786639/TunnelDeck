@@ -1,15 +1,21 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { CircleHelp, LifeBuoy, LockKeyhole, UserRound } from "lucide-react";
 import { Button, Field, Input, PasswordInput } from "../ds/primitives";
 import { Banner } from "../ds/feedback";
-import { Link } from "../lib/router";
+import { Link, useRouter } from "../lib/router";
 import { useSession } from "../state/session";
 import AuthFrame from "./AuthFrame";
 import { CaptchaField, useCaptcha } from "./CaptchaField";
 
 export default function LoginPage() {
   const { login } = useSession();
-  const [name, setName] = useState("");
+  const { path: location } = useRouter();
+  // Set by RegisterPage after a successful sign-up (`#/login?registered=1&u=<name>`):
+  // confirm the registration and pre-fill the account to guide the login.
+  const loginQuery = new URLSearchParams(location.split("?")[1] || "");
+  const registeredNotice = loginQuery.get("registered") === "1";
+  const registeredName = loginQuery.get("u") || "";
+  const [name, setName] = useState(registeredName);
   const [pwd, setPwd] = useState("");
   const [captchaText, setCaptchaText] = useState("");
   const [errors, setErrors] = useState<{ name?: string; pwd?: string; captcha?: string; form?: string }>({});
@@ -20,6 +26,10 @@ export default function LoginPage() {
     setCaptchaText("");
     void captchaState.refresh();
   };
+
+  useEffect(() => {
+    if (registeredNotice) document.getElementById("pwd")?.focus();
+  }, [registeredNotice]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -58,6 +68,11 @@ export default function LoginPage() {
       title="账号登录"
       description="使用 TunnelDeck 本地账号登录"
     >
+      {registeredNotice && (
+        <Banner tone="ok" className="mb-4">
+          注册成功！{registeredName ? `请使用账号「${registeredName}」登录。` : "请使用新账号登录。"}
+        </Banner>
+      )}
       {errors.form && <Banner tone="bad" className="mb-4">{errors.form}</Banner>}
       <form onSubmit={submit} autoComplete="off" noValidate>
         <Field label="用户名" htmlFor="login" error={errors.name}>
