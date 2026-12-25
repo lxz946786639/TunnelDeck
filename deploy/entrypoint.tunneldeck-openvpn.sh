@@ -78,9 +78,12 @@ else
     echo "entrypoint: required server private key is missing" >&2
     exit 1
 fi
-# ???? issued/ ? private/ ??????0711: owner ??????
-# other ?????????
-chmod 0711 "$PKI_DIR/issued" "$PKI_DIR/private" 2>/dev/null || true
+# 0711 traversal policy for the PKI tree: the dropped-privilege OpenVPN user
+# (nobody) must be able to traverse $PKI_DIR to stat/read the public files it
+# needs at runtime - notably crl.pem, which OpenVPN re-stats before every TLS
+# handshake to hot-reload revocations. Traversal is allowed, listing is not;
+# only the owner (root / agent uid 999) can list or write.
+chmod 0711 "$PKI_DIR" "$PKI_DIR/issued" "$PKI_DIR/private" 2>/dev/null || true
 
 # OpenVPN may execute scripts with a restricted environment after dropping
 # privileges. Publish the already-injected shared secret through the private
