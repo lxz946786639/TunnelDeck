@@ -1576,10 +1576,9 @@ export default function CertificateAssets() {
                 title: "续期证书",
                 target: confirmCertAction ? confirmCertAction.asset.name + " · " + (confirmCertAction.asset.certCN ?? "") : "",
                 impact: [
-                  "同一 CN 重新签发，保留当前私钥和 VPN 密码。",
-                  "证书序列号、fingerprint 和到期时间会更新；旧证书不会被吊销。",
-                  "旧证书未过期时，旧配置可继续使用至原到期时间；到期后旧配置将被拒绝，需使用新配置连接。",
-                  "当前连接不会自动断开；续期完成后建议尽快下载新配置并替换客户端，避免旧证书到期时突然断连。",
+                  "仅在证书已过期后可续期；旧证书已被服务器拒绝，旧配置失效。",
+                  "同一 CN 重新签发，保留当前私钥和 VPN 密码；证书序列号、fingerprint 和到期时间会更新。",
+                  "续期成功后需下载新配置并重新导入客户端才能连接。",
                 ],
                 interruption: "不会自动断线；提交任务仅表示已受理，可在任务中心查看进度。",
                 note: (

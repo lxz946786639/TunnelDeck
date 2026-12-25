@@ -31,8 +31,11 @@ const mocks = vi.hoisted(() => ({
   saveTempCertificateSettings: vi.fn(),
   upsertOperation: vi.fn(),
   canRevoke: vi.fn(() => true),
-  canRenew: vi.fn(() => true),
-  canRotate: vi.fn(() => true),
+  // 与 Inventory 真实门禁保持一致：续期仅允许已过期证书；轮换允许
+  // 有效/即将到期/已过期。
+  canRenew: (d: { unissued?: boolean; certStatus?: string }) => !d.unissued && d.certStatus === "expired",
+  canRotate: (d: { unissued?: boolean; certStatus?: string }) =>
+    !d.unissued && ["valid", "expiring", "expired"].includes(d.certStatus ?? ""),
   setCenterOpen: vi.fn(),
 }));
 
@@ -485,5 +488,22 @@ describe("admin temporary certificate settings and immutability", () => {
     expect(screen.queryByRole("button", { name: "轮换" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "续期" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "重新签发" })).not.toBeInTheDocument();
+  });
+
+  it("offers renewal only for expired normal certificates", () => {
+    mocks.certificates = [
+      { ...baseCert, id: "c-2", name: "工作笔记本", certificateType: "normal", certCN: "zhangsan-work", certStatus: "valid" },
+      { ...baseCert, id: "c-3", name: "过期笔记本", certificateType: "normal", certCN: "zhangsan-old", certStatus: "expired" },
+    ];
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+    const validRow = screen.getByText("工作笔记本").closest("tr") as HTMLTableRowElement;
+    expect(within(validRow).queryByRole("button", { name: "续期" })).not.toBeInTheDocument();
+    expect(within(validRow).getByRole("button", { name: "轮换" })).toBeInTheDocument();
+    const expiredRow = screen.getByText("过期笔记本").closest("tr") as HTMLTableRowElement;
+    expect(within(expiredRow).getByRole("button", { name: "续期" })).toBeInTheDocument();
   });
 });
