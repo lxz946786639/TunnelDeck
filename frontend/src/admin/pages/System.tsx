@@ -72,8 +72,6 @@ type SettingsFormState = {
   connection_retention_days: string;
   backup_retention_days: string;
   notification_retention_days: string;
-  rpo_target: string;
-  rto_target: string;
 };
 
 const int = (x: number) => String(x);
@@ -96,8 +94,6 @@ function formFrom(s: ApiSystemSettings): SettingsFormState {
     connection_retention_days: int(s.connection_retention_days),
     backup_retention_days: int(s.backup_retention_days),
     notification_retention_days: int(s.notification_retention_days),
-    rpo_target: s.rpo_target,
-    rto_target: s.rto_target,
   };
 }
 
@@ -119,8 +115,6 @@ function editableKey(s: ApiSystemSettings): string {
     connection_retention_days: s.connection_retention_days,
     backup_retention_days: s.backup_retention_days,
     notification_retention_days: s.notification_retention_days,
-    rpo_target: s.rpo_target,
-    rto_target: s.rto_target,
   });
 }
 
@@ -143,8 +137,6 @@ function formToSettings(form: SettingsFormState): ApiSystemSettings {
     connection_retention_days: Number(form.connection_retention_days),
     backup_retention_days: Number(form.backup_retention_days),
     notification_retention_days: Number(form.notification_retention_days),
-    rpo_target: form.rpo_target.trim(),
-    rto_target: form.rto_target.trim(),
     updated_at: "",
   };
 }
@@ -183,7 +175,6 @@ function validateForm(form: SettingsFormState): string {
       return `${label}必须为 0（禁用）或 1–3650 天`;
   }
   if (parseWarnDays(form.cert_expiry_warn_days).error) return "证书到期提醒：" + parseWarnDays(form.cert_expiry_warn_days).error;
-  if (form.rpo_target.length > 120 || form.rto_target.length > 120) return "RPO / RTO 说明不能超过 120 个字符";
   return "";
 }
 
@@ -332,12 +323,6 @@ function Policies() {
                 hint="逗号分隔，1–3650，去重后自动降序；保存后每轮检测对每个梯度生成告警"
               >
                 <Input value={form.cert_expiry_warn_days} onChange={(e) => set({ cert_expiry_warn_days: e.target.value })} placeholder="30, 14, 7, 1" />
-              </Field>
-              <Field label="RPO 目标说明" hint="仅保存与展示，不驱动执行逻辑">
-                <Input value={form.rpo_target} onChange={(e) => set({ rpo_target: e.target.value })} placeholder="例如：数据丢失不超过 4 小时" />
-              </Field>
-              <Field label="RTO 目标说明" hint="仅保存与展示，不驱动执行逻辑">
-                <Input value={form.rto_target} onChange={(e) => set({ rto_target: e.target.value })} placeholder="例如：服务恢复不超过 1 小时" />
               </Field>
             </div>
           </Card>

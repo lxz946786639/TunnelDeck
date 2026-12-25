@@ -197,7 +197,7 @@ export default function Backups() {
   return (
     <>
       <Banner tone="neutral">
-        保留期与 RPO / RTO 目标在「系统管理 → 全局策略」中配置。仅展示脱敏元数据；下载与恢复均需二次确认并记录审计。
+        备份保留期限在「系统管理 → 全局策略」中配置。仅展示脱敏元数据；下载与恢复均需二次确认并记录审计。
       </Banner>
       {error && (
         <Banner tone="bad" title="备份操作失败" className="mb-4">

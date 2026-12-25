@@ -103,8 +103,6 @@ func (e *BackupRestoreExecutor) create(ctx context.Context, op domain.Operation,
 		CreatedAt:  time.Now().UTC(),
 		Components: components,
 		Notes: map[string]string{
-			"rpo":       "not_defined",
-			"rto":       "not_defined",
 			"retention": "not_defined",
 			"source":    "in-app",
 		},
@@ -172,8 +170,6 @@ func (e *BackupRestoreExecutor) create(ctx context.Context, op domain.Operation,
 
 	recordID, err := e.Store.CreateBackupRecord(ctx, map[string]any{
 		"components": components,
-		"rpo":        "not_defined",
-		"rto":        "not_defined",
 		"retention":  "not_defined",
 		"source":     "in-app",
 	}, "backups/"+id.String()+"/"+backupArchiveFilename, archiveSHA, true, actorID)

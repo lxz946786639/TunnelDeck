@@ -41,8 +41,6 @@ type SystemSettings struct {
 	ConnectionRetentionDays      int        `json:"connection_retention_days"`
 	BackupRetentionDays          int        `json:"backup_retention_days"`
 	NotificationRetentionDays    int        `json:"notification_retention_days"`
-	RPOTarget                    string     `json:"rpo_target"`
-	RTOTarget                    string     `json:"rto_target"`
 	UpdatedBy                    *uuid.UUID `json:"updated_by,omitempty"`
 	UpdatedAt                    time.Time  `json:"updated_at"`
 }
@@ -50,7 +48,6 @@ type SystemSettings struct {
 const (
 	MinSystemPasswordLength = 6
 	MaxSystemPasswordLength = 128
-	MaxSystemTextLength     = 120
 )
 
 // DefaultSystemSettings must stay aligned with migrations/017, 027, 029, 031 and 033.
@@ -76,8 +73,6 @@ func DefaultSystemSettings() SystemSettings {
 		ConnectionRetentionDays:      90,
 		BackupRetentionDays:          30,
 		NotificationRetentionDays:    30,
-		RPOTarget:                    "",
-		RTOTarget:                    "",
 	}
 }
 
@@ -227,16 +222,11 @@ func (s SystemSettings) validate(vpn netip.Prefix) error {
 			return fmt.Errorf("%s必须为 0（禁用）或 1–3650 天", name)
 		}
 	}
-	if len(strings.TrimSpace(s.RPOTarget)) > MaxSystemTextLength || len(strings.TrimSpace(s.RTOTarget)) > MaxSystemTextLength {
-		return fmt.Errorf("RPO/RTO 目标说明不能超过 %d 个字符", MaxSystemTextLength)
-	}
 	return nil
 }
 
 func (s *SystemSettings) normalize() {
 	s.DefaultAccountType = strings.TrimSpace(s.DefaultAccountType)
-	s.RPOTarget = strings.TrimSpace(s.RPOTarget)
-	s.RTOTarget = strings.TrimSpace(s.RTOTarget)
 	if s.TempCertAllowedRoutes == nil {
 		s.TempCertAllowedRoutes = []string{}
 	} else {
@@ -328,14 +318,14 @@ func (s *Store) GetSystemSettings(ctx context.Context) (SystemSettings, error) {
 		       session_absolute_minutes, login_limit, login_lock_minutes,
 		       vpn_auth_fail_limit, vpn_auth_lock_minutes,
 		       audit_retention_days, connection_retention_days, backup_retention_days, notification_retention_days,
-		       rpo_target, rto_target, temp_cert_enabled, temp_cert_allowed_routes, temp_cert_validity_hours, temp_cert_limit_per_user, updated_by, updated_at
+		       temp_cert_enabled, temp_cert_allowed_routes, temp_cert_validity_hours, temp_cert_limit_per_user, updated_by, updated_at
 		FROM system_settings WHERE id = true`).Scan(
 		&value.DefaultAccountType, &value.TempAccountDefaultDays, &value.CertificateAssetLimitPerUser,
 		&value.PasswordMinLength, &warnDays, &value.AccountExpiryWarnDays, &value.SessionIdleMinutes,
 		&value.SessionAbsoluteMinutes, &value.LoginLimit, &value.LoginLockMinutes,
 		&value.VpnAuthFailLimit, &value.VpnAuthLockMinutes,
 		&value.AuditRetentionDays, &value.ConnectionRetentionDays, &value.BackupRetentionDays, &value.NotificationRetentionDays,
-		&value.RPOTarget, &value.RTOTarget, &value.TempCertEnabled, &routesJSON, &value.TempCertValidityHours, &value.TempCertLimitPerUser, &value.UpdatedBy, &value.UpdatedAt,
+		&value.TempCertEnabled, &routesJSON, &value.TempCertValidityHours, &value.TempCertLimitPerUser, &value.UpdatedBy, &value.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		value = DefaultSystemSettings()
@@ -462,20 +452,18 @@ func (s *Store) saveSystemSettings(ctx context.Context, input SystemSettings, ac
 	  connection_retention_days = $14,
 	  backup_retention_days = $15,
 	  notification_retention_days = $16,
-	  rpo_target = $17,
-	  rto_target = $18,
-	  temp_cert_enabled = $19,
-	  temp_cert_allowed_routes = $20,
-	  temp_cert_validity_hours = $21,
-	  temp_cert_limit_per_user = $22,
-	  updated_by = $23,
-	  updated_at = $24
+	  temp_cert_enabled = $17,
+	  temp_cert_allowed_routes = $18,
+	  temp_cert_validity_hours = $19,
+	  temp_cert_limit_per_user = $20,
+	  updated_by = $21,
+	  updated_at = $22
 		WHERE id = true`,
 		input.DefaultAccountType, input.TempAccountDefaultDays, input.CertificateAssetLimitPerUser,
 		input.PasswordMinLength, warnDays, input.AccountExpiryWarnDays, input.SessionIdleMinutes, input.SessionAbsoluteMinutes,
 		input.LoginLimit, input.LoginLockMinutes, input.VpnAuthFailLimit, input.VpnAuthLockMinutes,
-		input.AuditRetentionDays, input.ConnectionRetentionDays, input.BackupRetentionDays, input.NotificationRetentionDays, input.RPOTarget,
-		input.RTOTarget, input.TempCertEnabled, routesJSON, input.TempCertValidityHours, input.TempCertLimitPerUser, updatedBy, input.UpdatedAt)
+		input.AuditRetentionDays, input.ConnectionRetentionDays, input.BackupRetentionDays, input.NotificationRetentionDays,
+		input.TempCertEnabled, routesJSON, input.TempCertValidityHours, input.TempCertLimitPerUser, updatedBy, input.UpdatedAt)
 	if err != nil {
 		return DefaultSystemSettings(), err
 	}
