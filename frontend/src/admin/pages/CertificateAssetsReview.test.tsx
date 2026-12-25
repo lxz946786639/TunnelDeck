@@ -182,6 +182,14 @@ async function openRejectModal() {
   await screen.findByText("拒绝证书申请 · 工作电脑");
 }
 
+async function openApproveModal() {
+  render(<CertificateAssets />);
+  fireEvent.click(screen.getByRole("tab", { name: /签发申请/ }));
+  await screen.findByText("工作电脑");
+  fireEvent.click(await screen.findByRole("button", { name: "审批" }));
+  await screen.findByText("审批证书申请 · 工作电脑");
+}
+
 describe("admin certificate request review modal", () => {
   it("opens the operations recycle bin from the header shortcut", () => {
     window.location.hash = "#/admin/certificates";
@@ -220,6 +228,20 @@ describe("admin certificate request review modal", () => {
     await waitFor(() =>
       expect(mocks.reviewCertificateRequest).toHaveBeenCalledWith("r-1", "reject", { review_note: "申请信息不完整" }),
     );
+  });
+
+  it("shows the applicant reason as read-only in the approve modal", async () => {
+    await openApproveModal();
+    // 申请理由为用户提交内容：以只读文本展示，不存在可编辑输入框
+    expect(screen.getAllByText("办公需要").length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByDisplayValue("办公需要")).not.toBeInTheDocument();
+    expect(screen.getByText("用户提交申请时填写，审批时不可修改")).toBeInTheDocument();
+  });
+
+  it("prefills the approve review note with 同意 and enables approval by default", async () => {
+    await openApproveModal();
+    expect(screen.getByPlaceholderText(/可填写审批备注/)).toHaveValue("同意");
+    expect(screen.getByRole("button", { name: "确认审批" })).toBeEnabled();
   });
 });
 
