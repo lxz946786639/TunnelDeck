@@ -25,8 +25,6 @@ CREATE TABLE IF NOT EXISTS system_settings (
     CHECK (connection_retention_days = 0 OR connection_retention_days BETWEEN 1 AND 3650),
   backup_retention_days INTEGER NOT NULL DEFAULT 30
     CHECK (backup_retention_days = 0 OR backup_retention_days BETWEEN 1 AND 3650),
-  rpo_target TEXT NOT NULL DEFAULT '',
-  rto_target TEXT NOT NULL DEFAULT '',
   updated_by UUID REFERENCES users(id),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (jsonb_typeof(cert_expiry_warn_days) = 'array'),

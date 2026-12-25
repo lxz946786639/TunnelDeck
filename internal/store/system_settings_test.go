@@ -87,8 +87,6 @@ func TestSystemSettingsValidateRanges(t *testing.T) {
 		{"connection retention high", func(s *SystemSettings) { s.ConnectionRetentionDays = 3651 }},
 		{"backup retention high", func(s *SystemSettings) { s.BackupRetentionDays = 3651 }},
 		{"notification retention high", func(s *SystemSettings) { s.NotificationRetentionDays = 3651 }},
-		{"rpo too long", func(s *SystemSettings) { s.RPOTarget = string(make([]byte, MaxSystemTextLength+1)) }},
-		{"rto too long", func(s *SystemSettings) { s.RTOTarget = string(make([]byte, MaxSystemTextLength+1)) }},
 	}
 	for _, tc := range cases {
 		settings := validSettings()
@@ -117,12 +115,7 @@ func TestSystemSettingsValidateAcceptsValid(t *testing.T) {
 func TestSystemSettingsNormalizeWarnDays(t *testing.T) {
 	settings := validSettings()
 	settings.CertExpiryWarnDays = []int{1, 30, 14, 7}
-	settings.RPOTarget = "  4 小时  "
-	settings.RTOTarget = "  1 小时 "
 	settings.normalize()
-	if settings.RPOTarget != "4 小时" || settings.RTOTarget != "1 小时" {
-		t.Fatalf("trim failed: %q %q", settings.RPOTarget, settings.RTOTarget)
-	}
 	want := []int{30, 14, 7, 1}
 	for i := range want {
 		if settings.CertExpiryWarnDays[i] != want[i] {
