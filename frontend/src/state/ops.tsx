@@ -29,6 +29,8 @@ export type Operation = {
   title: string;
   category: string;
   target: string;
+  targetName?: string;
+  summary?: string;
   initiator: string;
   createdAt: string;
   updatedAt: string;
@@ -40,6 +42,18 @@ export type Operation = {
   error_code?: string;
   error_message?: string;
   result?: unknown;
+};
+
+// targetTypeNames maps backend target_type values to Chinese labels so the
+// task list and detail never show raw identifiers like "certificate · <uuid>".
+const targetTypeNames: Record<string, string> = {
+  certificate: "证书",
+  user: "账号",
+  device: "设备",
+  session: "会话",
+  backup: "备份",
+  system: "系统",
+  network: "网络",
 };
 
 export type SubmitSpec = {
@@ -133,16 +147,22 @@ function stepStatus(state: string): StepStatus {
   }
 }
 
-function fromApiOperation(op: ApiOperation): Operation {
+// fromApiOperation maps the API payload to the view model, resolving the
+// Chinese target label and passing through the server-computed description.
+export function fromApiOperation(op: ApiOperation): Operation {
   const labels = operationLabels[op.type] || { title: op.type, category: op.target_type || "任务" };
-  const target = op.target_id ? `${op.target_type} · ${op.target_id}` : op.target_type;
+  const targetType = targetTypeNames[op.target_type] || op.target_type;
+  const targetLabel = op.target_name || op.target_id || "";
+  const target = targetLabel ? `${targetType} · ${targetLabel}` : targetType;
   return {
     id: op.id,
     type: op.type,
     title: labels.title,
     category: labels.category,
     target,
-    initiator: "",
+    targetName: op.target_name,
+    summary: op.summary,
+    initiator: op.actor || "",
     createdAt: op.created_at,
     updatedAt: op.updated_at,
     status: opState(op.state),

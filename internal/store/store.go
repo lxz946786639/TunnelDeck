@@ -513,12 +513,16 @@ func (s *Store) SetCertificateAssetState(ctx context.Context, id uuid.UUID, stat
 func (s *Store) GetOperation(ctx context.Context, id uuid.UUID) (domain.Operation, error) {
 	var o domain.Operation
 	var result []byte
-	if err := s.DB.QueryRowContext(ctx, "SELECT id, type, target_type, target_id, state, request_id, current_step, attempts, COALESCE(error_code,''), COALESCE(error_message,''), result, created_at, updated_at FROM operations WHERE id = $1", id).Scan(&o.ID, &o.Type, &o.TargetType, &o.TargetID, &o.State, &o.RequestID, &o.CurrentStep, &o.Attempts, &o.ErrorCode, &o.ErrorMessage, &result, &o.CreatedAt, &o.UpdatedAt); err != nil {
+	var display operationDisplayScan
+	if err := s.DB.QueryRowContext(ctx, "SELECT operations.id, operations.type, operations.target_type, operations.target_id, operations.state, operations.request_id, operations.current_step, operations.attempts, COALESCE(operations.error_code,''), COALESCE(operations.error_message,''), operations.result, operations.created_at, operations.updated_at"+operationDisplayColumns+" FROM operations"+operationDisplayJoin+" WHERE operations.id = $1", id).Scan(
+		&o.ID, &o.Type, &o.TargetType, &o.TargetID, &o.State, &o.RequestID, &o.CurrentStep, &o.Attempts, &o.ErrorCode, &o.ErrorMessage, &result, &o.CreatedAt, &o.UpdatedAt,
+		&display.Input, &display.Actor, &display.TargetName); err != nil {
 		return domain.Operation{}, err
 	}
 	if len(result) > 0 {
 		_ = json.Unmarshal(result, &o.Result)
 	}
+	applyOperationDisplay(&o, display)
 	o.Steps, _ = s.listOperationSteps(ctx, id)
 	return o, nil
 }
@@ -544,28 +548,35 @@ func (s *Store) CreateOperationWithInput(ctx context.Context, o domain.Operation
 func (s *Store) FindOperationByIdempotencyKey(ctx context.Context, key string) (domain.Operation, error) {
 	var o domain.Operation
 	var result []byte
-	err := s.DB.QueryRowContext(ctx, "SELECT id, type, target_type, target_id, state, request_id, current_step, attempts, COALESCE(error_code,''), COALESCE(error_message,''), result, created_at, updated_at FROM operations WHERE idempotency_key = $1", key).Scan(&o.ID, &o.Type, &o.TargetType, &o.TargetID, &o.State, &o.RequestID, &o.CurrentStep, &o.Attempts, &o.ErrorCode, &o.ErrorMessage, &result, &o.CreatedAt, &o.UpdatedAt)
+	var display operationDisplayScan
+	err := s.DB.QueryRowContext(ctx, "SELECT operations.id, operations.type, operations.target_type, operations.target_id, operations.state, operations.request_id, operations.current_step, operations.attempts, COALESCE(operations.error_code,''), COALESCE(operations.error_message,''), operations.result, operations.created_at, operations.updated_at"+operationDisplayColumns+" FROM operations"+operationDisplayJoin+" WHERE operations.idempotency_key = $1", key).Scan(
+		&o.ID, &o.Type, &o.TargetType, &o.TargetID, &o.State, &o.RequestID, &o.CurrentStep, &o.Attempts, &o.ErrorCode, &o.ErrorMessage, &result, &o.CreatedAt, &o.UpdatedAt,
+		&display.Input, &display.Actor, &display.TargetName)
 	if err != nil {
 		return domain.Operation{}, err
 	}
 	if len(result) > 0 {
 		_ = json.Unmarshal(result, &o.Result)
 	}
+	applyOperationDisplay(&o, display)
 	return o, nil
 }
 
 func (s *Store) FindOperation(ctx context.Context, id uuid.UUID) (domain.Operation, error) {
 	var o domain.Operation
 	var result []byte
-	err := s.DB.QueryRowContext(ctx, `SELECT id,type,target_type,target_id,state,request_id,current_step,attempts,
-  COALESCE(error_code,''),COALESCE(error_message,''),result,created_at,updated_at FROM operations WHERE id=$1`, id).Scan(
-		&o.ID, &o.Type, &o.TargetType, &o.TargetID, &o.State, &o.RequestID, &o.CurrentStep, &o.Attempts, &o.ErrorCode, &o.ErrorMessage, &result, &o.CreatedAt, &o.UpdatedAt)
+	var display operationDisplayScan
+	err := s.DB.QueryRowContext(ctx, `SELECT operations.id,operations.type,operations.target_type,operations.target_id,operations.state,operations.request_id,operations.current_step,operations.attempts,
+  COALESCE(operations.error_code,''),COALESCE(operations.error_message,''),operations.result,operations.created_at,operations.updated_at`+operationDisplayColumns+` FROM operations`+operationDisplayJoin+` WHERE operations.id=$1`, id).Scan(
+		&o.ID, &o.Type, &o.TargetType, &o.TargetID, &o.State, &o.RequestID, &o.CurrentStep, &o.Attempts, &o.ErrorCode, &o.ErrorMessage, &result, &o.CreatedAt, &o.UpdatedAt,
+		&display.Input, &display.Actor, &display.TargetName)
 	if err != nil {
 		return domain.Operation{}, err
 	}
 	if len(result) > 0 {
 		_ = json.Unmarshal(result, &o.Result)
 	}
+	applyOperationDisplay(&o, display)
 	o.Steps, _ = s.listOperationSteps(ctx, id)
 	return o, nil
 }
@@ -633,6 +644,13 @@ type AuditEvent struct {
 	Result     string     `json:"result"`
 	Diff       any        `json:"diff,omitempty"`
 	CreatedAt  time.Time  `json:"created_at"`
+	// ActionLabel is the Chinese label of Action for the admin audit view.
+	ActionLabel string `json:"action_label,omitempty"`
+	// TargetName is the human-readable display name of the target entity.
+	TargetName string `json:"target_name,omitempty"`
+	// OperationID links the event to the operation created under the same
+	// request_id, when one exists.
+	OperationID *uuid.UUID `json:"operation_id,omitempty"`
 }
 
 func (s *Store) ListAuditEvents(ctx context.Context, limit int) ([]AuditEvent, error) {
@@ -640,8 +658,7 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit int) ([]AuditEvent, e
 		limit = 50
 	}
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT e.id, e.actor_id, COALESCE(u.username, ''), e.action, e.target_type, e.target_id,
-		       e.request_id, e.source, e.result, e.diff, e.created_at
+		SELECT `+auditBaseColumns+`
 		FROM audit_events e LEFT JOIN users u ON u.id = e.actor_id
 		ORDER BY e.created_at DESC, e.id DESC LIMIT $1`, limit)
 	if err != nil {
@@ -652,12 +669,15 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit int) ([]AuditEvent, e
 	for rows.Next() {
 		var event AuditEvent
 		var diff []byte
-		if err := rows.Scan(&event.ID, &event.Actor, &event.ActorName, &event.Action, &event.TargetType, &event.TargetID, &event.RequestID, &event.Source, &event.Result, &diff, &event.CreatedAt); err != nil {
+		var display auditDisplayScan
+		if err := rows.Scan(&event.ID, &event.Actor, &event.ActorName, &event.Action, &event.TargetType, &event.TargetID, &event.RequestID, &event.Source, &event.Result, &diff, &event.CreatedAt,
+			&display.TargetName, &display.OperationID); err != nil {
 			return nil, err
 		}
 		if len(diff) > 0 {
 			_ = json.Unmarshal(diff, &event.Diff)
 		}
+		applyAuditDisplay(&event, event.Action, display)
 		result = append(result, event)
 	}
 	return result, rows.Err()
@@ -669,8 +689,7 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit int) ([]AuditEvent, e
 // first. The portal and admin timeline views rely on this.
 func (s *Store) ListCertificateTimelineAuditEvents(ctx context.Context, certificateID uuid.UUID) ([]AuditEvent, error) {
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT e.id, e.actor_id, COALESCE(u.username, ''), e.action, e.target_type, e.target_id,
-		       e.request_id, e.source, e.result, e.diff, e.created_at
+		SELECT `+auditBaseColumns+`
 		FROM audit_events e LEFT JOIN users u ON u.id = e.actor_id
 		WHERE (e.target_type = 'certificate' AND e.target_id = $1)
 		   OR (e.target_type = 'certificate_request' AND e.target_id IN (SELECT id FROM certificate_requests WHERE certificate_id = $1))
@@ -683,12 +702,15 @@ func (s *Store) ListCertificateTimelineAuditEvents(ctx context.Context, certific
 	for rows.Next() {
 		var event AuditEvent
 		var diff []byte
-		if err := rows.Scan(&event.ID, &event.Actor, &event.ActorName, &event.Action, &event.TargetType, &event.TargetID, &event.RequestID, &event.Source, &event.Result, &diff, &event.CreatedAt); err != nil {
+		var display auditDisplayScan
+		if err := rows.Scan(&event.ID, &event.Actor, &event.ActorName, &event.Action, &event.TargetType, &event.TargetID, &event.RequestID, &event.Source, &event.Result, &diff, &event.CreatedAt,
+			&display.TargetName, &display.OperationID); err != nil {
 			return nil, err
 		}
 		if len(diff) > 0 {
 			_ = json.Unmarshal(diff, &event.Diff)
 		}
+		applyAuditDisplay(&event, event.Action, display)
 		result = append(result, event)
 	}
 	return result, rows.Err()
@@ -795,9 +817,9 @@ func (s *Store) ListOperations(ctx context.Context, limit int) ([]domain.Operati
 		limit = 50
 	}
 	rows, err := s.DB.QueryContext(ctx, `
-		SELECT id, type, target_type, target_id, state, request_id, current_step, attempts,
-		       COALESCE(error_code,''), COALESCE(error_message,''), result, created_at, updated_at
-		FROM operations ORDER BY created_at DESC, id DESC LIMIT $1`, limit)
+		SELECT operations.id, operations.type, operations.target_type, operations.target_id, operations.state, operations.request_id, operations.current_step, operations.attempts,
+		       COALESCE(operations.error_code,''), COALESCE(operations.error_message,''), operations.result, operations.created_at, operations.updated_at`+operationDisplayColumns+`
+		FROM operations`+operationDisplayJoin+` ORDER BY operations.created_at DESC, operations.id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -806,12 +828,15 @@ func (s *Store) ListOperations(ctx context.Context, limit int) ([]domain.Operati
 	for rows.Next() {
 		var op domain.Operation
 		var resultBody []byte
-		if err := rows.Scan(&op.ID, &op.Type, &op.TargetType, &op.TargetID, &op.State, &op.RequestID, &op.CurrentStep, &op.Attempts, &op.ErrorCode, &op.ErrorMessage, &resultBody, &op.CreatedAt, &op.UpdatedAt); err != nil {
+		var display operationDisplayScan
+		if err := rows.Scan(&op.ID, &op.Type, &op.TargetType, &op.TargetID, &op.State, &op.RequestID, &op.CurrentStep, &op.Attempts, &op.ErrorCode, &op.ErrorMessage, &resultBody, &op.CreatedAt, &op.UpdatedAt,
+			&display.Input, &display.Actor, &display.TargetName); err != nil {
 			return nil, err
 		}
 		if len(resultBody) > 0 {
 			_ = json.Unmarshal(resultBody, &op.Result)
 		}
+		applyOperationDisplay(&op, display)
 		result = append(result, op)
 	}
 	return result, rows.Err()
