@@ -165,6 +165,45 @@ func (s *Store) ActiveVPNSessionsByCommonName(ctx context.Context, commonName st
 	return s.scanSessions(rows)
 }
 
+// ExpiredCertificateSession is a live session whose certificate's newest
+// version has expired. OpenVPN only validates certificates during the TLS
+// handshake, so an already established tunnel outlives its certificate's
+// not_after; the expiry worker kills these sessions.
+type ExpiredCertificateSession struct {
+	ServerEpoch  string
+	ConnectionID string
+	CommonName   string
+}
+
+// ActiveSessionsOfExpiredCertificates returns open sessions whose certificate
+// common name has its newest version in state 'expired'. Renewing a
+// certificate appends a newer version for the same CN, so sessions of a
+// renewed certificate are never matched by this query.
+func (s *Store) ActiveSessionsOfExpiredCertificates(ctx context.Context) ([]ExpiredCertificateSession, error) {
+	rows, err := s.DB.QueryContext(ctx, `
+		SELECT s.server_epoch, s.connection_id, s.common_name
+		FROM vpn_sessions s
+		JOIN LATERAL (
+			SELECT v.state FROM certificate_versions v
+			WHERE v.common_name = s.common_name
+			ORDER BY v.issued_at DESC, v.id DESC LIMIT 1
+		) latest ON latest.state = 'expired'
+		WHERE s.ended_at IS NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := make([]ExpiredCertificateSession, 0)
+	for rows.Next() {
+		var session ExpiredCertificateSession
+		if err := rows.Scan(&session.ServerEpoch, &session.ConnectionID, &session.CommonName); err != nil {
+			return nil, err
+		}
+		result = append(result, session)
+	}
+	return result, rows.Err()
+}
+
 // HistoryVPNSessions returns ended sessions only. Active (not-yet-ended)
 // sessions are served separately by ActiveVPNSessions, so the two result
 // sets are disjoint and the client can concatenate them without duplication.

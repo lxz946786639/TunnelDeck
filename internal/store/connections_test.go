@@ -199,3 +199,77 @@ func TestSessionCertificateRelinkMigration(t *testing.T) {
 		t.Fatalf("matching session was modified: got %s, want %s", asset.String, assetA)
 	}
 }
+
+// TestActiveSessionsOfExpiredCertificates verifies the expiry worker's match
+// rule: a live session is targeted only when its certificate CN's newest
+// version is expired. A renewed certificate (older expired version plus a
+// newer valid version for the same CN) must never match, and ended sessions
+// are ignored.
+func TestActiveSessionsOfExpiredCertificates(t *testing.T) {
+	s, db := openStoreForTest(t)
+	ctx := context.Background()
+
+	// Case 1: newest version expired + live session -> matched, then dropped
+	// once the session record is ended.
+	assetA, versionA, cnA := seedCertFixture(t, db, "expired-a")
+	if _, err := db.ExecContext(ctx, `
+		UPDATE certificate_versions SET state='expired', not_after=now() - interval '1 hour' WHERE id=$1`, versionA); err != nil {
+		t.Fatalf("expire version: %v", err)
+	}
+	started := time.Now().UTC().Add(-30 * time.Minute)
+	epochA := "expired-a-" + uuid.NewString()[:8]
+	if err := s.UpsertVPNSession(ctx, VPNSession{
+		ID: uuid.New(), CertificateID: &assetA, CertificateVersionID: &versionA,
+		ServerEpoch: epochA, ConnectionID: "41", CommonName: cnA,
+		StartedAt: &started, LastSampledAt: &started, Source: "agent_snapshot", Confidence: "high",
+	}); err != nil {
+		t.Fatalf("upsert session A: %v", err)
+	}
+	matched, err := s.ActiveSessionsOfExpiredCertificates(ctx)
+	if err != nil {
+		t.Fatalf("query expired sessions: %v", err)
+	}
+	if len(matched) != 1 || matched[0].ServerEpoch != epochA || matched[0].ConnectionID != "41" || matched[0].CommonName != cnA {
+		t.Fatalf("expected exactly session A, got %+v", matched)
+	}
+	if err := s.EndVPNSession(ctx, epochA, "41", "certificate_expired"); err != nil {
+		t.Fatalf("end session: %v", err)
+	}
+	matched, err = s.ActiveSessionsOfExpiredCertificates(ctx)
+	if err != nil {
+		t.Fatalf("query after end: %v", err)
+	}
+	for _, m := range matched {
+		if m.ServerEpoch == epochA {
+			t.Fatalf("ended session still matched: %+v", matched)
+		}
+	}
+
+	// Case 2: renewed certificate (older expired version, newest valid) +
+	// live session -> never matched.
+	assetB, versionB, cnB := seedCertFixture(t, db, "renewed-b")
+	oldVersionID := uuid.New()
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO certificate_versions(id, certificate_id, common_name, serial, fingerprint, state, not_after, issued_at, config_ready)
+		VALUES ($1, $2, $3, $4, '', 'expired', now() - interval '2 hours', now() - interval '1 hour', false)`,
+		oldVersionID, assetB, cnB, "SN-OLD-"+assetB.String()[:8]); err != nil {
+		t.Fatalf("seed old version: %v", err)
+	}
+	epochB := "renewed-b-" + uuid.NewString()[:8]
+	if err := s.UpsertVPNSession(ctx, VPNSession{
+		ID: uuid.New(), CertificateID: &assetB, CertificateVersionID: &versionB,
+		ServerEpoch: epochB, ConnectionID: "42", CommonName: cnB,
+		StartedAt: &started, LastSampledAt: &started, Source: "agent_snapshot", Confidence: "high",
+	}); err != nil {
+		t.Fatalf("upsert session B: %v", err)
+	}
+	matched, err = s.ActiveSessionsOfExpiredCertificates(ctx)
+	if err != nil {
+		t.Fatalf("query renewed: %v", err)
+	}
+	for _, m := range matched {
+		if m.ServerEpoch == epochB {
+			t.Fatalf("renewed certificate session must not match: %+v", matched)
+		}
+	}
+}

@@ -17,10 +17,14 @@ import (
 
 // ExpiryWorker applies account validity windows and certificate expiry state.
 // It first repairs database expiry/expiring states and raises the corresponding
-// alerts. For accounts past valid_until it disables the account, revokes every
-// owned certificate through the restricted agent RPC, refreshes the CRL once,
-// and disconnects matching live sessions. CertificateVersion warning thresholds are
-// read from system settings (cert_expiry_warn_days) on every run.
+// alerts. Certificate versions past not_after keep their state, but their live
+// sessions are disconnected: OpenVPN only validates certificates during the
+// TLS handshake, so an established tunnel would otherwise outlive the
+// certificate and keep showing as online. For accounts past valid_until it
+// disables the account, revokes every owned certificate through the restricted
+// agent RPC, refreshes the CRL once, and disconnects matching live sessions.
+// CertificateVersion warning thresholds are read from system settings
+// (cert_expiry_warn_days) on every run.
 type ExpiryWorker struct {
 	Store    *store.Store
 	Agent    agentclient.Client
@@ -51,6 +55,13 @@ func (w *ExpiryWorker) RunOnce(ctx context.Context) error {
 	}
 	if _, err := w.Store.MarkCertificateExpired(ctx); err != nil {
 		return err
+	}
+	// Expired certificates must not keep live tunnels: kill their sessions so
+	// the portal stops showing expired devices as online. Failures here are
+	// logged and retried on the next tick (the collector reconciles vanished
+	// sessions anyway) and must not block alerts or account expiry below.
+	if err := w.disconnectExpiredCertificateSessions(ctx); err != nil {
+		log.Printf("expiry worker: disconnect expired certificate sessions: %v", err)
 	}
 	warnDays := w.Store.SystemSettingsValue().CertExpiryWarnDays
 	if len(warnDays) == 0 {
@@ -104,6 +115,31 @@ func (w *ExpiryWorker) RunOnce(ctx context.Context) error {
 	for _, userID := range accounts {
 		if err := w.expireAccount(ctx, userID); err != nil {
 			return fmt.Errorf("expire account %s: %w", userID, err)
+		}
+	}
+	return nil
+}
+
+// disconnectExpiredCertificateSessions kills live sessions whose certificate's
+// newest version has expired. Per-session failures (agent or management
+// interface unreachable, or a CID the status no longer knows) are logged and
+// retried on the next run; only the initial query failure is returned.
+func (w *ExpiryWorker) disconnectExpiredCertificateSessions(ctx context.Context) error {
+	sessions, err := w.Store.ActiveSessionsOfExpiredCertificates(ctx)
+	if err != nil {
+		return err
+	}
+	for _, session := range sessions {
+		var cid int
+		if _, err := fmt.Sscanf(session.ConnectionID, "%d", &cid); err != nil || cid <= 0 {
+			continue
+		}
+		if _, err := w.Agent.DisconnectSession(ctx, "expiry-session-"+uuid.NewString(), cid); err != nil {
+			log.Printf("expiry worker: disconnect expired certificate session cn=%s cid=%s: %v", session.CommonName, session.ConnectionID, err)
+			continue
+		}
+		if err := w.Store.EndVPNSession(ctx, session.ServerEpoch, session.ConnectionID, "certificate_expired"); err != nil {
+			log.Printf("expiry worker: end expired certificate session cn=%s cid=%s: %v", session.CommonName, session.ConnectionID, err)
 		}
 	}
 	return nil
