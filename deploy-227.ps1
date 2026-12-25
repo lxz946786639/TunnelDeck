@@ -242,7 +242,9 @@ Write-Host $pruneOutput
 Write-Ok 'Backup pruning done'
 
 Write-Step 'Remote extract'
-Invoke-Remote "cd $RemoteDir && tar -xzf $remoteTar && rm -f $remoteTar && echo extract_done" | Out-Null
+# Windows-created tars don't carry the exec bit; restore it for scripts the
+# remote runs directly (deploy-tunneldeck.sh, openvpn hooks).
+Invoke-Remote "cd $RemoteDir && tar -xzf $remoteTar && rm -f $remoteTar && chmod +x deploy/*.sh deploy/hooks/*.sh 2>/dev/null; echo extract_done" | Out-Null
 Write-Ok 'Extracted'
 
 # -- 4. build image --------------------------------------------------------
