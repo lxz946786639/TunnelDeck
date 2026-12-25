@@ -1,1 +1,0 @@
-import{D as e,q as t}from"./format-BLcHLnaq.js";import{K as n,q as r}from"./index-hGB9Qu4f.js";var i=t();function a(){let t=n();return(0,i.jsxs)(i.Fragment,{children:[(0,i.jsx)(e,{title:`客户端与帮助`,desc:`管理员发布的客户端安装包与外部链接、使用教程和常见问题。`}),(0,i.jsx)(r,{certLimit:t.certificate_limit_per_user})]})}export{a as default};

@@ -1,6 +1,6 @@
 import { Link, useRouter } from "../../lib/router";
 import { useSession } from "../../state/session";
-import { Bytes } from "../../ds/status";
+import { Bytes, OnlineBadge } from "../../ds/status";
 
 import { unavailable } from "../portalApi";
 import Contact from "../Contact";
@@ -541,7 +541,7 @@ export default function CertificateAssets({ id }: { id: string }) {
                 ) : stale ? (
                   "未知"
                 ) : (
-                  <Tag tone="ok">在线</Tag>
+                  <OnlineBadge />
                 )}
                 <p className="text-xs text-ink-3">
                   来源 {c.sourceAddr} · VPN {c.vpn}

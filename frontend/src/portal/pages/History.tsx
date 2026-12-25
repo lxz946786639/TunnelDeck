@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Card, CardHeader, PageHeader, Segmented, Select } from "../../ds/primitives";
-import { Bytes, Tag } from "../../ds/status";
+import { Bytes, OnlineBadge, Tag } from "../../ds/status";
 import { EmptyState, ErrorState, LoadingBlock } from "../../ds/feedback";
 import { DataTable } from "../../ds/table";
 import { TZ_LABEL, fmtDate, fmtDateTime, fmtDuration } from "../../lib/format";
@@ -174,7 +174,7 @@ export default function History() {
                       ) : stale ? (
                         "未知"
                       ) : (
-                        <Tag tone="ok">在线</Tag>
+                        <OnlineBadge />
                       ),
                     sortValue: (c) => c.endedAt || c.startedAt,
                   },

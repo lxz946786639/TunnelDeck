@@ -1,6 +1,6 @@
 import { ArrowRight, Wifi, WifiOff } from "lucide-react";
 import { Card, CardHeader, DescList, Mono } from "../../ds/primitives";
-import { Bytes, Freshness, Tag, accountStatusMeta } from "../../ds/status";
+import { Bytes, Freshness, OnlineBadge, Tag, accountStatusMeta } from "../../ds/status";
 import { Banner, EmptyState, ErrorState, LoadingBlock, Skeleton } from "../../ds/feedback";
 import { Link } from "../../lib/router";
 import { TZ_LABEL, daysUntil, fmtDateTime, fmtDuration } from "../../lib/format";
@@ -115,7 +115,7 @@ export default function Overview() {
                 {stale ? (
                   <Tag tone="unk">未知</Tag>
                 ) : live ? (
-                  <Tag tone="ok">在线</Tag>
+                  <OnlineBadge />
                 ) : (
                   <Tag tone="neutral" noIcon>
                     离线
@@ -278,7 +278,7 @@ export default function Overview() {
                   ) : stale ? (
                     <span className="text-ink-3">状态未知</span>
                   ) : (
-                    <Tag tone="ok">在线</Tag>
+                    <OnlineBadge />
                   )}
                   <span className="ml-auto text-ink-2">
                     ↓ <Bytes value={c.bytesIn} /> · ↑ <Bytes value={c.bytesOut} />

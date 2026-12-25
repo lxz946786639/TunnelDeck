@@ -13,7 +13,7 @@ import { Button, Card, CardHeader, DescList, Field, Input, PageHeader, SearchInp
 import { Banner, EmptyState, LoadingBlock } from "../../ds/feedback";
 import { ConfirmDialog, Drawer } from "../../ds/overlay";
 import { DataTable, FilterBar, type Column } from "../../ds/table";
-import { Bytes, Freshness, OpStatusTag, Tag } from "../../ds/status";
+import { Bytes, Freshness, OnlineBadge, OpStatusTag, Tag } from "../../ds/status";
 import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
 import { useRouter, Link } from "../../lib/router";
 import { fmtDateTime, fmtDuration, TZ_LABEL, requestFailureMessage } from "../../lib/format";
@@ -221,7 +221,7 @@ export default function Connections() {
                 "状态未知"
               ) : (
                 <>
-                  <Tag tone="ok" className="mr-1 align-middle">在线</Tag>
+                  <OnlineBadge className="mr-1 align-middle" />
                   {fmtDuration(duration(c))}
                 </>
               )
@@ -531,7 +531,7 @@ export default function Connections() {
                 },
                 {
                   label: "状态 / 结束原因",
-                  value: session.reason || (stale ? "状态未知" : <Tag tone="ok">在线</Tag>),
+                  value: session.reason || (stale ? "状态未知" : <OnlineBadge />),
                 },
                 {
                   label: "累计上传 / 下载",
