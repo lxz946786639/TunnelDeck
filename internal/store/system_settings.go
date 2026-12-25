@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
+
+	"ovpn-admin/internal/domain"
 )
 
 // SystemSettings is the single source of truth for globally editable policy.
@@ -21,6 +24,10 @@ type SystemSettings struct {
 	DefaultAccountType           string     `json:"default_account_type"`
 	TempAccountDefaultDays       int        `json:"temp_account_default_days"`
 	CertificateAssetLimitPerUser int        `json:"certificate_limit_per_user"`
+	TempCertEnabled              bool       `json:"temp_cert_enabled"`
+	TempCertAllowedRoutes        []string   `json:"temp_cert_allowed_routes"`
+	TempCertValidityHours        int        `json:"temp_cert_validity_hours"`
+	TempCertLimitPerUser         int        `json:"temp_cert_limit_per_user"`
 	PasswordMinLength            int        `json:"password_min_length"`
 	CertExpiryWarnDays           []int      `json:"cert_expiry_warn_days"`
 	AccountExpiryWarnDays        int        `json:"account_expiry_warn_days"`
@@ -44,12 +51,16 @@ const (
 	MaxSystemTextLength     = 120
 )
 
-// DefaultSystemSettings must stay aligned with migrations/017, 027 and 029.
+// DefaultSystemSettings must stay aligned with migrations/017, 027, 029 and 031.
 func DefaultSystemSettings() SystemSettings {
 	return SystemSettings{
 		DefaultAccountType:           "long",
 		TempAccountDefaultDays:       7,
 		CertificateAssetLimitPerUser: 3,
+		TempCertEnabled:              true,
+		TempCertAllowedRoutes:        []string{},
+		TempCertValidityHours:        24,
+		TempCertLimitPerUser:         1,
 		PasswordMinLength:            6,
 		CertExpiryWarnDays:           []int{30, 14, 7, 1},
 		AccountExpiryWarnDays:        3,
@@ -88,7 +99,56 @@ func (s SystemSettings) MaxCertificateWarningDays() int {
 	return maxDays
 }
 
-func (s SystemSettings) validate() error {
+// validateTempCertAllowedRoutes enforces that temporary certificate routes are
+// selected from the network-approved routing ranges managed in 网络管理.
+func validateTempCertAllowedRoutes(routes, approved []string) error {
+	if len(routes) == 0 {
+		return nil
+	}
+	approvedPrefixes := make([]netip.Prefix, 0, len(approved))
+	for _, raw := range approved {
+		prefix, err := netip.ParsePrefix(strings.TrimSpace(raw))
+		if err != nil {
+			continue
+		}
+		approvedPrefixes = append(approvedPrefixes, prefix.Masked())
+	}
+	// 与 RoutingPolicy.Normalize 语义一致：批准范围为空表示不限制。
+	if len(approvedPrefixes) == 0 {
+		return nil
+	}
+	for _, raw := range routes {
+		prefix, err := netip.ParsePrefix(strings.TrimSpace(raw))
+		if err != nil || !prefix.Addr().Is4() || prefix.Bits() == 0 {
+			return fmt.Errorf("临时证书开放网段无效: %s", raw)
+		}
+		prefix = prefix.Masked()
+		allowed := false
+		for _, candidate := range approvedPrefixes {
+			if candidate.Contains(prefix.Addr()) && candidate.Bits() <= prefix.Bits() {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return fmt.Errorf("开放网段 %s 不在网络管理的批准路由范围内", prefix)
+		}
+	}
+	return nil
+}
+
+func validateTempCertRoutes(routes []string, vpn netip.Prefix) error {
+	if len(routes) == 0 {
+		return nil
+	}
+	policy := domain.RoutingPolicy{Mode: domain.PolicySplitTunnel, RouteCIDRs: routes}
+	if _, err := policy.Normalize(nil, nil, vpn); err != nil {
+		return fmt.Errorf("临时证书开放网段无效: %w", err)
+	}
+	return nil
+}
+
+func (s SystemSettings) validate(vpn netip.Prefix) error {
 	switch s.DefaultAccountType {
 	case "long", "temp":
 	default:
@@ -99,6 +159,15 @@ func (s SystemSettings) validate() error {
 	}
 	if s.CertificateAssetLimitPerUser < 1 || s.CertificateAssetLimitPerUser > 100 {
 		return errors.New("每用户证书上限必须在 1–100 张之间")
+	}
+	if s.TempCertValidityHours < 1 || s.TempCertValidityHours > 720 {
+		return errors.New("临时证书有效期必须在 1–720 小时之间")
+	}
+	if s.TempCertLimitPerUser < 1 || s.TempCertLimitPerUser > 20 {
+		return errors.New("临时证书每用户上限必须在 1–20 张之间")
+	}
+	if err := validateTempCertRoutes(s.TempCertAllowedRoutes, vpn); err != nil {
+		return err
 	}
 	if s.AccountExpiryWarnDays < 1 || s.AccountExpiryWarnDays > 3650 {
 		return errors.New("账号到期提醒天数必须在 1–3650 天之间")
@@ -154,9 +223,49 @@ func (s *SystemSettings) normalize() {
 	s.DefaultAccountType = strings.TrimSpace(s.DefaultAccountType)
 	s.RPOTarget = strings.TrimSpace(s.RPOTarget)
 	s.RTOTarget = strings.TrimSpace(s.RTOTarget)
+	if s.TempCertAllowedRoutes == nil {
+		s.TempCertAllowedRoutes = []string{}
+	} else {
+		clean := make([]string, 0, len(s.TempCertAllowedRoutes))
+		seen := map[string]struct{}{}
+		for _, raw := range s.TempCertAllowedRoutes {
+			trimmed := strings.TrimSpace(raw)
+			prefix, err := netip.ParsePrefix(trimmed)
+			if err != nil {
+				clean = append(clean, trimmed)
+				continue
+			}
+			key := prefix.Masked().String()
+			if _, ok := seen[key]; ok {
+				continue
+			}
+			seen[key] = struct{}{}
+			clean = append(clean, key)
+		}
+		sort.Strings(clean)
+		s.TempCertAllowedRoutes = clean
+	}
 	sort.Slice(s.CertExpiryWarnDays, func(i, j int) bool {
 		return s.CertExpiryWarnDays[i] > s.CertExpiryWarnDays[j]
 	})
+}
+
+func (s *Store) validateSettingsVPNPrefix(ctx context.Context) (netip.Prefix, error) {
+	if s == nil || s.DB == nil {
+		return netip.Prefix{}, nil
+	}
+	pool, err := s.FindDefaultPool(ctx)
+	if errors.Is(err, errNoPool) {
+		return netip.Prefix{}, nil
+	}
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	prefix, err := netip.ParsePrefix(strings.TrimSpace(pool.CIDR))
+	if err != nil {
+		return netip.Prefix{}, nil
+	}
+	return prefix.Masked(), nil
 }
 
 func (s *Store) SystemSettingsValue() SystemSettings {
@@ -168,6 +277,9 @@ func (s *Store) SystemSettingsValue() SystemSettings {
 		if value.CertExpiryWarnDays != nil {
 			value.CertExpiryWarnDays = append([]int(nil), value.CertExpiryWarnDays...)
 		}
+		if value.TempCertAllowedRoutes != nil {
+			value.TempCertAllowedRoutes = append([]string(nil), value.TempCertAllowedRoutes...)
+		}
 		return value
 	}
 	return DefaultSystemSettings()
@@ -176,6 +288,9 @@ func (s *Store) SystemSettingsValue() SystemSettings {
 func (s *Store) setSystemSettingsCache(value SystemSettings) {
 	copied := value
 	copied.CertExpiryWarnDays = append([]int(nil), value.CertExpiryWarnDays...)
+	if value.TempCertAllowedRoutes != nil {
+		copied.TempCertAllowedRoutes = append([]string(nil), value.TempCertAllowedRoutes...)
+	}
 	if s.systemSettings == nil {
 		s.systemSettings = &atomic.Pointer[SystemSettings]{}
 	}
@@ -192,18 +307,19 @@ func (s *Store) GetSystemSettings(ctx context.Context) (SystemSettings, error) {
 	}
 	var value SystemSettings
 	var warnDays []byte
+	var routesJSON []byte
 	err := s.DB.QueryRowContext(ctx, `
 		SELECT default_account_type, temp_account_default_days, certificate_limit_per_user,
 		       password_min_length, cert_expiry_warn_days, account_expiry_warn_days, session_idle_minutes,
 		       session_absolute_minutes, login_limit, login_lock_minutes,
 		       audit_retention_days, connection_retention_days, backup_retention_days, notification_retention_days,
-		       rpo_target, rto_target, updated_by, updated_at
+		       rpo_target, rto_target, temp_cert_enabled, temp_cert_allowed_routes, temp_cert_validity_hours, temp_cert_limit_per_user, updated_by, updated_at
 		FROM system_settings WHERE id = true`).Scan(
 		&value.DefaultAccountType, &value.TempAccountDefaultDays, &value.CertificateAssetLimitPerUser,
 		&value.PasswordMinLength, &warnDays, &value.AccountExpiryWarnDays, &value.SessionIdleMinutes,
 		&value.SessionAbsoluteMinutes, &value.LoginLimit, &value.LoginLockMinutes,
 		&value.AuditRetentionDays, &value.ConnectionRetentionDays, &value.BackupRetentionDays, &value.NotificationRetentionDays,
-		&value.RPOTarget, &value.RTOTarget, &value.UpdatedBy, &value.UpdatedAt,
+		&value.RPOTarget, &value.RTOTarget, &value.TempCertEnabled, &routesJSON, &value.TempCertValidityHours, &value.TempCertLimitPerUser, &value.UpdatedBy, &value.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		value = DefaultSystemSettings()
@@ -218,12 +334,48 @@ func (s *Store) GetSystemSettings(ctx context.Context) (SystemSettings, error) {
 	} else if err := json.Unmarshal(warnDays, &value.CertExpiryWarnDays); err != nil {
 		return DefaultSystemSettings(), fmt.Errorf("解析证书到期提醒梯度失败: %w", err)
 	}
+	if len(routesJSON) > 0 {
+		if err := json.Unmarshal(routesJSON, &value.TempCertAllowedRoutes); err != nil {
+			return DefaultSystemSettings(), fmt.Errorf("解析临时证书开放网段失败: %w", err)
+		}
+	}
+	vpn, err := s.validateSettingsVPNPrefix(ctx)
+	if err != nil {
+		return DefaultSystemSettings(), err
+	}
 	value.normalize()
-	if err := value.validate(); err != nil {
+	if err := value.validate(vpn); err != nil {
 		return DefaultSystemSettings(), fmt.Errorf("系统策略配置无效: %w", err)
 	}
 	s.setSystemSettingsCache(value)
 	return value, nil
+}
+
+// SaveTempCertificateSettings updates only the temporary certificate settings
+// while preserving the full general settings form.
+func (s *Store) SaveTempCertificateSettings(ctx context.Context, enabled bool, allowedRoutes []string, validityHours, limitPerUser int, actorID *uuid.UUID) (SystemSettings, error) {
+	current, err := s.GetSystemSettings(ctx)
+	if err != nil {
+		return DefaultSystemSettings(), err
+	}
+	current.TempCertEnabled = enabled
+	current.TempCertAllowedRoutes = append([]string(nil), allowedRoutes...)
+	current.TempCertValidityHours = validityHours
+	current.TempCertLimitPerUser = limitPerUser
+	current.normalize()
+	if enabled {
+		if len(current.TempCertAllowedRoutes) == 0 {
+			return DefaultSystemSettings(), errors.New("启用临时证书时至少选择一个开放网段")
+		}
+		defaults, err := s.LatestNetworkDefaults(ctx)
+		if err != nil {
+			return DefaultSystemSettings(), fmt.Errorf("读取网络批准路由范围失败: %w", err)
+		}
+		if err := validateTempCertAllowedRoutes(current.TempCertAllowedRoutes, defaults.AllowedRoutes); err != nil {
+			return DefaultSystemSettings(), err
+		}
+	}
+	return s.saveSystemSettings(ctx, current, actorID, false)
 }
 
 func (s *Store) PrimeSystemSettings(ctx context.Context) error {
@@ -232,13 +384,43 @@ func (s *Store) PrimeSystemSettings(ctx context.Context) error {
 }
 
 func (s *Store) SaveSystemSettings(ctx context.Context, input SystemSettings, actorID *uuid.UUID) (SystemSettings, error) {
+	return s.saveSystemSettings(ctx, input, actorID, true)
+}
+
+func (s *Store) saveSystemSettings(ctx context.Context, input SystemSettings, actorID *uuid.UUID, preserveTempFields bool) (SystemSettings, error) {
+	if s == nil || s.DB == nil {
+		return DefaultSystemSettings(), errors.New("system settings store is unavailable")
+	}
+	if preserveTempFields {
+		var current SystemSettings
+		var routesJSON []byte
+		err := s.DB.QueryRowContext(ctx, `SELECT temp_cert_enabled, temp_cert_allowed_routes, temp_cert_validity_hours, temp_cert_limit_per_user FROM system_settings WHERE id = true`).Scan(
+			&current.TempCertEnabled, &routesJSON, &current.TempCertValidityHours, &current.TempCertLimitPerUser)
+		if err == nil {
+			if len(routesJSON) > 0 {
+				_ = json.Unmarshal(routesJSON, &current.TempCertAllowedRoutes)
+			}
+			input.TempCertEnabled = current.TempCertEnabled
+			input.TempCertAllowedRoutes = current.TempCertAllowedRoutes
+			input.TempCertValidityHours = current.TempCertValidityHours
+			input.TempCertLimitPerUser = current.TempCertLimitPerUser
+		}
+	}
 	input.UpdatedBy = actorID
 	input.UpdatedAt = time.Now().UTC()
 	input.normalize()
-	if err := input.validate(); err != nil {
+	vpn, err := s.validateSettingsVPNPrefix(ctx)
+	if err != nil {
+		return DefaultSystemSettings(), err
+	}
+	if err := input.validate(vpn); err != nil {
 		return DefaultSystemSettings(), err
 	}
 	warnDays, err := json.Marshal(input.CertExpiryWarnDays)
+	if err != nil {
+		return DefaultSystemSettings(), err
+	}
+	routesJSON, err := json.Marshal(input.TempCertAllowedRoutes)
 	if err != nil {
 		return DefaultSystemSettings(), err
 	}
@@ -264,14 +446,18 @@ func (s *Store) SaveSystemSettings(ctx context.Context, input SystemSettings, ac
 		  notification_retention_days = $14,
 		  rpo_target = $15,
 		  rto_target = $16,
-		  updated_by = $17,
-		  updated_at = $18
+		  temp_cert_enabled = $17,
+		  temp_cert_allowed_routes = $18,
+		  temp_cert_validity_hours = $19,
+		  temp_cert_limit_per_user = $20,
+		  updated_by = $21,
+		  updated_at = $22
 		WHERE id = true`,
 		input.DefaultAccountType, input.TempAccountDefaultDays, input.CertificateAssetLimitPerUser,
 		input.PasswordMinLength, warnDays, input.AccountExpiryWarnDays, input.SessionIdleMinutes, input.SessionAbsoluteMinutes,
 		input.LoginLimit, input.LoginLockMinutes, input.AuditRetentionDays,
 		input.ConnectionRetentionDays, input.BackupRetentionDays, input.NotificationRetentionDays, input.RPOTarget,
-		input.RTOTarget, updatedBy, input.UpdatedAt)
+		input.RTOTarget, input.TempCertEnabled, routesJSON, input.TempCertValidityHours, input.TempCertLimitPerUser, updatedBy, input.UpdatedAt)
 	if err != nil {
 		return DefaultSystemSettings(), err
 	}

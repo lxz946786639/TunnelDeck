@@ -53,7 +53,7 @@ func (s *Store) QueueCertificateLifecycleOperation(ctx context.Context, op domai
 	var activeID uuid.UUID
 	err = tx.QueryRowContext(ctx, `SELECT id FROM operations
 		WHERE target_type='certificate' AND target_id=$1
-		  AND type IN ('certificate_issue','certificate_renew','certificate_rotate','certificate_revoke','certificate_delete')
+		  AND type IN ('certificate_issue','certificate_migrate_temp','certificate_renew','certificate_rotate','certificate_revoke','certificate_delete')
 		  AND state IN ('queued','running','retrying')
 		ORDER BY created_at,id LIMIT 1`, certificateID).Scan(&activeID)
 	if err == nil {
@@ -161,6 +161,53 @@ func (s *Store) AppendRenewedCertificate(ctx context.Context, certificateID, pre
 	err = tx.QueryRowContext(ctx, `INSERT INTO certificate_versions(id,certificate_id,common_name,serial,fingerprint,state,not_before,not_after,issued_policy_revision_id,operation_id,config_ready,renewed_from_id,metadata)
   SELECT $1,$2,$3,$4,$5,'valid',COALESCE(not_before,now()),$6,$7,$8,true,id,jsonb_build_object('purpose','renew') FROM certificate_versions WHERE id=$9
   RETURNING id,certificate_id,common_name,serial,fingerprint,state,not_before,not_after,issued_at,renewed_from_id,revoked_at,issued_policy_revision_id,config_ready,operation_id`, uuid.New(), certificateID, cn, serial, fingerprint, notAfter, issuedPolicy, operationID, previousID).Scan(&cert.ID, &cert.CertificateID, &cert.CommonName, &cert.Serial, &cert.Fingerprint, &state, &cert.NotBefore, &cert.NotAfter, &cert.IssuedAt, &cert.RenewedFromID, &cert.RevokedAt, &cert.IssuedPolicyRevisionID, &cert.ConfigReady, &cert.OperationID)
+	if err != nil {
+		return domain.CertificateVersion{}, err
+	}
+	cert.State = domain.CertificateState(state)
+	if _, err := tx.ExecContext(ctx, "UPDATE certificates SET current_cn=$2,state='active',config_ready=true WHERE id=$1", certificateID, cn); err != nil {
+		return domain.CertificateVersion{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return domain.CertificateVersion{}, err
+	}
+	return cert, nil
+}
+
+// AppendRenewedTempCertificate preserves the expired PKI record and appends a
+// new current version with temporary-certificate metadata.
+func (s *Store) AppendRenewedTempCertificate(ctx context.Context, certificateID, previousID, operationID uuid.UUID, cn, serial, fingerprint string, notAfter time.Time, policyID *uuid.UUID, validityHours int) (domain.CertificateVersion, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return domain.CertificateVersion{}, err
+	}
+	defer tx.Rollback()
+	var actualOwner uuid.UUID
+	if err := tx.QueryRowContext(ctx, `SELECT certificate_id FROM certificate_versions v WHERE id=$1 AND common_name=$2 AND state IN ('valid','expiring','expired') AND NOT EXISTS (SELECT 1 FROM certificate_versions newer WHERE newer.certificate_id=v.certificate_id AND (newer.issued_at,newer.id)>(v.issued_at,v.id)) FOR UPDATE`, previousID, cn).Scan(&actualOwner); err != nil {
+		return domain.CertificateVersion{}, err
+	}
+	if actualOwner != certificateID {
+		return domain.CertificateVersion{}, errors.New("renewal source version does not belong to certificate")
+	}
+	var certType string
+	if err := tx.QueryRowContext(ctx, `SELECT certificate_type FROM certificates WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, certificateID).Scan(&certType); err != nil {
+		return domain.CertificateVersion{}, err
+	}
+	if certType != "temp" {
+		return domain.CertificateVersion{}, errors.New("certificate is not a temporary certificate")
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE certificate_versions SET state='superseded',config_ready=false WHERE id=$1", previousID); err != nil {
+		return domain.CertificateVersion{}, err
+	}
+	var issuedPolicy any
+	if policyID != nil {
+		issuedPolicy = *policyID
+	}
+	var cert domain.CertificateVersion
+	var state string
+	err = tx.QueryRowContext(ctx, `INSERT INTO certificate_versions(id,certificate_id,common_name,serial,fingerprint,state,not_before,not_after,issued_policy_revision_id,operation_id,config_ready,renewed_from_id,metadata)
+  SELECT $1,$2,$3,$4,$5,'valid',COALESCE(not_before,now()),$6,$7,$8,true,id,jsonb_build_object('purpose','renew','certificate_type','temp','validity_hours',$10::int) FROM certificate_versions WHERE id=$9
+  RETURNING id,certificate_id,common_name,serial,fingerprint,state,not_before,not_after,issued_at,renewed_from_id,revoked_at,issued_policy_revision_id,config_ready,operation_id`, uuid.New(), certificateID, cn, serial, fingerprint, notAfter, issuedPolicy, operationID, previousID, validityHours).Scan(&cert.ID, &cert.CertificateID, &cert.CommonName, &cert.Serial, &cert.Fingerprint, &state, &cert.NotBefore, &cert.NotAfter, &cert.IssuedAt, &cert.RenewedFromID, &cert.RevokedAt, &cert.IssuedPolicyRevisionID, &cert.ConfigReady, &cert.OperationID)
 	if err != nil {
 		return domain.CertificateVersion{}, err
 	}

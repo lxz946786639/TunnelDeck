@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +18,8 @@ import (
 )
 
 var commonNamePattern = regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
+
+var easyRSARenewConflictPattern = regexp.MustCompile(`(?i)cannot renew this certificate,\s*a conflicting file exists`)
 
 type Adapter struct {
 	Binary string
@@ -48,17 +49,14 @@ func (a Adapter) Rotate(ctx context.Context, oldCN, newCN string, days int) (Res
 }
 
 func (a Adapter) IssueUntil(ctx context.Context, cn string, days int, notAfter time.Time) (Result, error) {
-	days = normalizeDays(days, notAfter)
 	return a.issueWithNotAfter(ctx, cn, days, notAfter)
 }
 
 func (a Adapter) RenewUntil(ctx context.Context, cn string, days int, notAfter time.Time) (Result, error) {
-	days = normalizeDays(days, notAfter)
 	return a.renewWithNotAfter(ctx, cn, days, notAfter)
 }
 
 func (a Adapter) RotateUntil(ctx context.Context, oldCN, newCN string, days int, notAfter time.Time) (Result, error) {
-	days = normalizeDays(days, notAfter)
 	return a.rotateWithNotAfter(ctx, oldCN, newCN, days, notAfter)
 }
 
@@ -116,14 +114,44 @@ func (a Adapter) EnsurePKI(ctx context.Context) error {
 	return a.FixPKIPermissions()
 }
 
+// easyrsaExpiryArgs produces global Easy-RSA validity arguments.
+// Easy-RSA 3.x only applies --days to build/renew subcommands through the
+// EASYRSA_ALIAS_DAYS -> EASYRSA_CERT_EXPIRE mapping, which defaults to 365 days
+// when --days is absent. For exact expiry (hour-based temporary certificates),
+// --enddate is passed directly to OpenSSL and overrides any day count.
+func easyrsaExpiryArgs(days int, notAfter time.Time) []string {
+	if !notAfter.IsZero() {
+		return []string{"--enddate=" + notAfter.UTC().Format("060102150405Z")}
+	}
+	if days > 0 {
+		return []string{"--days=" + strconv.Itoa(days)}
+	}
+	return nil
+}
+
 func (a Adapter) issueWithNotAfter(ctx context.Context, cn string, days int, notAfter time.Time) (Result, error) {
-	// Easy-RSA 3.x parses --days as a global option: it must precede the
-	// subcommand, otherwise the subcommand rejects it as an unknown option.
-	return a.runCert(ctx, []string{"--days=" + strconv.Itoa(days), "build-client-full", cn, "nopass"}, cn, notAfter)
+	args := append(easyrsaExpiryArgs(days, notAfter), "build-client-full", cn, "nopass")
+	return a.runCert(ctx, args, cn, notAfter)
 }
 
 func (a Adapter) renewWithNotAfter(ctx context.Context, cn string, days int, notAfter time.Time) (Result, error) {
-	return a.runCert(ctx, []string{"--days=" + strconv.Itoa(days), "renew", cn}, cn, notAfter)
+	conflictPath := filepath.Join(a.PKIDir, "renewed", "issued", cn+".crt")
+	if _, err := os.Stat(conflictPath); err == nil {
+		if err := a.clearRenewedCertificate(ctx, cn); err != nil {
+			return Result{}, fmt.Errorf("clear previously renewed certificate: %w", err)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return Result{}, fmt.Errorf("inspect renewed certificate: %w", err)
+	}
+	args := append(easyrsaExpiryArgs(days, notAfter), "renew", cn)
+	result, err := a.runCert(ctx, args, cn, notAfter)
+	if err == nil || !easyRSARenewConflictPattern.MatchString(err.Error()) {
+		return result, err
+	}
+	if clearErr := a.clearRenewedCertificate(ctx, cn); clearErr != nil {
+		return result, fmt.Errorf("%w; clear renewed certificate: %v", err, clearErr)
+	}
+	return a.runCert(ctx, args, cn, notAfter)
 }
 
 func (a Adapter) rotateWithNotAfter(ctx context.Context, oldCN, newCN string, days int, notAfter time.Time) (Result, error) {
@@ -157,7 +185,8 @@ func (a Adapter) rotateWithNotAfter(ctx context.Context, oldCN, newCN string, da
 	case found:
 		return Result{}, fmt.Errorf("replacement certificate %s already exists in state %s", newCN, state)
 	default:
-		result, err = a.runCert(ctx, []string{"--days=" + strconv.Itoa(days), "build-client-full", newCN, "nopass"}, newCN, notAfter)
+		args := append(easyrsaExpiryArgs(days, notAfter), "build-client-full", newCN, "nopass")
+		result, err = a.runCert(ctx, args, newCN, notAfter)
 		if err != nil {
 			return result, err
 		}
@@ -169,20 +198,6 @@ func (a Adapter) rotateWithNotAfter(ctx context.Context, oldCN, newCN string, da
 		return result, fmt.Errorf("revoke old certificate failed: %w", err)
 	}
 	return result, nil
-}
-
-func normalizeDays(days int, notAfter time.Time) int {
-	if days > 0 {
-		return days
-	}
-	if notAfter.IsZero() {
-		return 365
-	}
-	remaining := time.Until(notAfter)
-	if remaining <= 0 {
-		return 1
-	}
-	return int(math.Ceil(remaining.Hours() / 24))
 }
 
 func (a Adapter) runCert(ctx context.Context, args []string, cn string, notAfter time.Time) (Result, error) {
@@ -198,8 +213,44 @@ func (a Adapter) runCert(ctx context.Context, args []string, cn string, notAfter
 		return result, nil
 	}
 	result.NotBefore, result.NotAfter = notBefore, actualNotAfter
-	if !notAfter.IsZero() && actualNotAfter.Before(notAfter.Add(-24*time.Hour)) {
+	if !notAfter.IsZero() && actualNotAfter.Before(notAfter.Add(-time.Minute)) {
 		return result, fmt.Errorf("certificate expiry %s is earlier than requested %s", actualNotAfter.Format(time.RFC3339), notAfter.Format(time.RFC3339))
+	}
+	return result, nil
+}
+
+// RevokeAll revokes every Easy-RSA record that still carries the common name:
+// the current issued certificate and any archived copies created by renewals.
+// Normal revoke keeps its existing behavior; temporary-certificate migration
+// uses this method so a legacy CN cannot remain usable through an older cert.
+func (a Adapter) RevokeAll(ctx context.Context, cn string) (Result, error) {
+	if !commonNamePattern.MatchString(cn) {
+		return Result{}, errors.New("invalid common name")
+	}
+	result := Result{CommonName: cn, CompletedAt: time.Now().UTC()}
+	revokedAny := false
+	for _, step := range []struct {
+		command string
+		path    string
+	}{
+		{"revoke", filepath.Join(a.PKIDir, "issued", cn+".crt")},
+		{"revoke-renewed", filepath.Join(a.PKIDir, "renewed", "issued", cn+".crt")},
+		{"revoke-expired", filepath.Join(a.PKIDir, "expired", "issued", cn+".crt")},
+	} {
+		if _, err := os.Stat(step.path); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return result, fmt.Errorf("inspect PKI certificate for %s: %w", cn, err)
+		}
+		revoked, err := a.run(ctx, step.command, cn)
+		if err != nil {
+			return result, fmt.Errorf("revoke %s with %s: %w", cn, step.command, err)
+		}
+		result = revoked
+		revokedAny = true
+	}
+	if !revokedAny {
+		result.CompletedAt = time.Now().UTC()
 	}
 	return result, nil
 }
@@ -255,9 +306,42 @@ func certificateStateInIndex(pkiDir, cn string) (string, bool, error) {
 	return state, state != "", nil
 }
 
+// Easy-RSA 3.x refuses to renew the same CN again while an archived copy from
+// a previous renewal exists in renewed/issued/<CN>.crt. Revoking that archive
+// record clears the collision and keeps CRL consistent across repeat renewals.
+func (a Adapter) clearRenewedCertificate(ctx context.Context, cn string) error {
+	if !commonNamePattern.MatchString(cn) {
+		return errors.New("invalid common name")
+	}
+	if _, err := a.run(ctx, "revoke-renewed", cn); err != nil {
+		return err
+	}
+	if err := a.GenerateCRL(ctx); err != nil {
+		return fmt.Errorf("regenerate CRL: %w", err)
+	}
+	return nil
+}
+
 func (a Adapter) GenerateCRL(ctx context.Context) error {
 	_, err := a.run(ctx, "gen-crl")
 	return err
+}
+
+// parseOpenSSLCertDate accepts RFC3339, the ISO-8601 variant emitted by some
+// OpenSSL 3.x builds ("2026-12-24 14:50:41Z"), and the legacy OpenSSL format
+// ("Dec 24 14:50:41 2026 GMT").
+func parseOpenSSLCertDate(raw string) (time.Time, error) {
+	raw = strings.TrimSpace(raw)
+	for _, layout := range []string{
+		time.RFC3339,
+		"2006-01-02 15:04:05Z07:00",
+		"Jan 2 15:04:05 2006 MST",
+	} {
+		if parsed, err := time.Parse(layout, raw); err == nil {
+			return parsed.UTC(), nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("unsupported openssl certificate date %q", raw)
 }
 
 func readCertValidity(pkiDir, cn string) (time.Time, time.Time, error) {
@@ -265,7 +349,7 @@ func readCertValidity(pkiDir, cn string) (time.Time, time.Time, error) {
 	if _, err := os.Stat(certPath); err != nil {
 		return time.Time{}, time.Time{}, err
 	}
-	out, err := exec.Command("openssl", "x509", "-in", certPath, "-noout", "-startdate", "-enddate", "-dateopt", "iso_8601").Output()
+	out, err := exec.Command("openssl", "x509", "-in", certPath, "-noout", "-startdate", "-enddate").Output()
 	if err != nil {
 		return time.Time{}, time.Time{}, err
 	}
@@ -274,9 +358,9 @@ func readCertValidity(pkiDir, cn string) (time.Time, time.Time, error) {
 		line = strings.TrimSpace(line)
 		switch {
 		case strings.HasPrefix(line, "notBefore="):
-			notBefore, err = time.Parse(time.RFC3339, strings.TrimPrefix(line, "notBefore="))
+			notBefore, err = parseOpenSSLCertDate(strings.TrimPrefix(line, "notBefore="))
 		case strings.HasPrefix(line, "notAfter="):
-			notAfter, err = time.Parse(time.RFC3339, strings.TrimPrefix(line, "notAfter="))
+			notAfter, err = parseOpenSSLCertDate(strings.TrimPrefix(line, "notAfter="))
 		}
 		if err != nil {
 			return time.Time{}, time.Time{}, fmt.Errorf("parse certificate validity: %w", err)

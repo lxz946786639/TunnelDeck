@@ -262,6 +262,10 @@ export const listBackups = () =>
 export const getNetworkDefaults = (signal?: AbortSignal) =>
   apiFetch<{ defaults: ApiNetworkDefaults }>("/network/defaults", { signal });
 export type ApiSystemSettings = {
+  temp_cert_enabled?: boolean;
+  temp_cert_allowed_routes?: string[];
+  temp_cert_validity_hours?: number;
+  temp_cert_limit_per_user?: number;
   default_account_type: "long" | "temp";
   temp_account_default_days: number;
   certificate_limit_per_user: number;
@@ -283,6 +287,20 @@ export type ApiSystemSettings = {
 };
 export const getSystemSettings = () =>
   apiFetch<{ settings: ApiSystemSettings }>("/system/settings");
+export type ApiTempCertificateSettings = {
+  temp_cert_enabled: boolean;
+  temp_cert_allowed_routes: string[];
+  temp_cert_validity_hours: number;
+  temp_cert_limit_per_user: number;
+};
+export const getTempCertificateSettings = () =>
+  apiFetch<{ settings: ApiTempCertificateSettings }>("/system/temp-certificate-settings");
+export const saveTempCertificateSettings = (settings: ApiTempCertificateSettings) =>
+  apiFetch<{ ok: boolean; settings: ApiTempCertificateSettings }>("/system/temp-certificate-settings", {
+    method: "PUT",
+    body: JSON.stringify(settings),
+  });
+
 export const saveSystemSettings = (settings: ApiSystemSettings) =>
   apiFetch<{ ok: boolean; settings: ApiSystemSettings }>("/system/settings", {
     method: "PUT",

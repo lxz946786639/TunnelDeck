@@ -43,6 +43,16 @@ var (
 //
 // CertificateAsset names are free text and are used as-is; only surrounding whitespace
 // is trimmed so the username stays stable and recognizable.
+func buildVpnUsernameForCertificate(certificateType, name, userLogin string) string {
+	if certificateType == "temp" {
+		// Temporary certificate names already contain the owning username and
+		// the "-temp-" marker; use the name as-is so the VPN username matches
+		// the certificate name instead of duplicating the login prefix.
+		return strings.TrimSpace(name)
+	}
+	return buildVpnUsername(name, userLogin)
+}
+
 func buildVpnUsername(name string, userLogin string) string {
 	name = strings.TrimSpace(name)
 	userLogin = strings.TrimSpace(userLogin)
@@ -61,13 +71,13 @@ func (s *Store) VpnUsernameForCertificateAsset(ctx context.Context, certificateI
 	if err != nil {
 		return "", err
 	}
-	base := buildVpnUsername(certificate.Name, "")
-	if certificate.UserID != nil {
+	base := buildVpnUsernameForCertificate(certificate.CertificateType, certificate.Name, "")
+	if certificate.UserID != nil && certificate.CertificateType != "temp" {
 		user, err := s.FindUser(ctx, *certificate.UserID)
 		if err != nil {
 			return "", err
 		}
-		base = buildVpnUsername(certificate.Name, user.Username)
+		base = buildVpnUsernameForCertificate(certificate.CertificateType, certificate.Name, user.Username)
 	}
 
 	var holder uuid.UUID

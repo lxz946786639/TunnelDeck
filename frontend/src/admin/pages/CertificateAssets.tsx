@@ -20,9 +20,9 @@ import {
 import { Banner, EmptyState } from "../../ds/feedback";
 import { Tag } from "../../ds/status";
 import { Cert, expiring, canRenew, canRotate, canRevoke, canDelete, Filter, useInventory, type Account, type Asset } from "../Inventory";
-import { ConfirmDialog, Drawer, Modal } from "../../ds/overlay";
+import { ConfirmDialog, Drawer, Modal, useToast } from "../../ds/overlay";
 import { DataTable, FilterBar } from "../../ds/table";
-import { fmtDateTime, requestFailureMessage } from "../../lib/format";
+import { fmtDateTime, remainingValidity, requestFailureMessage } from "../../lib/format";
 import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
 import { useRouter } from "../../lib/router";
 import IssueWizard, { type IssuePreset } from "../IssueWizard";
@@ -31,6 +31,8 @@ import {
   certificateAction,
   deleteCertificateAsset,
   disableCertificateAsset,
+  getTempCertificateSettings,
+  saveTempCertificateSettings,
   downloadCertificateAssetProfile,
   getCertificateAssetIPAllocation,
   getCertificateAssetRoutingPolicy,
@@ -49,7 +51,7 @@ import type { ApiCertificateRequest, ApiPolicyRevision, ApiVpnCredential } from 
 import { CertificateTimelineCard } from "../../components/CertificateTimeline";
 import { getCertificateAssetTimeline } from "../../api/admin";
 import { useConfig } from "../ConfigStore";
-import { useSystemSettings } from "../../state/systemSettings";
+import { invalidateSystemSettings, useSystemSettings } from "../../state/systemSettings";
 import { PolicyEditor, PolicyFacts, Prechecks } from "../PolicyForm";
 import {
   compareRequestedRoutes,
@@ -66,6 +68,169 @@ import {
 const platforms = ["Windows", "macOS", "Linux", "iOS", "Android"];
 const certificateKind = (p: string) => (["iOS", "Android"].includes(p) ? "移动证书" : "计算机");
 const ownership = (d: Asset) => (d.userId ? "用户证书" : "独立证书");
+const isTempAsset = (d: Asset) => d.certificateType === "temp";
+/** 后台「证书管理」右上角的临时证书配置弹窗。 */
+function TempCertificateSettingsDialog({ open, onClose, onSaved }: { open: boolean; onClose: () => void; onSaved: () => void }) {
+  const toast = useToast();
+  const { defaults, defaultsLoading, defaultsError, refreshDefaults } = useConfig();
+  const allowedRoutes = useMemo(() => Array.from(new Set(defaults?.allowed_routes ?? [])), [defaults]);
+  const [enabled, setEnabled] = useState(true);
+  const [routes, setRoutes] = useState<string[]>([]);
+  const [hours, setHours] = useState(24);
+  const [limit, setLimit] = useState(1);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const routeErrorsList = routeErrors(routes, allowedRoutes);
+  const availableRoutes = allowedRoutes.filter((cidr) => !routes.includes(cidr));
+
+  useEffect(() => {
+    if (!open) return;
+    setErr("");
+    setRoutes([]);
+    setLoading(true);
+    getTempCertificateSettings()
+      .then((res) => {
+        setEnabled(res.settings.temp_cert_enabled);
+        setRoutes(res.settings.temp_cert_allowed_routes || []);
+        setHours(res.settings.temp_cert_validity_hours);
+        setLimit(res.settings.temp_cert_limit_per_user);
+      })
+      .catch((cause) => setErr(requestFailureMessage(cause, "临时证书配置读取失败")))
+      .finally(() => setLoading(false));
+  }, [open]);
+
+  const updateRoute = (index: number, value: string) => {
+    setRoutes((current) => current.map((item, i) => (i === index ? value : item)));
+  };
+
+  const save = async () => {
+    if (enabled && !routes.length) return setErr("启用临时证书时必须配置至少一个开放网段");
+    if (enabled) {
+      const firstError = routeErrorsList.find(Boolean);
+      if (firstError) return setErr(firstError);
+    }
+    if (!Number.isInteger(hours) || hours < 1 || hours > 720) return setErr("有效期须为 1–720 小时");
+    if (!Number.isInteger(limit) || limit < 1 || limit > 20) return setErr("每用户数量上限须为 1–20");
+    setBusy(true);
+    setErr("");
+    try {
+      await saveTempCertificateSettings({
+        temp_cert_enabled: enabled,
+        temp_cert_allowed_routes: normalizeRoutes(routes).sort(),
+        temp_cert_validity_hours: hours,
+        temp_cert_limit_per_user: limit,
+      });
+      invalidateSystemSettings();
+      onSaved();
+      onClose();
+      toast({ tone: "ok", title: "临时证书配置已保存", desc: "配置立即生效，无需重启服务。" });
+    } catch (cause) {
+      setErr(requestFailureMessage(cause, "保存失败"));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="临时证书配置"
+      desc="配置临时证书的开放网段、有效期与每用户同时拥有数量；开放网段可从批准范围选择或手动输入。"
+      width={560}
+      footer={
+        <>
+          <Button onClick={onClose}>取消</Button>
+          <Button variant="primary" loading={busy} disabled={loading} onClick={() => void save()}>
+            保存
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        {err && <Banner tone="warn">{err}</Banner>}
+        <label className="flex items-center gap-2 text-sm text-ink">
+          <Checkbox checked={enabled} onChange={setEnabled} />
+          开放临时证书免审批申请
+        </label>
+        {defaultsError && (
+          <Banner
+            tone="warn"
+            action={
+              <Button size="sm" variant="ghost" onClick={() => void refreshDefaults()}>
+                重试
+              </Button>
+            }
+          >
+            批准路由范围读取失败：{defaultsError}
+          </Banner>
+        )}
+        <Field
+          label="开放网段（IPv4 CIDR，每行一个）"
+          required={enabled}
+          error={enabled ? (routeErrorsList.find(Boolean) ?? null) : null}
+          hint={
+            defaultsLoading
+              ? "批准路由范围读取中…"
+              : allowedRoutes.length
+                ? `可从批准范围选择，也可手动输入；当前批准 ${allowedRoutes.length} 个网段，输入不得超出批准范围`
+                : "服务端尚未配置批准路由，可手动输入合法 CIDR；建议先在网络管理中设置批准路由范围"
+          }
+        >
+          <div className="space-y-2">
+            {routes.map((route, index) => (
+              <div key={index} className="flex items-center gap-2">
+                <Input
+                  value={route}
+                  placeholder="172.16.30.0/24"
+                  invalid={enabled && !!routeErrorsList[index]}
+                  onChange={(e) => updateRoute(index, e.target.value)}
+                />
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<Trash2 size={14} />}
+                  aria-label="删除该行"
+                  onClick={() => setRoutes((current) => current.filter((_, i) => i !== index))}
+                />
+              </div>
+            ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button size="sm" icon={<Plus size={14} />} onClick={() => setRoutes((current) => [...current, ""])}>
+                添加网段
+              </Button>
+              {availableRoutes.length > 0 && (
+                <Select
+                  aria-label="从批准范围选择"
+                  value=""
+                  onChange={(e) => {
+                    if (e.target.value) setRoutes((current) => [...current, e.target.value]);
+                  }}
+                >
+                  <option value="">从批准范围选择…</option>
+                  {availableRoutes.map((cidr) => (
+                    <option key={cidr} value={cidr}>
+                      {cidr}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </div>
+          </div>
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="有效期（小时）" required hint="1–720 小时">
+            <Input type="number" min={1} max={720} value={hours} onChange={(e) => setHours(Number(e.target.value))} />
+          </Field>
+          <Field label="每用户数量上限" required hint="1–20 张，默认 1">
+            <Input type="number" min={1} max={20} value={limit} onChange={(e) => setLimit(Number(e.target.value))} />
+          </Field>
+        </div>
+      </div>
+    </Modal>
+  );
+}
 
 const policyModeLabel = (mode?: string) => (mode === "full_tunnel" ? "全流量" : mode === "split_tunnel" ? "指定网段" : "");
 const policySortKey = (policy?: { mode: string }) => {
@@ -144,12 +309,13 @@ export default function CertificateAssets() {
   const [certOnly, setCertOnly] = useState(false);
   const [detail, show] = useState<Asset>();
   const [policyOpen, setPolicyOpen] = useState<Asset>();
+  const [tempSettingsOpen, setTempSettingsOpen] = useState(false);
   const [policyData, setPolicyData] = useState<{ active?: ApiPolicyRevision; revisions: ApiPolicyRevision[] } | null>(null);
   const [ip, setIp] = useState<{ allocated: boolean; address?: string } | null>(null);
   const [issue, setIssue] = useState<IssuePreset | null>(null);
   const [busy, setBusy] = useState(false);
   const [credential, setCredential] = useState<ApiVpnCredential | null>(null);
-  const [oneTimePassword, setOneTimePassword] = useState<{ username: string; password: string; title: string } | null>(null);
+  const [oneTimePassword, setOneTimePassword] = useState<{ username: string; password: string; title: string; repeatable?: boolean } | null>(null);
   const [credBusy, setCredBusy] = useState(false);
   const [passwordModal, setPasswordModal] = useState(false);
   const [manualMode, setManualMode] = useState(false);
@@ -227,6 +393,7 @@ export default function CertificateAssets() {
   }, [requestParam]);
 
   const openPolicy = async (d: Asset) => {
+    if (isTempAsset(d)) return;
     setPolicyData(null);
     setPolicyOpen(d);
     try {
@@ -240,6 +407,7 @@ export default function CertificateAssets() {
 
   const openDetail = async (d: Asset) => {
     show(d);
+    setError("");
     setPolicyData(null);
     setIp(null);
     // 先清空上一台证书的凭据状态，避免详情加载期间残留显示。
@@ -304,7 +472,13 @@ export default function CertificateAssets() {
     setError("");
     try {
       const result = await revealInitialCertificateAssetVpnPassword(d.id);
-      setOneTimePassword({ username: result.username, password: result.password, title: "初始密码（仅未修改时可查看）" });
+      const temp = isTempAsset(d);
+      setOneTimePassword({
+        username: result.username,
+        password: result.password,
+        title: temp ? "临时证书密码（可随时再次查看）" : "初始密码（仅未修改时可查看）",
+        repeatable: temp,
+      });
     } catch (cause) {
       setError(requestFailureMessage(cause, "初始密码读取失败"));
     } finally {
@@ -486,6 +660,7 @@ export default function CertificateAssets() {
   };
 
   const def = defaultsFrom(defaults, serverRoutes.map((r) => r.cidr));
+  const detailRemaining = detail?.notAfter ? remainingValidity(detail.notAfter) : null;
   const reviewResolved = useMemo(() => {
     if (reviewActiveRevision) {
       return {
@@ -658,9 +833,9 @@ export default function CertificateAssets() {
     for (const r of requests) {
       if (!r.certificate_id || (r.state !== "pending" && r.state !== "rejected")) continue;
       // 证书当前已有可用版本（重签/签发成功后恢复 active）时，历史申请状态不再反映证书现状：
-      // 不显示「已拒绝签发」标签，也不显示重新签发按钮。
+      // 不显示「已拒绝签发」标签，也不显示重新签发按钮；签发失败保持自己的状态。
       const asset = assetById.get(r.certificate_id);
-      if (asset && asset.certStatus !== "rejected" && asset.certStatus !== "unissued" && asset.certStatus !== "disabled") continue;
+      if (asset && !["rejected", "unissued", "disabled", "failed"].includes(asset.certStatus)) continue;
       // rejected 优先：同一证书先有 rejected 申请时，pending 不覆盖（与 reviewStateOf 行为一致）。
       if (map.get(r.certificate_id) !== "rejected") map.set(r.certificate_id, r.state as "pending" | "rejected");
     }
@@ -680,6 +855,9 @@ export default function CertificateAssets() {
             </Button>
             <Button icon={<Trash2 size={15} />} onClick={() => navigate("/admin/ops?tab=trash")}>
               回收站
+            </Button>
+            <Button icon={<Settings2 size={15} />} onClick={() => setTempSettingsOpen(true)}>
+              临时证书配置
             </Button>
             <Button variant="primary" icon={<Plus size={15} />} onClick={() => setIssue({ kind: "standalone" })}>
               新建并签发证书
@@ -728,7 +906,10 @@ export default function CertificateAssets() {
             columns={[
               { key: "name", title: "证书名称", sortValue: (d) => d.name, render: (d) => (
                 <span>
-                  {d.name}
+                  <span className="inline-flex items-center gap-1.5">
+                    {d.name}
+                    <Tag tone={isTempAsset(d) ? "ok" : "neutral"}>{isTempAsset(d) ? "临时" : "普通"}</Tag>
+                  </span>
                   <small className="block text-ink-3">{certificateKind(d.platform)} · {ownership(d)}</small>
                 </span>
               ) },
@@ -747,15 +928,22 @@ export default function CertificateAssets() {
                 key: "expiry",
                 title: "到期时间",
                 sortValue: (d) => d.notAfter || "",
-                render: (d) =>
-                  d.notAfter ? (
-                    <span className={expiring(d) ? "text-warn" : undefined}>
+                render: (d) => {
+                  if (!d.notAfter) return "—";
+                  const remaining = remainingValidity(d.notAfter);
+                  const warning = expiring(d);
+                  const hint = warning
+                    ? remaining && !remaining.expired && remaining.underOneDay
+                      ? remaining.text
+                      : "30 天内到期"
+                    : "";
+                  return (
+                    <span className={warning ? "text-warn" : undefined}>
                       {fmtDateTime(d.notAfter)}
-                      {expiring(d) && <small className="block text-warn">30 天内到期</small>}
+                      {hint && <small className="block text-warn">{hint}</small>}
                     </span>
-                  ) : (
-                    "—"
-                  ),
+                  );
+                },
               },
               {
                 key: "vpn",
@@ -790,7 +978,7 @@ export default function CertificateAssets() {
                 render: (d) => (
                   <div className="flex flex-wrap items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                     {/* 已拒绝签发：管理端主动重新签发，不依赖关联申请状态（历史申请残留时按钮不消失） */}
-                    {reviewStateOf(d) === "rejected" && (
+                    {reviewStateOf(d) === "rejected" && !isTempAsset(d) && (
                       <Button size="sm" variant="primary" icon={<Plus size={13} />} onClick={() => setIssue({ kind: "existing", certificateId: d.id })}>
                         重新签发
                       </Button>
@@ -814,24 +1002,24 @@ export default function CertificateAssets() {
                         下载证书
                       </Button>
                     )}
-                    {d.certStatus !== "revoked" && (
+                    {d.certStatus !== "revoked" && !isTempAsset(d) && (
                       <Button size="sm" icon={<Settings2 size={13} />} onClick={() => void openPolicy(d)}>
                         路由策略
                       </Button>
                     )}
-                    {/* 未签发 / 已吊销 / 签发中：可（重新）签发 */}
-                    {(d.unissued || d.certStatus === "revoked" || d.certStatus === "pending") && (
+                    {/* 未签发 / 已吊销 / 签发中 / 签发失败：可（重新）签发；临时证书不允许重新签发 */}
+                    {!isTempAsset(d) && (d.unissued || d.certStatus === "revoked" || d.certStatus === "pending" || d.certStatus === "failed") && (
                       <Button size="sm" variant="primary" icon={<Plus size={13} />} onClick={() => setIssue({ kind: "existing", certificateId: d.id })}>
                         {d.unissued ? "签发" : "重新签发"}
                       </Button>
                     )}
-                    {/* 可续期 / 可轮换 / 可吊销：按状态门禁平铺 */}
-                    {d.certificateId && canRenew(d) && (
+                    {/* 可续期 / 可轮换 / 可吊销：按状态门禁平铺；临时证书禁改/轮换 */}
+                    {d.certificateId && canRenew(d) && !isTempAsset(d) && (
                       <Button size="sm" icon={<RotateCw size={13} />} disabled={busy} onClick={() => openCertAction(d, "renew")}>
                         续期
                       </Button>
                     )}
-                    {d.certificateId && canRotate(d) && (
+                    {d.certificateId && canRotate(d) && !isTempAsset(d) && (
                       <Button size="sm" icon={<KeyRound size={13} />} disabled={busy} onClick={() => openCertAction(d, "rotate")}>
                         轮换
                       </Button>
@@ -845,8 +1033,8 @@ export default function CertificateAssets() {
                     {d.certificateId && !d.unissued && d.certStatus !== "pending" && d.certStatus !== "revoked" && !canRenew(d) && !canRotate(d) && !canRevoke(d) && (
                       <span className="text-xs text-ink-3">签发中…</span>
                     )}
-                    {/* 证书信息缺失 */}
-                    {!d.certificateId && !d.unissued && d.certStatus !== "revoked" && (
+                    {/* 证书信息缺失：签发失败已由状态标签说明，不再重复提示 */}
+                    {!d.certificateId && !d.unissued && !["revoked", "failed"].includes(d.certStatus) && (
                       <span className="text-xs text-ink-3">证书信息缺失</span>
                     )}
                     <Button size="sm" variant="danger-outline" icon={<Trash2 size={13} />} disabled={busy || !canDelete(d)} title={canDelete(d) ? "删除证书" : "请先吊销或等待证书过期"} onClick={() => setConfirmDelete(d)}>
@@ -924,9 +1112,14 @@ export default function CertificateAssets() {
       )}
       {detail && (
         <Drawer open onClose={() => show(undefined)} title={"证书详情 · " + detail.name} width={620}>
+          {isTempAsset(detail) && (
+            <Banner tone="warn" title="临时证书操作限制" className="mb-4">
+              临时证书不允许修改名称、密码、路由策略、轮换或重签。到期后可在门户续期；管理员可吊销或删除。
+            </Banner>
+          )}
           <DescList
             items={[
-              { label: "证书名称", value: detail.name },
+              { label: "证书名称", value: <span className="inline-flex items-center gap-2">{detail.name} <Tag tone={isTempAsset(detail) ? "ok" : "neutral"}>{isTempAsset(detail) ? "临时" : "普通"}</Tag></span> },
               { label: "平台", value: detail.platform + "（" + certificateKind(detail.platform) + "）" },
               { label: "归属", value: ownerName(detail, users) },
               { label: "证书 CN", value: detail.certCN || "—" },
@@ -938,7 +1131,15 @@ export default function CertificateAssets() {
                   detail.certStatus === "pending" ? <Tag tone="brand" icon={<Hourglass size={13} />}>签发中</Tag> : <Cert d={detail} />
                 ),
               },
-              { label: "到期时间", value: detail.notAfter ? <span className={expiring(detail) ? "text-warn" : undefined}>{fmtDateTime(detail.notAfter, true)}</span> : "—" },
+              {
+                label: "到期时间",
+                value: detail.notAfter ? (
+                  <span className={expiring(detail) ? "text-warn" : undefined}>
+                    {fmtDateTime(detail.notAfter, true)}
+                    {detailRemaining && !detailRemaining.expired && detailRemaining.underOneDay ? `（${detailRemaining.text}）` : ""}
+                  </span>
+                ) : "—",
+              },
               { label: "固定 IP", value: ip ? (ip.allocated ? ip.address ?? "已分配" : "动态分配") : "读取中…" },
               { label: "配置就绪", value: detail.configReady ? "是" : "否" },
               { label: "最近连接", value: detail.lastSeenAt ? fmtDateTime(detail.lastSeenAt, true) : "—" },
@@ -999,36 +1200,49 @@ export default function CertificateAssets() {
                 <div className="space-y-1">
                   <p>用户名：<Mono>{oneTimePassword.username}</Mono></p>
                   <p>密码：<Mono>{oneTimePassword.password}</Mono></p>
-                  <p className="text-xs text-ink-3">请立即保存；自动生成的密码不会再次展示。初始密码在未被修改前可重新查看。</p>
+                  <p className="text-xs text-ink-3">
+                    {oneTimePassword.repeatable
+                      ? "临时证书密码由系统自动生成且不可修改，可随时再次查看。"
+                      : "请立即保存；自动生成的密码不会再次展示。初始密码在未被修改前可重新查看。"}
+                  </p>
                 </div>
               </Banner>
             )}
             {/* 已吊销证书的凭据已禁用：读取/重置/解锁全部关闭，新凭据随重新签发产生。 */}
             {credential?.exists && detail.certStatus !== "revoked" && (
-            <div className="flex flex-wrap gap-2">
-              {credential.password_status === "initial" && (
-                <Button size="sm" loading={credBusy} onClick={() => void revealInitialPassword(detail)}>
-                  查看初始密码
-                </Button>
+            <div className="space-y-2">
+              {isTempAsset(detail) && (
+                <p className="text-xs text-ink-3">临时证书密码由系统自动生成且不可修改，可反复查看。</p>
               )}
-              <Button
-                size="sm"
-                loading={credBusy}
-                onClick={() => { setPasswordModal(true); setManualMode(false); setManualPassword(""); }}
-              >
-                重置密码
-              </Button>
-              {credential.locked && (
-                <Button size="sm" loading={credBusy} onClick={() => void doUnlockVpnCredential(detail)}>
-                  解锁
-                </Button>
-              )}
+              <div className="flex flex-wrap gap-2">
+                {credential.password_status === "initial" && (
+                  <Button size="sm" loading={credBusy} onClick={() => void revealInitialPassword(detail)}>
+                    {isTempAsset(detail) ? "查看密码" : "查看初始密码"}
+                  </Button>
+                )}
+                {!isTempAsset(detail) && (
+                  <>
+                    <Button
+                      size="sm"
+                      loading={credBusy}
+                      onClick={() => { setPasswordModal(true); setManualMode(false); setManualPassword(""); }}
+                    >
+                      重置密码
+                    </Button>
+                    {credential.locked && (
+                      <Button size="sm" loading={credBusy} onClick={() => void doUnlockVpnCredential(detail)}>
+                        解锁
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
             </div>
             )}
           </div>
           <div className="mt-6 flex flex-wrap gap-2 border-t border-line pt-4">
             <CertificateTimelineCard load={(signal) => getCertificateAssetTimeline(detail.id, signal)} label="生命周期时间线" />
-            {reviewStateOf(detail) === "rejected" && (
+            {reviewStateOf(detail) === "rejected" && !isTempAsset(detail) && (
               <Button variant="primary" icon={<Plus size={14} />} onClick={() => setIssue({ kind: "existing", certificateId: detail.id })}>
                 重新签发
               </Button>
@@ -1041,40 +1255,59 @@ export default function CertificateAssets() {
               </>
             ) : (
               <>
-                {detail.certStatus !== "revoked" && (
-                  <Button icon={<Download size={14} />} disabled={!detail.configReady || !detail.vpnUsername || credential?.password_status === "uninitialized"} onClick={() => void doDownload(detail)}>
-                    下载证书
-                  </Button>
-                )}
-                <Button icon={<Settings2 size={14} />} onClick={() => void openPolicy(detail)}>
-                  路由策略
-                </Button>
-                {detail.certificateId && canRenew(detail) && (
-                  <Button icon={<RotateCw size={14} />} disabled={busy} onClick={() => openCertAction(detail, "renew")}>
-                    续期
-                  </Button>
-                )}
-                {detail.certificateId && canRotate(detail) && (
-                  <Button icon={<KeyRound size={14} />} disabled={busy} onClick={() => openCertAction(detail, "rotate")}>
-                    轮换
-                  </Button>
-                )}
-                {detail.certificateId && canRevoke(detail) && (
-                  <Button variant="danger-outline" icon={<ShieldX size={14} />} disabled={busy} onClick={() => setConfirmRevoke(detail)}>
-                    吊销
-                  </Button>
-                )}
-                {detail.certStatus === "revoked" ? (
-                  <Button variant="primary" icon={<Plus size={14} />} onClick={() => setIssue({ kind: "existing", certificateId: detail.id })}>
-                    重新签发
-                  </Button>
-                ) : !detail.unissued ? (
-                  <Button variant="danger-outline" onClick={() => setConfirmDisable(detail)}>
-                    停用证书
-                  </Button>
+                {detail.certStatus === "failed" ? (
+                  <>
+                    {!isTempAsset(detail) && (
+                      <Button variant="primary" icon={<Plus size={14} />} onClick={() => setIssue({ kind: "existing", certificateId: detail.id })}>
+                        重新签发
+                      </Button>
+                    )}
+                  </>
                 ) : (
-                  <Button onClick={() => void doRestore(detail)}>恢复证书</Button>
+                  <>
+                    {detail.certStatus !== "revoked" && (
+                      <Button icon={<Download size={14} />} disabled={!detail.configReady || !detail.vpnUsername || credential?.password_status === "uninitialized"} onClick={() => void doDownload(detail)}>
+                        下载证书
+                      </Button>
+                    )}
+                    {!isTempAsset(detail) && (
+                      <Button icon={<Settings2 size={14} />} onClick={() => void openPolicy(detail)}>
+                        路由策略
+                      </Button>
+                    )}
+                    {detail.certificateId && canRenew(detail) && !isTempAsset(detail) && (
+                      <Button icon={<RotateCw size={14} />} disabled={busy} onClick={() => openCertAction(detail, "renew")}>
+                        续期
+                      </Button>
+                    )}
+                    {detail.certificateId && canRotate(detail) && !isTempAsset(detail) && (
+                      <Button icon={<KeyRound size={14} />} disabled={busy} onClick={() => openCertAction(detail, "rotate")}>
+                        轮换
+                      </Button>
+                    )}
+                    {detail.certificateId && canRevoke(detail) && (
+                      <Button variant="danger-outline" icon={<ShieldX size={14} />} disabled={busy} onClick={() => setConfirmRevoke(detail)}>
+                        吊销
+                      </Button>
+                    )}
+                    {detail.certStatus === "revoked" ? (
+                      !isTempAsset(detail) && (
+                        <Button variant="primary" icon={<Plus size={14} />} onClick={() => setIssue({ kind: "existing", certificateId: detail.id })}>
+                          重新签发
+                        </Button>
+                      )
+                    ) : !detail.unissued ? (
+                      <Button variant="danger-outline" onClick={() => setConfirmDisable(detail)}>
+                        停用证书
+                      </Button>
+                    ) : (
+                      <Button onClick={() => void doRestore(detail)}>恢复证书</Button>
+                    )}
+                  </>
                 )}
+                <Button variant="danger-outline" icon={<Trash2 size={14} />} disabled={busy || !canDelete(detail)} onClick={() => setConfirmDelete(detail)}>
+                  删除证书
+                </Button>
               </>
             )}
           </div>
@@ -1379,6 +1612,11 @@ export default function CertificateAssets() {
         onConfirm={() => confirmDelete && void doDelete(confirmDelete)}
         blocked={confirmDelete && !canDelete(confirmDelete) ? "请等待证书当前证书任务完成" : ""}
         busy={busy}
+      />
+      <TempCertificateSettingsDialog
+        open={tempSettingsOpen}
+        onClose={() => setTempSettingsOpen(false)}
+        onSaved={() => void refresh()}
       />
       <ConfirmDialog
         open={!!confirmDisable}

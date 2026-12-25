@@ -125,7 +125,7 @@ func serveConn(parent context.Context, conn net.Conn, handler Handler) {
 
 func allowed(operation string) bool {
 	switch operation {
-	case "ReadHealth", "ReadStatus", "ReadServiceStatus", "ReadHookEvents", "ReadClientMaterial", "IssueCertificate", "RenewCertificate", "RotateCertificate", "RevokeCertificate", "GenerateAndPublishCRL", "WriteCcd", "ReadCcd", "DisconnectSession", "ApplyServerConfig", "ApplyNetworkConfig", "ReadRecentLogs", "RunPredefinedDiagnostic", "RestartOpenVPN", "ReadHostProbe":
+	case "ReadHealth", "ReadStatus", "ReadServiceStatus", "ReadHookEvents", "ReadClientMaterial", "IssueCertificate", "RenewCertificate", "RotateCertificate", "RevokeCertificate", "RevokeCertificateAll", "GenerateAndPublishCRL", "WriteCcd", "ReadCcd", "DisconnectSession", "ApplyServerConfig", "ApplyNetworkConfig", "ReadRecentLogs", "RunPredefinedDiagnostic", "RestartOpenVPN", "ReadHostProbe":
 		return true
 	default:
 		return false

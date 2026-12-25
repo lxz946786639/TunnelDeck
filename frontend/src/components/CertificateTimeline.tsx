@@ -34,6 +34,7 @@ const auditActionLabels: Record<string, string> = {
   "certificate.vpn_credential_initial_revealed": "初始密码已读取",
   "certificate.vpn_credential_unlocked": "凭据已解锁",
   "certificate.crl_published": "CRL 已发布",
+  "certificate.temp_migration_completed": "临时证书命名迁移完成",
 };
 
 function auditActionLabel(action: string) {
@@ -43,6 +44,7 @@ function auditActionLabel(action: string) {
 /** 签发任务类型中文映射。 */
 const operationLabels: Record<string, string> = {
   certificate_issue: "证书签发任务",
+  certificate_migrate_temp: "临时证书命名迁移",
   certificate_renew: "证书续期任务",
   certificate_rotate: "证书轮换任务",
   certificate_revoke: "证书吊销任务",
@@ -56,6 +58,7 @@ const purposeLabels: Record<string, string> = {
   rotate: "轮换",
   reissue: "重签",
   recovery: "恢复",
+  temp_migration: "命名迁移",
 };
 
 function purposeLabel(purpose?: string) {

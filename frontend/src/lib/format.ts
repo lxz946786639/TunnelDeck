@@ -43,6 +43,31 @@ export function daysUntil(iso: string, now = Date.now()): number {
   return Math.floor((new Date(iso).getTime() - now) / 86400000)
 }
 
+export type RemainingValidity = {
+  expired: boolean
+  /** 距离到期不足一天（包含已过期）。 */
+  underOneDay: boolean
+  /** 面向用户的剩余时间文案，例如“剩余 5 小时”或“剩余 2 天”。 */
+  text: string
+}
+
+/**
+ * 证书剩余有效期文案：不足一天时按小时显示，避免出现“剩余 0 天”。
+ * 不足 1 小时按 1 小时显示，以免用户误以为证书已经到期。
+ */
+export function remainingValidity(iso?: string | null, now = Date.now()): RemainingValidity | null {
+  if (!iso) return null
+  const until = new Date(iso).getTime()
+  if (Number.isNaN(until)) return null
+  const diff = until - now
+  if (diff <= 0) return { expired: true, underOneDay: true, text: '已过期' }
+  if (diff < 86400000) {
+    const hours = Math.max(1, Math.floor(diff / 3600000))
+    return { expired: false, underOneDay: true, text: `剩余 ${hours} 小时` }
+  }
+  return { expired: false, underOneDay: false, text: `剩余 ${Math.floor(diff / 86400000)} 天` }
+}
+
 export function fmtDuration(sec: number): string {
   if (sec < 60) return `${sec} 秒`
   const h = Math.floor(sec / 3600)

@@ -95,26 +95,36 @@ func (s *Store) QueueCertificateIssuance(ctx context.Context, op domain.Operatio
 		if asset.Platform == "" {
 			asset.Platform = "other"
 		}
+		certificateType := asset.CertificateType
+		if certificateType == "" {
+			certificateType = "normal"
+		}
+		if certificateType != "normal" && certificateType != "temp" {
+			return op, errors.New("invalid certificate type")
+		}
 		if owner != nil {
-			var used int
 			var excluded *uuid.UUID
 			if review != nil {
 				excluded = &review.ID
 			}
-			if err := tx.QueryRowContext(ctx, `SELECT
-    (SELECT count(*) FROM certificates WHERE user_id=$1 AND deleted_at IS NULL AND state IN ('pending','active','expiring')) +
-    (SELECT count(*) FROM certificate_requests WHERE user_id=$1 AND kind='new_certificate' AND state='pending' AND ($2::uuid IS NULL OR id<>$2))`, *owner, excluded).Scan(&used); err != nil {
+			used, err := s.countOwnedCertificatesTx(ctx, tx, *owner, certificateType, excluded, nil)
+			if err != nil {
 				return op, err
 			}
-			if used >= s.SystemSettingsValue().CertificateAssetLimitPerUser {
+			settings := s.SystemSettingsValue()
+			limit := settings.CertificateAssetLimitPerUser
+			if certificateType == "temp" {
+				limit = settings.TempCertLimitPerUser
+			}
+			if used >= limit {
 				return op, errors.New("certificate quota exceeded")
 			}
 		}
 		if asset.ID == uuid.Nil {
 			asset.ID = uuid.New()
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO certificates(id,user_id,name,platform,state,note,device_description,config_ready,creation_operation_id)
-    VALUES($1,$2,$3,$4,'pending',$5,$6,false,$7)`, asset.ID, asset.UserID, asset.Name, asset.Platform, asset.Note, asset.DeviceDescription, op.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO certificates(id,user_id,name,platform,certificate_type,state,note,device_description,config_ready,creation_operation_id)
+    VALUES($1,$2,$3,$4,$5,'pending',$6,$7,false,$8)`, asset.ID, asset.UserID, asset.Name, asset.Platform, certificateType, asset.Note, asset.DeviceDescription, op.ID); err != nil {
 			return op, err
 		}
 		op.TargetID = &asset.ID
@@ -142,7 +152,7 @@ func (s *Store) QueueCertificateIssuance(ctx context.Context, op domain.Operatio
 	}
 	if review != nil {
 		if _, err := tx.ExecContext(ctx, `UPDATE certificate_requests SET state='approved',certificate_id=$2,reviewed_by=$3,reviewed_at=now(),
-   certificate_name=$4,platform=$5,reason=$6,validity_days=$7,fixed_ip=$8,policy=$9,coverage_exception_note=$10,review_note=$11 WHERE id=$1`,
+   certificate_name=$4,platform=$5,reason=$6,validity_days=$7,fixed_ip=$8,policy=$9,coverage_exception_note=$10,review_note=$11 WHERE id=$1 AND certificate_type='normal'`,
 			review.ID, op.TargetID, actor, review.CertificateName, review.Platform, review.Reason, review.ValidityDays, review.FixedIP, stringPolicy(review.Policy), review.CoverageExceptionNote, strings.TrimSpace(review.ReviewNote)); err != nil {
 			return op, err
 		}

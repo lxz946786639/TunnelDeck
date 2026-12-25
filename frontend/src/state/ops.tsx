@@ -93,6 +93,7 @@ const operationLabels: Record<string, { title: string; category: string }> = {
   ccd_write: { title: "写入 CCD", category: "网络" },
   certificate_policy_apply: { title: "应用路由策略", category: "网络" },
   certificate_issue: { title: "证书签发", category: "签发" },
+  certificate_migrate_temp: { title: "临时证书命名迁移", category: "证书" },
   certificate_renew: { title: "证书续期", category: "证书" },
   certificate_rotate: { title: "证书轮换", category: "证书" },
   certificate_revoke: { title: "证书吊销", category: "证书" },

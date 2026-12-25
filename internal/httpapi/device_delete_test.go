@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"ovpn-admin/internal/auth"
 	"ovpn-admin/internal/domain"
 	"ovpn-admin/internal/store"
 )
@@ -74,5 +75,82 @@ func TestWriteActiveOperationConflictFromError(t *testing.T) {
 	}
 	if body.Error.Details["operation_type"] != "certificate_delete" {
 		t.Fatalf("details=%v", body.Error.Details)
+	}
+}
+
+func TestOwnedCertificateDeletableAllowsFailedIssuance(t *testing.T) {
+	cases := []struct {
+		name    string
+		state   domain.CertificateAssetState
+		revoked bool
+		status  string
+		want    bool
+	}{
+		{"pending request", domain.CertificateAssetPending, false, "pending", true},
+		{"rejected request", domain.CertificateAssetRejected, false, "rejected", true},
+		{"revoked certificate", domain.CertificateAssetDisabled, true, "revoked", true},
+		{"failed issuance stored as disabled", domain.CertificateAssetDisabled, false, store.CertStatusFailed, true},
+		{"failed issuance stored as failed", domain.CertificateAssetFailed, false, store.CertStatusFailed, true},
+		{"active usable certificate", domain.CertificateAssetActive, false, "valid", false},
+		{"disabled usable certificate", domain.CertificateAssetDisabled, false, "disabled", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ownedCertificateDeletable(domain.CertificateAsset{State: tc.state}, tc.revoked, tc.status)
+			if got != tc.want {
+				t.Fatalf("ownedCertificateDeletable = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReusablePolicyRevision(t *testing.T) {
+	for _, result := range []string{"", "pending", "applied"} {
+		if !reusablePolicyRevision(result) {
+			t.Fatalf("result %q must be reusable", result)
+		}
+	}
+	for _, result := range []string{"failed", "rolled_back", "manual_recovery_required", "not_ready", "superseded"} {
+		if reusablePolicyRevision(result) {
+			t.Fatalf("result %q must not be reused for reissue", result)
+		}
+	}
+}
+
+func TestApprovalTargetBlockedAllowsRecoverableFailures(t *testing.T) {
+	if approvalTargetBlocked(domain.CertificateAssetDisabled, false, false) != true {
+		t.Fatal("plain disabled certificate approval must stay blocked")
+	}
+	if approvalTargetBlocked(domain.CertificateAssetDisabled, false, true) {
+		t.Fatal("failed issuance certificate approval must be allowed")
+	}
+	if approvalTargetBlocked(domain.CertificateAssetDisabled, true, false) {
+		t.Fatal("revoked certificate approval must be allowed")
+	}
+	if approvalTargetBlocked(domain.CertificateAssetFailed, false, true) {
+		t.Fatal("failed asset state approval must be allowed")
+	}
+}
+
+func TestCanReadOperationAllowsCertificateOwner(t *testing.T) {
+	ownerID := uuid.New()
+	otherID := uuid.New()
+	certID := uuid.New()
+	owner := auth.Session{User: domain.User{ID: ownerID, Role: domain.RoleUser}}
+	admin := auth.Session{User: domain.User{ID: uuid.New(), Role: domain.RoleAdmin}}
+	certOp := domain.Operation{TargetType: "certificate", TargetID: &certID}
+	owns := func(userID, id uuid.UUID) bool { return userID == ownerID && id == certID }
+	if !canReadOperation(certOp, owner, func(id uuid.UUID) bool { return owns(ownerID, id) }) {
+		t.Fatal("certificate owner must be able to read their certificate task")
+	}
+	if canReadOperation(certOp, auth.Session{User: domain.User{ID: otherID, Role: domain.RoleUser}}, func(id uuid.UUID) bool { return owns(otherID, id) }) {
+		t.Fatal("unrelated user must not read another user's certificate task")
+	}
+	if !canReadOperation(certOp, admin, nil) {
+		t.Fatal("administrator must be able to read any task")
+	}
+	selfOp := domain.Operation{TargetType: "user", TargetID: &ownerID}
+	if !canReadOperation(selfOp, owner, nil) {
+		t.Fatal("user must still be able to read tasks targeting themselves")
 	}
 }

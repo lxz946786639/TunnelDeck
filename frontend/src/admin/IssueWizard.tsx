@@ -104,16 +104,20 @@ export default function IssueWizard({
     return () => { active = false; };
   }, [kind, certificateId]);
 
-  const lockedPolicy = activePolicy ? {
-    mode: activePolicy.mode as Resolved["mode"],
-    inherited: activePolicy.inherited,
-    routes: activePolicy.route_cidrs ?? [],
-    dns: activePolicy.dns_servers ?? [],
-    dnsInherited: activePolicy.inherited,
-    dhcp: activePolicy.bypass_dhcp,
-    source: (activePolicy.inherited ? "服务端默认" : "管理员设置") as Resolved["source"],
+  // A failed/manual-recovery policy revision must not lock the reissue flow.
+  // Let the administrator configure a fresh policy; the backend reuses the
+  // canonical revision when possible or creates a new one.
+  const reusablePolicy = activePolicy && activePolicy.result !== "failed" && activePolicy.result !== "manual_recovery_required" ? activePolicy : null;
+  const lockedPolicy = reusablePolicy ? {
+    mode: reusablePolicy.mode as Resolved["mode"],
+    inherited: reusablePolicy.inherited,
+    routes: reusablePolicy.route_cidrs ?? [],
+    dns: reusablePolicy.dns_servers ?? [],
+    dnsInherited: reusablePolicy.inherited,
+    dhcp: reusablePolicy.bypass_dhcp,
+    source: (reusablePolicy.inherited ? "服务端默认" : "管理员设置") as Resolved["source"],
   } as Resolved : null;
-  const unhealthyPolicy = activePolicy?.result === "failed" || activePolicy?.result === "manual_recovery_required";
+  const replacingUnhealthyPolicy = !!activePolicy && !reusablePolicy;
   const credentialProblem =
     !Number.isInteger(validityDays) || validityDays < 1 || validityDays > 3650
       ? "证书有效期需为 1–3650 天"
@@ -153,7 +157,7 @@ export default function IssueWizard({
     allowedRoutes: defaults?.allowed_routes ?? [],
     allowedDns: defaults?.allowed_dns ?? [],
   });
-  const localBlockers = [...checks.filter((c) => c.tone === "bad"), ...(unhealthyPolicy ? ["当前路由策略版本需人工恢复，不能用于签发"] : [])];
+  const localBlockers = checks.filter((c) => c.tone === "bad");
   const policyBody = {
     mode: resolved?.mode ?? "full_tunnel",
     route_cidrs: resolved?.mode === "full_tunnel" ? [] : normalize(resolved?.routes ?? []),
@@ -172,8 +176,8 @@ export default function IssueWizard({
         certificate_id: kind === "existing" && existing ? existing.id : null,
         name: certificateName,
         platform,
-        policy: activePolicy ? undefined : policyBody,
-        policy_revision_id: activePolicy?.id,
+        policy: reusablePolicy ? undefined : policyBody,
+        policy_revision_id: reusablePolicy?.id,
         fixed_ip: fixedIp,
         validity_days: validityDays,
         vpn_credential_mode: vpnMode,
@@ -202,8 +206,8 @@ export default function IssueWizard({
         platform,
         note: memo,
         device_description: deviceDescription,
-        policy: activePolicy ? undefined : policyBody,
-        policy_revision_id: activePolicy?.id,
+        policy: reusablePolicy ? undefined : policyBody,
+        policy_revision_id: reusablePolicy?.id,
         fixed_ip: fixedIp,
         purpose: rotation ? "rotate" : "issue",
         validity_days: validityDays,
@@ -389,18 +393,22 @@ export default function IssueWizard({
         )}
         {step === 1 && (
           <div className="space-y-4">
-            {activePolicy ? (
+            {reusablePolicy ? (
               <>
                 <Banner tone="neutral">
-                  已有证书复用当前路由策略版本 v{activePolicy.version}，不再单独配置流量转发与 DNS。
-                  {activePolicy.result === "pending" ? " 已冻结，待证书签发后生效。" : ""}
+                  已有证书复用当前路由策略版本 v{reusablePolicy.version}，不再单独配置流量转发与 DNS。
+                  {reusablePolicy.result === "pending" ? " 已冻结，待证书签发后生效。" : ""}
                   需要调整时请先通过“路由策略”抽屉修改。
                 </Banner>
                 <PolicyFacts resolved={resolved!} />
-                {unhealthyPolicy && <Banner tone="bad">当前策略版本需人工恢复，不能用于签发。</Banner>}
               </>
             ) : (
               <>
+                {replacingUnhealthyPolicy && (
+                  <Banner tone="warn">
+                    上次签发使用的策略版本异常，已解除复用。请确认本页路由策略后重新提交，成功后会自动生成可应用版本。
+                  </Banner>
+                )}
                 <PolicyEditor draft={draft} onChange={setDraft} defaults={def} />
                 <Prechecks checks={checks} />
               </>

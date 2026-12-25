@@ -41,6 +41,10 @@ func (s *Server) certificateVpnCredentialAction(w http.ResponseWriter, r *http.R
 		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
 		return
 	}
+	if certificate.CertificateType == "temp" {
+		rejectImmutableTempCertificate(w, r)
+		return
+	}
 	session, ok := sessionFromContext(r.Context())
 	if !ok {
 		writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
@@ -88,7 +92,23 @@ func (s *Server) myCertificateVpnCredential(w http.ResponseWriter, r *http.Reque
 			writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
 			return
 		}
+		if certificate.CertificateType == "temp" {
+			rejectImmutableTempCertificate(w, r)
+			return
+		}
 		s.userChangeVpnPassword(w, r, certificate, session.User.ID)
+		return
+	}
+	if len(parts) >= 3 && parts[2] == "initial-password" {
+		if r.Method != http.MethodGet {
+			writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+			return
+		}
+		if certificate.CertificateType != "temp" {
+			writeError(w, r, http.StatusConflict, "TEMP_CERTIFICATE_ONLY", "仅临时证书支持多次查看初始密码", nil)
+			return
+		}
+		s.revealTempCertificateCredential(w, r, certificate, session.User.ID, "api")
 		return
 	}
 	if r.Method != http.MethodGet || len(parts) != 2 {
@@ -144,12 +164,13 @@ func (s *Server) vpnCredentialRevealInitial(w http.ResponseWriter, r *http.Reque
 		writeError(w, r, http.StatusInternalServerError, "INITIAL_PASSWORD_DECRYPT_FAILED", "初始密码读取失败", nil)
 		return
 	}
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.vpn_credential_initial_revealed", "certificate", &certificateID, requestIDFromContext(r.Context()), "api", "succeeded", nil)
-	username, err := s.Store.VpnUsernameForCertificateAsset(r.Context(), certificateID)
-	if err != nil {
-		writeError(w, r, http.StatusInternalServerError, "VPN_USERNAME_DERIVE_FAILED", "用户名生成失败", nil)
+	credential, err := s.Store.FindVpnCredentialByCertificateAsset(r.Context(), certificateID)
+	if err != nil || credential.Username == "" {
+		writeError(w, r, http.StatusConflict, "INITIAL_PASSWORD_UNAVAILABLE", "初始密码尚未就绪", nil)
 		return
 	}
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.vpn_credential_initial_revealed", "certificate", &certificateID, requestIDFromContext(r.Context()), "api", "succeeded", nil)
+	username := credential.Username
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, map[string]any{
 		"username":        username,
@@ -158,9 +179,51 @@ func (s *Server) vpnCredentialRevealInitial(w http.ResponseWriter, r *http.Reque
 	})
 }
 
+// revealTempCertificateCredential returns the initial password of a temporary
+// certificate without consuming it. Temporary certificate passwords can never
+// be changed, so repeated reads are safe and expected.
+func (s *Server) revealTempCertificateCredential(w http.ResponseWriter, r *http.Request, certificate domain.CertificateAsset, actorID uuid.UUID, source string) {
+	revoked, err := s.latestCertificateRevoked(r.Context(), certificate.ID)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_STATE_CHECK_FAILED", "证书状态读取失败", nil)
+		return
+	}
+	if revoked {
+		writeError(w, r, http.StatusConflict, "CERTIFICATE_REVOKED", "证书已吊销，凭据不可读取", nil)
+		return
+	}
+	ciphertext, err := s.Store.FindInitialVpnPassword(r.Context(), certificate.ID)
+	if err != nil {
+		writeError(w, r, http.StatusConflict, "INITIAL_PASSWORD_UNAVAILABLE", "初始密码尚未就绪，请稍后重试", nil)
+		return
+	}
+	password, err := s.Auth.DecryptVpnSecret(ciphertext)
+	if err != nil || password == "" {
+		writeError(w, r, http.StatusInternalServerError, "INITIAL_PASSWORD_DECRYPT_FAILED", "密码读取失败", nil)
+		return
+	}
+	credential, err := s.Store.FindVpnCredentialByCertificateAsset(r.Context(), certificate.ID)
+	if err != nil || credential.Username == "" {
+		writeError(w, r, http.StatusConflict, "INITIAL_PASSWORD_UNAVAILABLE", "初始密码尚未就绪，请稍后重试", nil)
+		return
+	}
+	_ = s.Store.MarkTempCertificateCredentialViewed(r.Context(), certificate.ID)
+	_ = s.Store.InsertAudit(r.Context(), &actorID, "certificate.vpn_credential_initial_revealed", "certificate", &certificate.ID, requestIDFromContext(r.Context()), source, "succeeded", nil)
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{
+		"certificate_id": certificate.ID,
+		"vpn_username":   credential.Username,
+		"password":       password,
+	})
+}
+
 // adminSetVpnPassword stores a manual or generated replacement password and
 // marks the credential as changed. Generated passwords are returned once.
 func (s *Server) adminSetVpnPassword(w http.ResponseWriter, r *http.Request, certificate domain.CertificateAsset, actorID uuid.UUID) {
+	if certificate.CertificateType == "temp" {
+		rejectImmutableTempCertificate(w, r)
+		return
+	}
 	if !s.writeRevokedCertificateConflict(w, r, certificate.ID) {
 		return
 	}
@@ -215,6 +278,10 @@ func (s *Server) adminSetVpnPassword(w http.ResponseWriter, r *http.Request, cer
 // userChangeVpnPassword verifies the current password before installing a new
 // one. Any password change discards the original initial password.
 func (s *Server) userChangeVpnPassword(w http.ResponseWriter, r *http.Request, certificate domain.CertificateAsset, actorID uuid.UUID) {
+	if certificate.CertificateType == "temp" {
+		rejectImmutableTempCertificate(w, r)
+		return
+	}
 	if !s.writeRevokedCertificateConflict(w, r, certificate.ID) {
 		return
 	}

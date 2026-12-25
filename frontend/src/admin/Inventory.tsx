@@ -45,6 +45,7 @@ export type Asset = {
   id: string;
   userId: string;
   name: string;
+  certificateType: "normal" | "temp";
   platform: string;
   certificateId?: string;
   certCN: string;
@@ -90,9 +91,10 @@ export const canRotate = (d: Asset) => canRenew(d);
 // 吊销：额外允许 revoking（重试卡住的吊销）。
 export const canRevoke = (d: Asset) =>
   !d.unissued && ["valid", "expiring", "expired", "revoking"].includes(d.certStatus);
-// Deletion revokes active certificates asynchronously; issuance/revocation
-// operations must settle first.
-export const canDelete = (d: Asset) => !["pending", "issuing", "revoking", "failed"].includes(d.certStatus);
+// Deletion revokes active certificates asynchronously; only pending approval
+// and live issuance/revocation tasks must settle first. A failed issuance is
+// terminal and must be removable so the user's quota can be recovered.
+export const canDelete = (d: Asset) => !["pending", "issuing", "revoking"].includes(d.certStatus);
 
 function mapUser(user: ApiUser): Account {
   return {
@@ -159,6 +161,7 @@ function mapCertificateAsset(certificate: ApiCertificateAsset): Asset {
     id: certificate.id,
     userId: certificate.user_id || "",
     name: certificate.name,
+    certificateType: certificate.certificate_type || "normal",
     platform: certificate.platform,
     certificateId: cert?.id,
     certCN: certificate.current_cn || "",

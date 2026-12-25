@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"ovpn-admin/internal/auth"
 	"ovpn-admin/internal/config"
+	"ovpn-admin/internal/domain"
 )
 
 func TestValidateIssueInput(t *testing.T) {
@@ -122,5 +123,24 @@ func TestPrepareVpnCredentialWithoutSecret(t *testing.T) {
 	state := issueState{issuer: issuer, in: IssueInput{CommonName: "td-dev-test01", VpnCredentialMode: "auto"}}
 	if err := state.prepareVpnCredential(); err == nil {
 		t.Fatal("missing credential secret must fail before certificate issuance")
+	}
+}
+
+func TestValidateTempCertificateCommonNameRule(t *testing.T) {
+	valid := IssueInput{
+		CertificateType:   "temp",
+		CommonName:        "zhangsan-temp-Ab12Cd",
+		Purpose:           "issue",
+		VpnCredentialMode: "auto",
+		Policy:            domain.RoutingPolicy{Mode: domain.PolicySplitTunnel, RouteCIDRs: []string{"10.8.0.0/24"}},
+		ValidityHours:     6,
+	}
+	if err := validateIssueInput(valid); err != nil {
+		t.Fatalf("new temporary common name rejected: %v", err)
+	}
+	legacy := valid
+	legacy.CommonName = "zhangsan-Ab12Cd"
+	if err := validateIssueInput(legacy); err == nil {
+		t.Fatal("legacy temporary common name without -temp- must be rejected")
 	}
 }

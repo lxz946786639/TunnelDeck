@@ -114,6 +114,12 @@ func (s Server) Handle(ctx context.Context, request agentprotocol.Request) (any,
 			return nil, err
 		}
 		return (pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}).Revoke(ctx, payload.CommonName)
+	case "RevokeCertificateAll":
+		payload, err := agentprotocol.RequirePayload[certificatePayload](request)
+		if err != nil {
+			return nil, err
+		}
+		return (pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}).RevokeAll(ctx, payload.CommonName)
 	case "GenerateAndPublishCRL":
 		if err := (pki.Adapter{Binary: s.Config.EasyRSABin, PKIDir: s.Config.PKIPath}).GenerateCRL(ctx); err != nil {
 			return nil, err

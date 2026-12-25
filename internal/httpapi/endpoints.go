@@ -136,6 +136,13 @@ func (s *Server) myCertificateAssetPortalSub(w http.ResponseWriter, r *http.Requ
 	case "vpn-credential":
 		s.myCertificateVpnCredential(w, r)
 		return
+	case "renew":
+		if r.Method != http.MethodPost {
+			writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+			return
+		}
+		s.myCertificateAssetRenew(w, r)
+		return
 	case "delete":
 		if r.Method != http.MethodPost {
 			writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
@@ -200,7 +207,9 @@ func (s *Server) certificateRoutingPolicy(w http.ResponseWriter, r *http.Request
 
 	id := certificateIDFromPath(r.URL.Path, "/api/v1/certificates/")
 
-	if _, err := s.Store.FindCertificateAsset(r.Context(), id); err != nil {
+	_, err := s.Store.FindCertificateAsset(r.Context(), id)
+
+	if err != nil {
 
 		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
 
@@ -208,6 +217,10 @@ func (s *Server) certificateRoutingPolicy(w http.ResponseWriter, r *http.Request
 
 	}
 
+	// Temporary certificates use a fixed policy derived from the temporary
+	// certificate configuration. Reading it is safe and lets the admin detail
+	// drawer display the effective routes; all policy mutations remain blocked
+	// by rejectImmutableTempCertificate in adjustRoutingPolicy.
 	active, activeErr := s.Store.LatestPolicyRevision(r.Context(), id)
 
 	revisions, listErr := s.Store.ListPolicyRevisions(r.Context(), id, 20)
@@ -266,9 +279,19 @@ func (s *Server) adjustRoutingPolicy(w http.ResponseWriter, r *http.Request) {
 
 	id := certificateIDFromPath(r.URL.Path, "/api/v1/certificates/")
 
-	if _, err := s.Store.FindCertificateAsset(r.Context(), id); err != nil {
+	asset, err := s.Store.FindCertificateAsset(r.Context(), id)
+
+	if err != nil {
 
 		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
+
+		return
+
+	}
+
+	if asset.CertificateType == "temp" {
+
+		rejectImmutableTempCertificate(w, r)
 
 		return
 
@@ -396,6 +419,12 @@ func (s *Server) previewRoutingPolicy(w http.ResponseWriter, r *http.Request) {
 
 		return
 
+	}
+
+	id := certificateIDFromPath(r.URL.Path, "/api/v1/certificates/")
+	if asset, err := s.Store.FindCertificateAsset(r.Context(), id); err == nil && asset.CertificateType == "temp" {
+		rejectImmutableTempCertificate(w, r)
+		return
 	}
 
 	policy := domain.RoutingPolicy{
@@ -655,6 +684,28 @@ func (s *Server) myCertificateRequests(w http.ResponseWriter, r *http.Request) {
 
 	}
 
+	if input.Kind == "reissue" && input.CertificateID != "" {
+
+		certificateID, err := uuid.Parse(input.CertificateID)
+
+		if err != nil {
+
+			writeError(w, r, http.StatusBadRequest, "CERTIFICATE_REQUEST_INVALID", "证书标识无效", nil)
+
+			return
+
+		}
+
+		if asset, lookupErr := s.Store.FindOwnedCertificateAsset(r.Context(), session.User.ID, certificateID); lookupErr == nil && asset.CertificateType == "temp" {
+
+			rejectImmutableTempCertificate(w, r)
+
+			return
+
+		}
+
+	}
+
 	if input.Kind != "new_certificate" && input.Kind != "reissue" {
 
 		writeError(w, r, http.StatusBadRequest, "CERTIFICATE_REQUEST_INVALID", "申请类型无效", nil)
@@ -771,6 +822,10 @@ func (s *Server) myCertificateRequests(w http.ResponseWriter, r *http.Request) {
 			writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
 			return
 		}
+		if owned.CertificateType == "temp" {
+			rejectImmutableTempCertificate(w, r)
+			return
+		}
 		// Reissue requests never carry new route requirements: the certificate
 		// existing policy revision is reused on approval. Any client-submitted
 		// requested_route_cidrs is ignored to prevent coverage-gate lockout.
@@ -807,6 +862,160 @@ func (s *Server) myCertificateRequests(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusAccepted, map[string]any{"request": req})
 
+}
+
+// rejectImmutableTempCertificate writes the uniform conflict response for
+// temporary certificate operations that must never be modified.
+func rejectImmutableTempCertificate(w http.ResponseWriter, r *http.Request) {
+	writeError(w, r, http.StatusConflict, "CERTIFICATE_TYPE_IMMUTABLE", "临时证书不允许修改名称、密码、路由策略、轮换或重签", nil)
+}
+
+// myQuickCertificateRequests creates a temporary certificate without approval.
+func (s *Server) myQuickCertificateRequests(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	session, ok := sessionFromContext(r.Context())
+	if !ok {
+		writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
+		return
+	}
+	settings := s.Store.SystemSettingsValue()
+	if !settings.TempCertEnabled || len(settings.TempCertAllowedRoutes) == 0 {
+		writeError(w, r, http.StatusConflict, "TEMP_CERT_DISABLED", "临时证书未开放或尚未配置开放网段", nil)
+		return
+	}
+	if !s.Auth.VpnCredentialConfigured() {
+		writeError(w, r, http.StatusInternalServerError, "VPN_CREDENTIAL_NOT_CONFIGURED", "VPN 凭据加密服务未就绪", nil)
+		return
+	}
+	used, err := s.Store.CountOwnedCertificateAssetsForType(r.Context(), session.User.ID, "temp")
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_QUOTA_FAILED", "临时证书配额读取失败", nil)
+		return
+	}
+	if used >= settings.TempCertLimitPerUser {
+		writeError(w, r, http.StatusConflict, "TEMP_CERT_QUOTA_EXCEEDED", "临时证书数量已达上限", nil)
+		return
+	}
+	requestID := uuid.New()
+	op, certificateID, err := s.Store.QueueQuickTempCertificateIssuance(r.Context(), session.User.ID, session.User.ID, requestID)
+	if err != nil {
+		if strings.Contains(err.Error(), "quota exceeded") {
+			writeError(w, r, http.StatusConflict, "TEMP_CERT_QUOTA_EXCEEDED", "临时证书数量已达上限", nil)
+		} else if strings.Contains(err.Error(), "not configured") || strings.Contains(err.Error(), "not active") {
+			writeError(w, r, http.StatusConflict, "TEMP_CERT_DISABLED", err.Error(), nil)
+		} else {
+			writeError(w, r, http.StatusConflict, "TEMP_CERT_ISSUE_FAILED", "临时证书申请失败："+err.Error(), nil)
+		}
+		return
+	}
+	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "temp_certificate.quick_requested", "certificate", &certificateID, requestIDFromContext(r.Context()), "portal", "accepted", map[string]any{
+		"request_id": requestID, "validity_hours": settings.TempCertValidityHours, "allowed_routes": settings.TempCertAllowedRoutes,
+	})
+	writeJSON(w, http.StatusAccepted, map[string]any{
+		"request_id":     requestID,
+		"certificate_id": certificateID,
+		"operation_id":   op.ID,
+	})
+}
+
+// myCertificateAssetRenew queues a renewal for an owned expired temporary
+// certificate. Validity comes only from the current temporary configuration.
+func (s *Server) myCertificateAssetRenew(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	session, ok := sessionFromContext(r.Context())
+	if !ok {
+		writeError(w, r, http.StatusUnauthorized, "UNAUTHENTICATED", "请先登录", nil)
+		return
+	}
+	parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/v1/me/certificates/"), "/"), "/")
+	id, err := uuid.Parse(parts[0])
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "证书标识无效", nil)
+		return
+	}
+	var body struct {
+		ExpectedVersionID *uuid.UUID      `json:"expected_version_id"`
+		ValidityDays      json.RawMessage `json:"validity_days"`
+	}
+	if !decodeOptionalJSONStrict(w, r, &body) {
+		return
+	}
+	if len(body.ValidityDays) > 0 {
+		writeError(w, r, http.StatusBadRequest, "TEMP_CERT_VALIDITY_IMMUTABLE", "临时证书续期有效期由后台配置决定", nil)
+		return
+	}
+	asset, err := s.Store.FindOwnedCertificateAsset(r.Context(), session.User.ID, id)
+	if err != nil {
+		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在或不属于当前账号", nil)
+		return
+	}
+	if asset.CertificateType != "temp" {
+		rejectImmutableTempCertificate(w, r)
+		return
+	}
+	cert, err := s.Store.FindLatestCertificateByCertificateAsset(r.Context(), asset.ID)
+	if err != nil {
+		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
+		return
+	}
+	if body.ExpectedVersionID != nil && !certificateVersionIsCurrent(*body.ExpectedVersionID, cert) {
+		writeError(w, r, http.StatusConflict, "CERTIFICATE_VERSION_STALE", "证书签发版本已变化，请刷新后重试", map[string]any{"current_version_id": cert.ID})
+		return
+	}
+	if cert.State != domain.CertificateExpired {
+		writeError(w, r, http.StatusConflict, "TEMP_CERT_NOT_EXPIRED", "临时证书到期后才可续期", nil)
+		return
+	}
+	settings := s.Store.SystemSettingsValue()
+	if !settings.TempCertEnabled || len(settings.TempCertAllowedRoutes) == 0 {
+		writeError(w, r, http.StatusConflict, "TEMP_CERT_DISABLED", "临时证书未开放或尚未配置开放网段", nil)
+		return
+	}
+	used, err := s.Store.CountOwnedCertificateAssetsForTypeExcludingCertificate(r.Context(), session.User.ID, "temp", asset.ID)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "CERTIFICATE_QUOTA_FAILED", "临时证书配额读取失败", nil)
+		return
+	}
+	if used >= settings.TempCertLimitPerUser {
+		writeError(w, r, http.StatusConflict, "TEMP_CERT_QUOTA_EXCEEDED", "临时证书数量已达上限", nil)
+		return
+	}
+	now := time.Now().UTC()
+	op := domain.Operation{ID: uuid.New(), Type: "certificate_renew", TargetType: "certificate", TargetID: &asset.ID, State: "queued", RequestID: requestIDFromContext(r.Context()), CreatedAt: now, UpdatedAt: now}
+	key := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	if key == "" {
+		key = "temp-cert-renew:" + asset.ID.String() + ":" + cert.ID.String() + ":" + op.RequestID
+	}
+	input := map[string]any{
+		"certificate_type":    "temp",
+		"validity_hours":      settings.TempCertValidityHours,
+		"common_name":         cert.CommonName,
+		"certificate_id":      asset.ID,
+		"expected_version_id": cert.ID,
+		"actor_id":            session.User.ID,
+	}
+	queued, wasReplayed, err := s.Store.QueueCertificateLifecycleOperation(r.Context(), op, key, &session.User.ID, input, asset.ID, cert.ID, false)
+	if err != nil {
+		if writeActiveOperationConflictFromError(w, r, err) {
+			return
+		}
+		writeError(w, r, http.StatusConflict, "OPERATION_CREATE_FAILED", "证书续期任务创建失败", nil)
+		return
+	}
+	if !wasReplayed {
+		_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.renew_requested", "certificate", &asset.ID, queued.RequestID, "portal", "accepted", map[string]any{"validity_hours": settings.TempCertValidityHours})
+	}
+	status := http.StatusAccepted
+	if wasReplayed {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, map[string]any{"operation_id": queued.ID, "operation": queued, "replayed": wasReplayed})
 }
 
 // certificateRequestIssueKey builds the issuance-task idempotency key for one
@@ -1091,6 +1300,7 @@ func (s *Server) myCertificateRequestDetail(w http.ResponseWriter, r *http.Reque
 		"user_id":                 request.UserID,
 		"certificate_id":          request.CertificateID,
 		"kind":                    request.Kind,
+		"certificate_type":        request.CertificateType,
 		"certificate_name":        request.CertificateName,
 		"platform":                request.Platform,
 		"reason":                  request.Reason,
@@ -1781,6 +1991,13 @@ func (s *Server) certificateAction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusNotFound, "NOT_FOUND", "接口不存在", nil)
 		return
 	}
+	if asset, lookupErr := s.Store.FindCertificateAsset(r.Context(), id); lookupErr == nil && asset.CertificateType == "temp" && (parts[1] == "rotate" || parts[1] == "renew") {
+
+		rejectImmutableTempCertificate(w, r)
+
+		return
+
+	}
 	if key := strings.TrimSpace(r.Header.Get("Idempotency-Key")); key != "" {
 		if len(key) > 200 {
 			writeError(w, r, http.StatusBadRequest, "IDEMPOTENCY_KEY_INVALID", "幂等键长度不能超过 200 个字符", nil)
@@ -1888,6 +2105,10 @@ func (s *Server) certificateAction(w http.ResponseWriter, r *http.Request) {
 	asset, err := s.Store.FindCertificateAsset(r.Context(), id)
 	if err != nil {
 		writeError(w, r, http.StatusNotFound, "CERTIFICATE_NOT_FOUND", "证书不存在", nil)
+		return
+	}
+	if asset.CertificateType == "temp" && (parts[1] == "rotate" || parts[1] == "renew") {
+		rejectImmutableTempCertificate(w, r)
 		return
 	}
 	if s.rejectDeleteInProgress(w, r, &asset.ID) {

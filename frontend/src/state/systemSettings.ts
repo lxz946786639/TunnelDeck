@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getSystemSettings } from "../api/admin";
+import { mySystemSettings } from "../api/portal";
 import type { ApiSystemSettings } from "../api/admin";
 
 /**
@@ -68,5 +69,20 @@ export function useSystemSettings() {
       cancelled = true;
     };
   }, []);
-  return settings ?? SYSTEM_SETTINGS_DEFAULTS;
+  const merged = settings ?? SYSTEM_SETTINGS_DEFAULTS;
+  // The admin-only settings response does not carry temporary certificate
+  // configuration; read the portal endpoint so both pages share one source.
+  const [portalTemp, setPortalTemp] = useState<Partial<ApiSystemSettings>>({});
+  useEffect(() => {
+    let cancelled = false;
+    void mySystemSettings()
+      .then((res) => {
+        if (!cancelled) setPortalTemp(res.settings);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return { ...merged, ...portalTemp };
 }

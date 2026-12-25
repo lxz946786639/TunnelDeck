@@ -46,6 +46,11 @@ func main() {
 		if err := (&auth.Service{Store: db, Config: cfg}).Bootstrap(ctx); err != nil {
 			return err
 		}
+		if queued, err := db.QueueLegacyTempCertificateMigrations(ctx); err != nil {
+			log.Printf("temporary certificate name migration queue failed: %v", err)
+		} else if queued > 0 {
+			log.Printf("temporary certificate name migration queued: %d certificate(s)", queued)
+		}
 		if cfg.ServerConfPath != "" {
 			if values, err := serverconf.Parse(cfg.ServerConfPath); err != nil {
 				return fmt.Errorf("server config parse %s failed: %w", cfg.ServerConfPath, err)
@@ -68,6 +73,7 @@ func main() {
 	agentClient := agentclient.Client{Network: "unix", Address: cfg.AgentSocket, Timeout: 15 * time.Second}
 	worker := operations.NewWorker(db, operations.AgentExecutor{Agent: agentClient, Store: db}, cfg.OperationPoll, cfg.OperationLease)
 	worker.Issuer = &operations.CertificateIssuer{Store: db, Agent: agentClient, Auth: authService}
+	worker.TempMigrate = &operations.TempCertificateMigrator{Store: db, Agent: agentClient, Auth: authService}
 	worker.Lifecycle = &operations.LifecycleExecutor{Store: db, Agent: agentClient, Auth: authService}
 	worker.PolicyApply = &operations.PolicyApplyExecutor{Store: db, Agent: agentClient}
 	worker.ServerConfigApply = &operations.ServerConfigApplyExecutor{Store: db, Agent: agentClient}

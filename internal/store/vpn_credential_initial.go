@@ -72,3 +72,17 @@ func (s *Store) FindInitialVpnPassword(ctx context.Context, certificateID uuid.U
 		WHERE certificate_id = $1 AND password_status = 'initial' AND initial_password_encrypted <> ''`, certificateID).Scan(&ciphertext)
 	return ciphertext, err
 }
+
+// MarkTempCertificateCredentialViewed records that the owner has seen the
+// current temporary certificate credential. It only marks the delivery
+// requests as acknowledged; the encrypted initial password is not consumed,
+// because temporary certificate passwords cannot be changed and may be viewed
+// repeatedly.
+func (s *Store) MarkTempCertificateCredentialViewed(ctx context.Context, certificateID uuid.UUID) error {
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE certificate_requests
+		SET password_revealed_at = COALESCE(password_revealed_at, now())
+		WHERE certificate_id = $1 AND certificate_type = 'temp'
+		  AND kind = 'quick_temp' AND password_revealed_at IS NULL`, certificateID)
+	return err
+}

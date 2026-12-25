@@ -1,11 +1,24 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import CertificateAssets from "./CertificateAssets";
 import { RouterProvider } from "../../lib/router";
 
+const defaultAllowedRoutes = ["10.8.0.0/24", "10.9.0.0/24", "192.168.10.0/24"];
+
 const mocks = vi.hoisted(() => ({
   certificates: [] as Array<Record<string, unknown>>,
   requests: [] as Array<Record<string, unknown>>,
+  networkDefaults: {
+    mode: "full_tunnel",
+    dns_servers: [],
+    allowed_routes: ["10.8.0.0/24", "10.9.0.0/24", "192.168.10.0/24"],
+    default_routes: [],
+    allowed_dns: [],
+    nat_enabled: true,
+    nat_chain: "TunnelDeck",
+    forward_enabled: true,
+  },
+  refreshDefaults: vi.fn(),
   refresh: vi.fn(),
   listCertificateRequests: vi.fn(),
   reviewCertificateRequest: vi.fn(),
@@ -14,7 +27,12 @@ const mocks = vi.hoisted(() => ({
   getCertificateVpnCredential: vi.fn(),
   getPoolAvailable: vi.fn(),
   openOp: vi.fn(),
+  getTempCertificateSettings: vi.fn(),
+  saveTempCertificateSettings: vi.fn(),
   upsertOperation: vi.fn(),
+  canRevoke: vi.fn(() => true),
+  canRenew: vi.fn(() => true),
+  canRotate: vi.fn(() => true),
   setCenterOpen: vi.fn(),
 }));
 
@@ -24,10 +42,13 @@ vi.mock("../Inventory", () => ({
     certificates: mocks.certificates,
     refresh: mocks.refresh,
   }),
-  expiring: () => false,
-  canRenew: () => false,
-  canRotate: () => false,
-  canRevoke: () => false,
+  expiring: (d: { certStatus?: string; notAfter?: string }) =>
+    ["valid", "expiring"].includes(d.certStatus ?? "") &&
+    !!d.notAfter &&
+    Date.parse(d.notAfter) <= Date.now() + 30 * 86400000,
+  canRenew: mocks.canRenew,
+  canRotate: mocks.canRotate,
+  canRevoke: mocks.canRevoke,
   canDelete: () => true,
   Filter: () => null,
   Cert: () => null,
@@ -47,11 +68,18 @@ vi.mock("../PolicyForm", () => ({
 }));
 
 vi.mock("../ConfigStore", () => ({
-  useConfig: () => ({ defaults: null, serverRoutes: [] }),
+  useConfig: () => ({
+    defaults: mocks.networkDefaults,
+    defaultsLoading: false,
+    defaultsError: "",
+    refreshDefaults: mocks.refreshDefaults,
+    serverRoutes: [],
+  }),
 }));
 
 vi.mock("../../state/systemSettings", () => ({
   useSystemSettings: () => ({ certificate_limit_per_user: 3, password_min_length: 6 }),
+  invalidateSystemSettings: vi.fn(),
 }));
 
 vi.mock("../../state/ops", () => ({
@@ -68,6 +96,8 @@ vi.mock("../../api/admin", () => ({
   getCertificateAssetIPAllocation: mocks.getCertificateAssetIPAllocation,
   getCertificateVpnCredential: mocks.getCertificateVpnCredential,
   getPoolAvailable: mocks.getPoolAvailable,
+  getTempCertificateSettings: mocks.getTempCertificateSettings,
+  saveTempCertificateSettings: mocks.saveTempCertificateSettings,
   getCertificateAssetTimeline: vi.fn(() => Promise.resolve({
     certificate: { id: "c-1", name: "n", platform: "Windows", state: "active", created_at: "2026-01-01T00:00:00Z" },
     requests: [],
@@ -76,6 +106,30 @@ vi.mock("../../api/admin", () => ({
     versions: [],
   })),
 }));
+
+const baseCert = {
+  id: "c-1",
+  userId: "u-1",
+  name: "临时工作电脑",
+  certificateType: "temp",
+  platform: "Windows",
+  certificateId: "cert-1",
+  certCN: "zhangsan-Ab12Cd",
+  certSerial: "TD-12345678",
+  certStatus: "valid",
+  notBefore: "2026-01-01T00:00:00Z",
+  notAfter: "2027-12-21T00:00:00Z",
+  fixedIp: null,
+  configReady: true,
+  unissued: false,
+  failed: false,
+  disconnected: false,
+  memo: "",
+  certificateState: "active",
+  vpnUsername: "zhangsan-Ab12Cd",
+  vpnCredentialState: "active",
+  policy: { mode: "split_tunnel", route_cidrs: ["10.8.0.0/24"], dns_servers: [], inherited: false },
+};
 
 const baseRequest = {
   id: "r-1",
@@ -94,6 +148,7 @@ const baseRequest = {
 };
 
 beforeEach(() => {
+  mocks.networkDefaults.allowed_routes = [...defaultAllowedRoutes];
   mocks.certificates = [];
   mocks.requests = [];
   mocks.listCertificateRequests.mockResolvedValue({ items: [baseRequest] });
@@ -101,6 +156,16 @@ beforeEach(() => {
   mocks.getCertificateAssetRoutingPolicy.mockResolvedValue({ active_policy: null, revisions: [] });
   mocks.getCertificateAssetIPAllocation.mockResolvedValue({ allocated: false });
   mocks.getCertificateVpnCredential.mockResolvedValue({ credential: { exists: false } });
+  mocks.getTempCertificateSettings.mockResolvedValue({
+    settings: {
+      temp_cert_enabled: true,
+      temp_cert_allowed_routes: ["10.8.0.0/24"],
+      temp_cert_validity_hours: 12,
+      temp_cert_limit_per_user: 2,
+    },
+  });
+  mocks.saveTempCertificateSettings.mockResolvedValue({ ok: true });
+  mocks.canRevoke.mockReturnValue(true);
   mocks.getPoolAvailable.mockResolvedValue({
     pool: { name: "default", cidr: "10.8.0.0/24", server_address: "10.8.0.1" },
     available: ["10.8.0.2", "10.8.0.3"],
@@ -155,5 +220,248 @@ describe("admin certificate request review modal", () => {
     await waitFor(() =>
       expect(mocks.reviewCertificateRequest).toHaveBeenCalledWith("r-1", "reject", { review_note: "申请信息不完整" }),
     );
+  });
+});
+
+describe("admin temporary certificate settings and immutability", () => {
+  it("opens temp certificate settings dialog and saves routes chosen from the approved range or typed manually", async () => {
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "临时证书配置" }));
+    await screen.findByRole("heading", { name: "临时证书配置" });
+    await waitFor(() => expect(mocks.getTempCertificateSettings).toHaveBeenCalledTimes(1));
+    const dialog = screen.getByRole("dialog", { name: "临时证书配置" });
+    expect(await within(dialog).findByDisplayValue("10.8.0.0/24")).toBeInTheDocument();
+
+    const picker = within(dialog).getByLabelText("从批准范围选择") as HTMLSelectElement;
+    const optionLabels = within(picker)
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+    expect(optionLabels).toEqual(["从批准范围选择…", "10.9.0.0/24", "192.168.10.0/24"]);
+
+    fireEvent.change(picker, { target: { value: "10.9.0.0/24" } });
+    expect(within(dialog).getByDisplayValue("10.9.0.0/24")).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "添加网段" }));
+    fireEvent.change(within(dialog).getAllByPlaceholderText("172.16.30.0/24").at(-1)!, {
+      target: { value: "192.168.10.0/24" },
+    });
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "删除该行" })[0]);
+
+    fireEvent.change(within(dialog).getByLabelText(/有效期（小时）/), { target: { value: "48" } });
+    fireEvent.change(within(dialog).getByLabelText(/每用户数量上限/), { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(mocks.saveTempCertificateSettings).toHaveBeenCalledWith({
+        temp_cert_enabled: true,
+        temp_cert_allowed_routes: ["10.9.0.0/24", "192.168.10.0/24"],
+        temp_cert_validity_hours: 48,
+        temp_cert_limit_per_user: 3,
+      }),
+    );
+  });
+
+  it("validates manually typed CIDRs against format, duplicates and the approved range", async () => {
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "临时证书配置" }));
+    await screen.findByRole("heading", { name: "临时证书配置" });
+    const dialog = screen.getByRole("dialog", { name: "临时证书配置" });
+    await within(dialog).findByDisplayValue("10.8.0.0/24");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "添加网段" }));
+    const manual = within(dialog).getAllByPlaceholderText("172.16.30.0/24").at(-1)!;
+    fireEvent.change(manual, { target: { value: "172.16.36.0/24" } });
+    expect(within(dialog).getByText("不在服务端批准路由范围内")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(mocks.saveTempCertificateSettings).not.toHaveBeenCalled();
+
+    fireEvent.change(manual, { target: { value: "not-a-cidr" } });
+    expect(within(dialog).getByText(/格式无效，应为 IPv4 CIDR/)).toBeInTheDocument();
+    fireEvent.change(manual, { target: { value: "10.8.0.0/24" } });
+    expect(within(dialog).getByText(/与第 1 行重复/)).toBeInTheDocument();
+
+    fireEvent.change(manual, { target: { value: "192.168.10.0/24" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(mocks.saveTempCertificateSettings).toHaveBeenCalledWith({
+        temp_cert_enabled: true,
+        temp_cert_allowed_routes: ["10.8.0.0/24", "192.168.10.0/24"],
+        temp_cert_validity_hours: 12,
+        temp_cert_limit_per_user: 2,
+      }),
+    );
+  });
+
+  it("allows manual CIDR input when no approved ranges are configured", async () => {
+    mocks.networkDefaults.allowed_routes = [];
+    mocks.getTempCertificateSettings.mockResolvedValueOnce({
+      settings: {
+        temp_cert_enabled: true,
+        temp_cert_allowed_routes: [],
+        temp_cert_validity_hours: 12,
+        temp_cert_limit_per_user: 2,
+      },
+    });
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "临时证书配置" }));
+    await screen.findByRole("heading", { name: "临时证书配置" });
+    const dialog = screen.getByRole("dialog", { name: "临时证书配置" });
+    expect(await within(dialog).findByText(/服务端尚未配置批准路由/)).toBeInTheDocument();
+    expect(within(dialog).queryByLabelText("从批准范围选择")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(within(dialog).getByText("启用临时证书时必须配置至少一个开放网段")).toBeInTheDocument();
+    expect(mocks.saveTempCertificateSettings).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "添加网段" }));
+    fireEvent.change(within(dialog).getAllByPlaceholderText("172.16.30.0/24").at(-1)!, {
+      target: { value: "10.99.0.0/16" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(mocks.saveTempCertificateSettings).toHaveBeenCalledWith({
+        temp_cert_enabled: true,
+        temp_cert_allowed_routes: ["10.99.0.0/16"],
+        temp_cert_validity_hours: 12,
+        temp_cert_limit_per_user: 2,
+      }),
+    );
+  });
+
+  it("shows remaining hours in the expiry column when less than one day remains", () => {
+    const soon = new Date(Date.now() + 5 * 3600000 + 5 * 60000).toISOString();
+    mocks.certificates = [
+      { ...baseCert, id: "c-soon", name: "即将到期证书", certStatus: "valid", notAfter: soon },
+    ];
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+    const row = screen.getByText("即将到期证书").closest("tr") as HTMLTableRowElement;
+    expect(within(row).getByText("剩余 5 小时")).toBeInTheDocument();
+    expect(within(row).queryByText("30 天内到期")).not.toBeInTheDocument();
+  });
+
+  it("offers reissue and delete for failed normal certificates", () => {
+    mocks.certificates = [
+      {
+        ...baseCert,
+        id: "c-failed-normal",
+        name: "失败普通证书",
+        certificateType: "normal",
+        certificateId: undefined,
+        certCN: "td-dev-failed",
+        certSerial: "",
+        certStatus: "failed",
+        notAfter: "",
+        certificateState: "failed",
+        unissued: false,
+        failed: true,
+      },
+    ];
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+    const row = screen.getByText("失败普通证书").closest("tr") as HTMLTableRowElement;
+    expect(within(row).getByRole("button", { name: "重新签发" })).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "删除" })).toBeEnabled();
+    expect(within(row).queryByText("证书信息缺失")).not.toBeInTheDocument();
+  });
+
+  it("offers delete but no reissue for failed temporary certificates", () => {
+    mocks.certificates = [
+      {
+        ...baseCert,
+        id: "c-failed-temp",
+        name: "失败临时证书",
+        certificateType: "temp",
+        certificateId: undefined,
+        certCN: "test1-LY7tG5",
+        certSerial: "",
+        certStatus: "failed",
+        notAfter: "",
+        certificateState: "failed",
+        unissued: false,
+        failed: true,
+      },
+    ];
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+    const row = screen.getByText("失败临时证书").closest("tr") as HTMLTableRowElement;
+    expect(within(row).queryByRole("button", { name: "重新签发" })).not.toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "删除" })).toBeEnabled();
+  });
+
+  it("shows the temporary certificate restriction inside the detail drawer and loads its fixed routing policy", async () => {
+    mocks.certificates = [baseCert];
+    mocks.getCertificateAssetRoutingPolicy.mockResolvedValueOnce({
+      active_policy: {
+        id: "policy-temp",
+        certificate_id: "c-1",
+        version: 1,
+        mode: "split_tunnel",
+        route_cidrs: ["172.16.30.0/24"],
+        dns_servers: [],
+        bypass_dhcp: false,
+        inherited: false,
+        source: "temp_cert_config",
+        canonical_digest: "temp-policy",
+        result: "applied",
+        created_at: "2026-01-01T00:00:00Z",
+        applied_at: "2026-01-01T00:00:00Z",
+      },
+      revisions: [],
+    });
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+    fireEvent.click(screen.getByText("临时工作电脑"));
+    const drawer = await screen.findByRole("dialog", { name: "证书详情 · 临时工作电脑" });
+    const restriction = within(drawer).getByText(/临时证书不允许修改名称、密码、路由策略、轮换或重签/);
+    expect(restriction.closest('[role="dialog"]')).toBe(drawer);
+    expect(screen.getAllByText(/临时证书不允许修改名称、密码、路由策略、轮换或重签/)).toHaveLength(1);
+    expect(await within(drawer).findByText("172.16.30.0/24")).toBeInTheDocument();
+    expect(within(drawer).queryByRole("button", { name: "路由策略" })).not.toBeInTheDocument();
+    expect(within(drawer).queryByRole("button", { name: "轮换" })).not.toBeInTheDocument();
+    expect(within(drawer).queryByRole("button", { name: "续期" })).not.toBeInTheDocument();
+    expect(within(drawer).queryByRole("button", { name: "重新签发" })).not.toBeInTheDocument();
+  });
+
+  it("hides immutable actions for temporary certificates while keeping download, revoke and delete", () => {
+    mocks.certificates = [baseCert];
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+    expect(screen.getByText("临时工作电脑")).toBeInTheDocument();
+    expect(screen.getAllByText("临时").length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "下载证书" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "吊销" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "删除" })).toBeInTheDocument();
+    const actionRow = screen.getByRole("button", { name: "下载证书" }).closest("tr") as HTMLTableRowElement;
+    expect(within(actionRow).queryByRole("button", { name: "路由策略" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "轮换" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "续期" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "重新签发" })).not.toBeInTheDocument();
   });
 });

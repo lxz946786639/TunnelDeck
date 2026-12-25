@@ -259,3 +259,11 @@ func TestAutoIssueForRequestRequiresValidCertificateName(t *testing.T) {
 		t.Fatal("expected over-long certificate name to be rejected")
 	}
 }
+
+func TestCreateOperationRejectsSystemOnlyMigrationType(t *testing.T) {
+	s := newTestServer(t)
+	rec := callHandler(t, s, s.createOperation, http.MethodPost, "/api/v1/operations", `{"type":"certificate_migrate_temp","target_type":"certificate"}`)
+	if rec.Code != http.StatusBadRequest || decodeError(t, rec).Code != "OPERATION_INVALID" {
+		t.Fatalf("expected 400 OPERATION_INVALID, got %d: %s", rec.Code, rec.Body.String())
+	}
+}

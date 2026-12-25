@@ -12,6 +12,7 @@ import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import type { OpStep } from "../../state/ops";
 import Contact from "../Contact";
 import { usePortal, type PortalRequest } from "../store";
+import { useSystemSettings } from "../../state/systemSettings";
 
 /** 申请展示状态：服务端推导（与凭据揭示解耦），此处只做中文映射。 */
 const displayMeta: Record<string, { label: string; tone: "brand" | "warn" | "ok" | "bad" | "neutral"; spinning?: boolean }> = {
@@ -27,6 +28,12 @@ export function requestDisplayLabel(displayState: string) {
   return displayMeta[displayState]?.label ?? displayState;
 }
 
+export function requestKindLabel(kind: string) {
+  if (kind === "new_certificate") return "新增证书";
+  if (kind === "quick_temp") return "临时证书";
+  return "证书重签";
+}
+
 function requestDisplayHint(r: PortalRequest) {
   switch (r.displayState) {
     case "pending":
@@ -36,9 +43,16 @@ function requestDisplayHint(r: PortalRequest) {
     case "issuing":
       return "已批准，证书签发任务进行中。";
     case "completed":
-      return "签发完成，可在「我的证书」中查看初始凭据。";
+      if (r.kind === "quick_temp" && r.reason.startsWith("临时证书命名规则迁移")) {
+        return "临时证书已按新命名规则重建，请重新下载配置并查看凭据。";
+      }
+      return r.kind === "quick_temp"
+        ? "临时证书签发完成，可在「我的证书」中随时查看凭据。"
+        : "签发完成，可在「我的证书」中查看初始凭据。";
     case "issue_failed":
-      return "签发任务未成功，请联系管理员处理。";
+      return r.kind === "quick_temp"
+        ? "临时证书签发失败，可在「我的证书」中删除后重新申请或联系管理员。"
+        : "签发任务未成功，可在「我的证书」中申请重签、删除证书或联系管理员。";
     case "rejected":
       return "申请未通过，可修改后重新提交或联系管理员。";
     default:
@@ -55,6 +69,7 @@ const auditActionLabels: Record<string, string> = {
   "certificate_request.auto_issue_requested": "签发任务已创建",
   "certificate_request.auto_issue_failed": "签发任务创建失败",
   "certificate_request.password_revealed": "一次性凭据已读取",
+  "certificate.temp_migration_completed": "临时证书命名迁移完成",
 };
 
 function auditActionLabel(action: string) {
@@ -108,7 +123,7 @@ function buildTimeline(audits: ApiAuditEvent[], operations: ApiOperation[]): Tim
     items.push({
       key: "op-" + op.id,
       at: op.created_at,
-      title: op.type === "certificate_issue" ? "证书签发任务" : "签发任务",
+      title: op.type === "certificate_issue" ? "证书签发任务" : op.type === "certificate_migrate_temp" ? "临时证书命名迁移" : "签发任务",
       tag: meta ? <OpStatusTag status={op.state as keyof typeof opStatusMeta} /> : <Tag>{op.state}</Tag>,
       steps: (op.steps ?? []).map((step) => ({
         name: step.name,
@@ -187,6 +202,7 @@ function RequestTimeline({ request }: { request: PortalRequest }) {
 
 export default function Requests() {
   const { requests, stale, error, refresh } = usePortal();
+  const settings = useSystemSettings();
   const [openId, setOpenId] = useState<string | null>(null);
   const open = requests.find((r) => r.id === openId) ?? null;
 
@@ -194,7 +210,7 @@ export default function Requests() {
     <>
       <PageHeader
         title="我的申请"
-        desc="新增证书管理重签均需管理员审核。批准后自动签发；签发完成后在「我的证书」中查看初始凭据。"
+        desc="普通证书的新增与重签需管理员审核；临时证书免审批自动签发。签发完成后可在「我的证书」中查看凭据。"
       />
       {error && !stale ? (
         <Card>
@@ -209,7 +225,7 @@ export default function Requests() {
           <EmptyState
             icon={<ClipboardList className="size-5" />}
             title="暂无申请"
-            desc="在「我的证书」中申请新增证书或重签证书，提交后可在这里跟踪处理进度。"
+            desc="在「我的证书」中申请新增证书、重签或续期证书，提交后可在这里跟踪处理进度。"
           />
         </Card>
       ) : (
@@ -222,14 +238,14 @@ export default function Requests() {
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="text-sm font-medium text-ink">
-                        {r.kind === "new_certificate" ? "新增证书" : "证书重签"} · {r.certificateName}
+                        {requestKindLabel(r.kind)} · {r.certificateName}
                       </p>
                       <p className="mt-0.5 text-xs text-ink-3">
                         {r.platform} · 提交于 {fmtDateTime(r.createdAt)}
                       </p>
                       <p className="mt-1 text-xs text-ink-2">
-                        有效期 {r.validityDays} 天 · 固定 IP {r.fixedIp || "动态"} · 密码
-                        {r.vpnCredentialMode === "manual" ? "手动设置" : "自动生成"}
+                        有效期 {r.kind === "quick_temp" ? `${settings.temp_cert_validity_hours ?? 24} 小时` : `${r.validityDays} 天`} · 固定 IP {r.fixedIp || "动态"} · 密码
+                        {r.kind === "quick_temp" ? "系统自动生成" : r.vpnCredentialMode === "manual" ? "手动设置" : "自动生成"}
                       </p>
                       <p className="mt-1 text-xs text-ink-2">{requestDisplayHint(r)}</p>
                       {r.displayState !== "pending" && (
@@ -254,20 +270,20 @@ export default function Requests() {
         </ul>
       )}
 
-      <Drawer open={!!open} onClose={() => setOpenId(null)} title={open ? (open.kind === "new_certificate" ? "新增证书申请" : "证书重签申请") : ""} subtitle={open?.certificateName} width={560}>
+      <Drawer open={!!open} onClose={() => setOpenId(null)} title={open ? (open.kind === "quick_temp" ? "临时证书申请" : requestKindLabel(open.kind) + "申请") : ""} subtitle={open?.certificateName} width={560}>
         {open && (
           <div className="space-y-5">
             <section>
               <h3 className="mb-2 text-sm font-semibold text-ink">申请信息</h3>
               <DescList
                 items={[
-                  { label: "类型", value: open.kind === "new_certificate" ? "新增证书" : "证书重签" },
+                  { label: "类型", value: requestKindLabel(open.kind) },
                   { label: "平台", value: open.platform },
                   { label: "申请理由", value: open.reason || "—" },
-                  { label: "有效期", value: open.validityDays + " 天" },
+                  { label: "有效期", value: open.kind === "quick_temp" ? `${settings.temp_cert_validity_hours ?? 24} 小时` : open.validityDays + " 天" },
                   { label: "固定 IP", value: open.fixedIp || "动态分配" },
                   { label: "申请网段", value: open.requestedRoutes?.length ? open.requestedRoutes.join("、") : "—" },
-                  { label: "密码方式", value: open.vpnCredentialMode === "manual" ? "手动设置" : "自动生成" },
+                  { label: "密码方式", value: open.kind === "quick_temp" ? "系统自动生成（不可修改）" : open.vpnCredentialMode === "manual" ? "手动设置" : "自动生成" },
                   { label: "提交时间", value: fmtDateTime(open.createdAt) },
                   { label: "审核时间", value: open.status === "pending" ? "待审核" : open.reviewedAt ? fmtDateTime(open.reviewedAt) : "—" },
                   {

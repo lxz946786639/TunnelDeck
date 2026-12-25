@@ -30,6 +30,8 @@ type LifecycleExecutor struct {
 var _ Executor = (*LifecycleExecutor)(nil)
 
 type lifecycleInput struct {
+	CertificateType   string     `json:"certificate_type,omitempty"`
+	ValidityHours     int        `json:"validity_hours,omitempty"`
 	CommonName        string     `json:"common_name"`
 	CertificateID     *uuid.UUID `json:"certificate_id,omitempty"`
 	UserID            *uuid.UUID `json:"user_id,omitempty"`
@@ -69,7 +71,7 @@ func (e *LifecycleExecutor) Execute(ctx context.Context, op domain.Operation, in
 			}
 		}()
 	}
-	if op.Type == "certificate_renew" || op.Type == "certificate_rotate" {
+	if (op.Type == "certificate_renew" || op.Type == "certificate_rotate") && in.CertificateType != "temp" {
 		days, normalizeErr := NormalizeValidityDays(in.ValidityDays)
 		if normalizeErr != nil {
 			return nil, normalizeErr
@@ -112,6 +114,9 @@ func (e *LifecycleExecutor) renew(ctx context.Context, op domain.Operation, in l
 	if in.CommonName == "" {
 		return nil, errors.New("common_name is required")
 	}
+	if in.CertificateID == nil {
+		return nil, errors.New("stable certificate id is required for renewal")
+	}
 	cert, err := e.currentVersion(ctx, in.CertificateID, in.ExpectedVersionID, in.CommonName, false)
 	if err != nil {
 		return nil, fmt.Errorf("certificate lookup failed: %w", err)
@@ -120,7 +125,46 @@ func (e *LifecycleExecutor) renew(ctx context.Context, op domain.Operation, in l
 	if cert.NotAfter != nil {
 		certNotAfter = *cert.NotAfter
 	}
-	target := AccumulatedExpiry(certNotAfter, in.ValidityDays)
+	var target time.Time
+	if in.CertificateType == "temp" {
+		if cert.State != domain.CertificateExpired {
+			return nil, errors.New("temporary certificate can only be renewed after expiry")
+		}
+		settings := e.Store.SystemSettingsValue()
+		if !settings.TempCertEnabled || len(settings.TempCertAllowedRoutes) == 0 {
+			return nil, errors.New("temporary certificate issuance is not configured")
+		}
+		if in.ValidityHours < 1 || in.ValidityHours > 720 {
+			return nil, errors.New("temporary certificate validity hours must be 1-720")
+		}
+		asset, err := e.Store.FindCertificateAsset(ctx, *in.CertificateID)
+		if err != nil {
+			return nil, err
+		}
+		if asset.CertificateType != "temp" {
+			return nil, errors.New("certificate is not a temporary certificate")
+		}
+		if asset.UserID == nil {
+			return nil, errors.New("certificate owner is required for temporary renewal")
+		}
+		used, err := e.Store.CountOwnedCertificateAssetsForTypeExcludingCertificate(ctx, *asset.UserID, "temp", asset.ID)
+		if err != nil {
+			return nil, err
+		}
+		if used >= settings.TempCertLimitPerUser {
+			return nil, errors.New("temporary certificate quota exceeded")
+		}
+		policy, err := e.Store.LatestPolicyRevision(ctx, *in.CertificateID)
+		if err != nil {
+			return nil, err
+		}
+		if policy.Source != domain.PolicySourceTempCertConfig || policy.Mode != domain.PolicySplitTunnel {
+			return nil, errors.New("temporary certificate policy is not from current config")
+		}
+		target = time.Now().UTC().Add(time.Duration(settings.TempCertValidityHours) * time.Hour)
+	} else {
+		target = AccumulatedExpiry(certNotAfter, in.ValidityDays)
+	}
 	days := DaysUntil(target)
 	result, err := e.Agent.RenewUntil(ctx, op.RequestID, in.CommonName, days, target)
 	if err != nil {
@@ -141,18 +185,28 @@ func (e *LifecycleExecutor) renew(ctx context.Context, op domain.Operation, in l
 	if notAfter.IsZero() {
 		notAfter = target
 	}
-	if in.CertificateID == nil {
-		return nil, errors.New("stable certificate id is required for renewal")
-	}
-	if _, err := e.Store.AppendRenewedCertificate(ctx, *in.CertificateID, cert.ID, op.ID, in.CommonName, parsed.Serial, parsed.Fingerprint, notAfter, cert.IssuedPolicyRevisionID); err != nil {
+	if in.CertificateType == "temp" {
+		if _, err := e.Store.AppendRenewedTempCertificate(ctx, *in.CertificateID, cert.ID, op.ID, in.CommonName, parsed.Serial, parsed.Fingerprint, notAfter, cert.IssuedPolicyRevisionID, in.ValidityHours); err != nil {
+			return nil, err
+		}
+	} else if _, err := e.Store.AppendRenewedCertificate(ctx, *in.CertificateID, cert.ID, op.ID, in.CommonName, parsed.Serial, parsed.Fingerprint, notAfter, cert.IssuedPolicyRevisionID); err != nil {
 		return nil, err
 	}
-	if err := e.Store.InsertAudit(ctx, in.ActorID, "certificate.renewed", "certificate", in.CertificateID, op.RequestID, "orchestrator", "succeeded", map[string]any{
+	audit := map[string]any{
 		"common_name":        in.CommonName,
 		"serial":             parsed.Serial,
 		"validity_days":      in.ValidityDays,
 		"policy_revision_id": in.PolicyRevisionID,
-	}); err != nil {
+	}
+	if in.CertificateType == "temp" {
+		audit = map[string]any{
+			"common_name":        in.CommonName,
+			"serial":             parsed.Serial,
+			"validity_hours":     in.ValidityHours,
+			"policy_revision_id": in.PolicyRevisionID,
+		}
+	}
+	if err := e.Store.InsertAudit(ctx, in.ActorID, "certificate.renewed", "certificate", in.CertificateID, op.RequestID, "orchestrator", "succeeded", audit); err != nil {
 		return nil, err
 	}
 	return parsed, nil
@@ -470,7 +524,7 @@ func (e *LifecycleExecutor) deleteCertificateAsset(ctx context.Context, op domai
 		if other.ID == op.ID {
 			continue
 		}
-		if other.Type == "certificate_issue" || other.Type == "certificate_renew" || other.Type == "certificate_rotate" || other.Type == "certificate_revoke" || other.Type == "certificate_delete" || other.Type == "user_delete" {
+		if other.Type == "certificate_issue" || other.Type == "certificate_migrate_temp" || other.Type == "certificate_renew" || other.Type == "certificate_rotate" || other.Type == "certificate_revoke" || other.Type == "certificate_delete" || other.Type == "user_delete" {
 			return nil, fmt.Errorf("certificate delete blocked by operation %s (%s)", other.ID, other.Type)
 		}
 	}
@@ -520,7 +574,7 @@ func (e *LifecycleExecutor) disableUser(ctx context.Context, op domain.Operation
 			return nil, err
 		}
 		for _, other := range active {
-			if other.ID != op.ID && (other.Type == "certificate_issue" || other.Type == "certificate_renew" || other.Type == "certificate_rotate" || other.Type == "certificate_revoke" || other.Type == "certificate_delete" || other.Type == "user_delete") {
+			if other.ID != op.ID && (other.Type == "certificate_issue" || other.Type == "certificate_migrate_temp" || other.Type == "certificate_renew" || other.Type == "certificate_rotate" || other.Type == "certificate_revoke" || other.Type == "certificate_delete" || other.Type == "user_delete") {
 				return nil, fmt.Errorf("user disable blocked by operation %s (%s)", other.ID, other.Type)
 			}
 		}
@@ -559,7 +613,7 @@ func (e *LifecycleExecutor) deleteUser(ctx context.Context, op domain.Operation,
 			return nil, err
 		}
 		for _, other := range active {
-			if other.ID != op.ID && (other.Type == "certificate_issue" || other.Type == "certificate_renew" || other.Type == "certificate_rotate" || other.Type == "certificate_revoke" || other.Type == "certificate_delete" || other.Type == "user_delete") {
+			if other.ID != op.ID && (other.Type == "certificate_issue" || other.Type == "certificate_migrate_temp" || other.Type == "certificate_renew" || other.Type == "certificate_rotate" || other.Type == "certificate_revoke" || other.Type == "certificate_delete" || other.Type == "user_delete") {
 				return nil, fmt.Errorf("user delete blocked by operation %s (%s)", other.ID, other.Type)
 			}
 		}

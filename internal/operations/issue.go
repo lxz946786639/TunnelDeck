@@ -22,6 +22,8 @@ import (
 // IssueInput is the frozen payload of a certificate_issue operation. It is
 // validated at request time and never re-read from the HTTP request.
 type IssueInput struct {
+	CertificateType      string               `json:"certificate_type,omitempty"`
+	ValidityHours        int                  `json:"validity_hours,omitempty"`
 	ValidityDays         int                  `json:"validity_days,omitempty"`
 	VpnCredentialMode    string               `json:"vpn_credential_mode,omitempty"`
 	VpnPasswordHash      string               `json:"vpn_password_hash,omitempty"`
@@ -108,19 +110,35 @@ var _ Executor = (*CertificateIssuer)(nil)
 func (c *CertificateIssuer) Execute(ctx context.Context, op domain.Operation, input json.RawMessage) (result any, err error) {
 	var in IssueInput
 	if len(input) > 0 && string(input) != "null" {
-		if err := json.Unmarshal(input, &in); err != nil {
-			return nil, fmt.Errorf("operation input is invalid: %w", err)
+		if unmarshalErr := json.Unmarshal(input, &in); unmarshalErr != nil {
+			return nil, fmt.Errorf("operation input is invalid: %w", unmarshalErr)
 		}
 	}
-	if in.RequestID != nil {
-		defer func() {
-			if err != nil {
-				_ = c.Store.ClearRequestCredentialDelivery(ctx, *in.RequestID)
-			} else {
+	state := issueState{issuer: c, op: op, in: in}
+	defer func() {
+		if err == nil {
+			if in.RequestID != nil {
 				_ = c.Store.MarkRequestCredentialReady(ctx, *in.RequestID)
 			}
-		}()
-	}
+			return
+		}
+		// A canceled worker context means the lease was lost or the process is
+		// shutting down; another worker may still own/retry this operation, so
+		// do not turn the certificate into a terminal failure here.
+		if ctx.Err() != nil {
+			return
+		}
+		assetID := state.certificate.ID
+		if assetID == uuid.Nil && in.CertificateAsset.ID != nil {
+			assetID = *in.CertificateAsset.ID
+		}
+		if assetID != uuid.Nil {
+			_ = c.Store.SetCertificateAssetState(context.WithoutCancel(ctx), assetID, domain.CertificateAssetFailed)
+		}
+		if in.RequestID != nil {
+			_ = c.Store.MarkCertificateRequestIssuanceFailed(context.WithoutCancel(ctx), *in.RequestID)
+		}
+	}()
 	if in.CommonName == "" {
 		return nil, errors.New("common_name is required")
 	}
@@ -128,10 +146,10 @@ func (c *CertificateIssuer) Execute(ctx context.Context, op domain.Operation, in
 	if err != nil {
 		return nil, err
 	}
+	state.in = in
 	if err := validateIssueInput(in); err != nil {
 		return nil, err
 	}
-	state := issueState{issuer: c, op: op, in: in}
 	if err := state.prepareVpnCredential(); err != nil {
 		return nil, err
 	}
@@ -170,11 +188,47 @@ func validateIssueInput(in IssueInput) error {
 	if in.Purpose == string(domain.PurposeRecovery) && in.CertificateAsset.New {
 		return errors.New("recovery cannot create a new certificate")
 	}
+	if in.CertificateType != "" && in.CertificateType != "normal" && in.CertificateType != "temp" {
+		return errors.New("unsupported certificate type")
+	}
+	if in.CertificateType == "temp" {
+		if !domain.IsTempCertificateCommonName(in.CommonName) {
+			return errors.New("temporary certificate common name must be username-temp-6 alphanumeric characters")
+		}
+		if in.VpnCredentialMode != "auto" {
+			return errors.New("temporary certificate requires an auto-generated password")
+		}
+		if in.PolicyRevisionID != nil {
+			return errors.New("temporary certificate cannot override a policy revision")
+		}
+		if in.Policy.Mode != domain.PolicySplitTunnel {
+			return errors.New("temporary certificate requires split tunnel policy")
+		}
+		if in.FixedIP != "" {
+			return errors.New("temporary certificate cannot set a fixed IP")
+		}
+		if in.ValidityHours < 1 || in.ValidityHours > 720 {
+			return errors.New("temporary certificate validity hours must be 1-720")
+		}
+	}
 	return nil
 }
 
 // NormalizeIssueInput applies request-time defaults to an issuance payload.
 func NormalizeIssueInput(in IssueInput) (IssueInput, error) {
+	if in.CertificateType == "" {
+		in.CertificateType = "normal"
+	}
+	if in.CertificateType != "normal" && in.CertificateType != "temp" {
+		return in, errors.New("unsupported certificate type")
+	}
+	if in.CertificateType == "temp" {
+		if in.ValidityHours < 1 || in.ValidityHours > 720 {
+			return in, errors.New("临时证书有效期必须在 1–720 小时之间")
+		}
+		in.VpnCredentialMode = "auto"
+		return in, nil
+	}
 	days, err := NormalizeValidityDays(in.ValidityDays)
 	if err != nil {
 		return in, err
@@ -437,11 +491,15 @@ func (st *issueState) checkQuota(ctx context.Context) (any, error) {
 	if st.certificate.UserID == nil {
 		return map[string]any{"standalone": true}, nil
 	}
-	count, err := st.issuer.Store.CountOwnedCertificateAssets(ctx, *st.certificate.UserID)
+	count, err := st.issuer.Store.CountOwnedCertificateAssetsForType(ctx, *st.certificate.UserID, st.in.CertificateType)
 	if err != nil {
 		return nil, err
 	}
-	limit := st.issuer.Store.SystemSettingsValue().CertificateAssetLimitPerUser
+	settings := st.issuer.Store.SystemSettingsValue()
+	limit := settings.CertificateAssetLimitPerUser
+	if st.in.CertificateType == "temp" {
+		limit = settings.TempCertLimitPerUser
+	}
 	if st.in.CertificateAsset.New && count > limit {
 		return nil, fmt.Errorf("certificate quota exceeded: %d/%d", count, limit)
 	}
@@ -450,6 +508,47 @@ func (st *issueState) checkQuota(ctx context.Context) (any, error) {
 
 func (st *issueState) freezePolicy(ctx context.Context) (domain.PolicyRevision, error) {
 	var revision domain.PolicyRevision
+	if st.in.CertificateType == "temp" {
+		settings := st.issuer.Store.SystemSettingsValue()
+		if !settings.TempCertEnabled || len(settings.TempCertAllowedRoutes) == 0 {
+			return domain.PolicyRevision{}, errors.New("temporary certificate issuance is not configured")
+		}
+		policy := domain.RoutingPolicy{
+			Mode:       domain.PolicySplitTunnel,
+			RouteCIDRs: settings.TempCertAllowedRoutes,
+			Source:     string(domain.PolicySourceTempCertConfig),
+		}
+		pool, err := st.issuer.Store.FindDefaultPool(ctx)
+		if err != nil {
+			return domain.PolicyRevision{}, err
+		}
+		vpnPrefix, _ := netip.ParsePrefix(strings.TrimSpace(pool.CIDR))
+		// Temporary certificate routes are configured from the network-approved
+		// routing ranges. Validate them against the current approval list again at
+		// issuance time so stale configuration cannot bypass a later range change.
+		defaults, err := st.issuer.Store.LatestNetworkDefaults(ctx)
+		if err != nil {
+			return domain.PolicyRevision{}, err
+		}
+		normalized, err := policy.Normalize(parsePrefixes(defaults.AllowedRoutes), nil, vpnPrefix.Masked())
+		if err != nil {
+			return domain.PolicyRevision{}, err
+		}
+		if existing, err := st.issuer.Store.FindPolicyRevisionByDigest(ctx, st.certificate.ID, normalized.CanonicalID); err == nil {
+			return existing, nil
+		}
+		return st.issuer.Store.CreatePolicyRevision(ctx, store.IssuePolicyRevisionInput{
+			CertificateID: st.certificate.ID,
+			Mode:          normalized.Mode,
+			RouteCIDRs:    normalized.RouteCIDRs,
+			DNSServers:    normalized.DNSServers,
+			BypassDHCP:    normalized.BypassDHCP,
+			Inherited:     normalized.Inherited,
+			Source:        domain.PolicySourceTempCertConfig,
+			CanonicalID:   normalized.CanonicalID,
+			CreatedBy:     st.in.ActorID,
+		})
+	}
 	if st.in.PolicyRevisionID != nil {
 		found, err := st.issuer.Store.FindPolicyRevisionByID(ctx, *st.in.PolicyRevisionID)
 		if err != nil {
@@ -480,7 +579,9 @@ func (st *issueState) freezePolicy(ctx context.Context) (domain.PolicyRevision, 
 		// previewRoutingPolicy) so issuance and policy adjustment enforce identical
 		// semantics: empty allowlist = unrestricted, configured list = strict.
 		defaults, _ := st.issuer.Store.LatestNetworkDefaults(ctx)
-		normalized, err := policy.Normalize(parsePrefixes(defaults.AllowedRoutes), parsePrefixes(defaults.AllowedDNS), netip.Prefix{})
+		pool, _ := st.issuer.Store.FindDefaultPool(ctx)
+		vpnPrefix, _ := netip.ParsePrefix(strings.TrimSpace(pool.CIDR))
+		normalized, err := policy.Normalize(parsePrefixes(defaults.AllowedRoutes), parsePrefixes(defaults.AllowedDNS), vpnPrefix.Masked())
 		if err != nil {
 			return domain.PolicyRevision{}, err
 		}
@@ -558,7 +659,12 @@ func (st *issueState) issueCertificate(ctx context.Context) (any, error) {
 	case domain.PurposeRenew, domain.PurposeReissue, domain.PurposeRecovery:
 		result, err = st.issuer.Agent.RenewCertificate(ctx, st.op.RequestID, st.in.CommonName, st.in.ValidityDays)
 	default:
-		result, err = st.issuer.Agent.IssueCertificate(ctx, st.op.RequestID, st.in.CommonName, st.in.ValidityDays)
+		if st.in.CertificateType == "temp" {
+			target := time.Now().UTC().Add(time.Duration(st.in.ValidityHours) * time.Hour)
+			result, err = st.issuer.Agent.IssueUntil(ctx, st.op.RequestID, st.in.CommonName, 1, target)
+		} else {
+			result, err = st.issuer.Agent.IssueCertificate(ctx, st.op.RequestID, st.in.CommonName, st.in.ValidityDays)
+		}
 	}
 	if err != nil {
 		return nil, fmt.Errorf("certificate issuance failed: %w", err)
@@ -576,8 +682,16 @@ func (st *issueState) issueCertificate(ctx context.Context) (any, error) {
 		notBefore = issuedAt
 	}
 	notAfter := parsed.NotAfter
-	if notAfter.IsZero() {
+	if st.in.CertificateType == "temp" {
+		if notAfter.IsZero() {
+			notAfter = issuedAt.Add(time.Duration(st.in.ValidityHours) * time.Hour)
+		}
+	} else if notAfter.IsZero() {
 		notAfter = issuedAt.Add(time.Duration(st.in.ValidityDays) * 24 * time.Hour)
+	}
+	metadata := map[string]any{"purpose": st.in.Purpose, "fixed_ip": st.ip, "renewed_from_cn": st.in.RenewedFrom, "certificate_type": st.in.CertificateType}
+	if st.in.CertificateType == "temp" {
+		metadata["validity_hours"] = st.in.ValidityHours
 	}
 	record, err := st.issuer.Store.CreateCertificateRecord(ctx, store.IssueCertificateInput{CertificateID: st.certificate.ID,
 		CommonName:     parsed.CommonName,
@@ -588,7 +702,7 @@ func (st *issueState) issueCertificate(ctx context.Context) (any, error) {
 		NotBefore:      notBefore,
 		NotAfter:       notAfter,
 		RenewedFromID:  nil,
-		Metadata:       map[string]any{"purpose": st.in.Purpose, "fixed_ip": st.ip, "renewed_from_cn": st.in.RenewedFrom},
+		Metadata:       metadata,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("certificate record persistence failed: %w", err)
@@ -777,9 +891,10 @@ func (st *issueState) rollback(ctx context.Context) {
 		_ = st.issuer.Store.InsertAudit(ctx, st.in.ActorID, "certificate.rollback_crl_failed", "certificate", &st.certificate.ID, st.op.RequestID, "orchestrator", "failed", nil)
 	}
 	_ = st.issuer.Store.MarkCertificateRevoked(ctx, st.in.CommonName)
-	_ = st.issuer.Store.SetCertificateAssetConfigReady(ctx, st.certificate.ID, false, "")
-	_ = st.issuer.Store.DisableVpnCredentialsForCertificateAsset(ctx, st.certificate.ID)
-	_ = st.issuer.Store.MarkPolicyRevisionFailed(ctx, st.policy.ID)
+	_ = st.issuer.Store.SetCertificateAssetConfigReady(rollbackCtx, st.certificate.ID, false, "")
+	_ = st.issuer.Store.DisableVpnCredentialsForCertificateAsset(rollbackCtx, st.certificate.ID)
+	_ = st.issuer.Store.MarkPolicyRevisionFailed(rollbackCtx, st.policy.ID)
+	_ = st.issuer.Store.SetCertificateAssetState(rollbackCtx, st.certificate.ID, domain.CertificateAssetFailed)
 }
 func (st *issueState) writeAudit(ctx context.Context) (any, error) {
 	err := st.issuer.Store.InsertAudit(ctx, st.in.ActorID, "certificate.issued", "certificate", &st.certificate.ID, st.op.RequestID, "orchestrator", "succeeded", map[string]any{
