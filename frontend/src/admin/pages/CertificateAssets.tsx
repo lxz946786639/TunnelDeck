@@ -905,8 +905,8 @@ export default function CertificateAssets() {
               { key: "name", title: "证书名称", sortValue: (d) => d.name, render: (d) => (
                 <span>
                   <span className="inline-flex items-center gap-1.5">
+                    <Tag tone={isTempAsset(d) ? "warn" : "ok"}>{isTempAsset(d) ? "临时" : "普通"}</Tag>
                     {d.name}
-                    <Tag tone={isTempAsset(d) ? "ok" : "neutral"}>{isTempAsset(d) ? "临时" : "普通"}</Tag>
                   </span>
                   <small className="block text-ink-3">{certificateKind(d.platform)} · {ownership(d)}</small>
                 </span>
@@ -1117,7 +1117,7 @@ export default function CertificateAssets() {
           )}
           <DescList
             items={[
-              { label: "证书名称", value: <span className="inline-flex items-center gap-2">{detail.name} <Tag tone={isTempAsset(detail) ? "ok" : "neutral"}>{isTempAsset(detail) ? "临时" : "普通"}</Tag></span> },
+              { label: "证书名称", value: <span className="inline-flex items-center gap-2"><Tag tone={isTempAsset(detail) ? "warn" : "ok"}>{isTempAsset(detail) ? "临时" : "普通"}</Tag>{detail.name}</span> },
               { label: "平台", value: detail.platform + "（" + certificateKind(detail.platform) + "）" },
               { label: "归属", value: ownerName(detail, users) },
               { label: "证书 CN", value: detail.certCN || "—" },
