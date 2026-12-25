@@ -4,8 +4,8 @@ import (
 	"errors"
 	"net/http"
 
-	"ovpn-admin/internal/profile"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/profile"
+	"tunneldeck-openvpn/internal/store"
 )
 
 // clientEndpointGet returns the current client endpoint (the address embedded

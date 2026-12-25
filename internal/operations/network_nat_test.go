@@ -9,9 +9,9 @@ import (
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 
-	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/hostnat"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/domain"
+	"tunneldeck-openvpn/internal/hostnat"
+	"tunneldeck-openvpn/internal/store"
 )
 
 // stubHostNAT is a HostNATCollector stand-in for executor tests.

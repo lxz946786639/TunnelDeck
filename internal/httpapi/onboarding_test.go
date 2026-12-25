@@ -11,9 +11,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/auth"
-	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/auth"
+	"tunneldeck-openvpn/internal/domain"
+	"tunneldeck-openvpn/internal/store"
 )
 
 // callHandlerWithStoredUser invokes a handler with a session whose User is

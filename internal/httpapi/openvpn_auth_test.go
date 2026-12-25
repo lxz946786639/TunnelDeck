@@ -9,9 +9,9 @@ import (
 	"github.com/google/uuid"
 	"net/http"
 	"net/http/httptest"
-	"ovpn-admin/internal/agentclient"
-	"ovpn-admin/internal/config"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/agentclient"
+	"tunneldeck-openvpn/internal/config"
+	"tunneldeck-openvpn/internal/store"
 	"strings"
 	"testing"
 )

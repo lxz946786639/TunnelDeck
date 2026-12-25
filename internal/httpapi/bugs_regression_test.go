@@ -10,10 +10,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/auth"
-	"ovpn-admin/internal/config"
-	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/auth"
+	"tunneldeck-openvpn/internal/config"
+	"tunneldeck-openvpn/internal/domain"
+	"tunneldeck-openvpn/internal/store"
 )
 
 // withRequestContext injects an authenticated session and request id into the

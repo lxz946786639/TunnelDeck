@@ -19,11 +19,11 @@ import (
 	"strings"
 	"time"
 
-	"ovpn-admin/internal/agentprotocol"
-	"ovpn-admin/internal/config"
-	"ovpn-admin/internal/openvpn"
-	"ovpn-admin/internal/pki"
-	"ovpn-admin/internal/serverconf"
+	"tunneldeck-openvpn/internal/agentprotocol"
+	"tunneldeck-openvpn/internal/config"
+	"tunneldeck-openvpn/internal/openvpn"
+	"tunneldeck-openvpn/internal/pki"
+	"tunneldeck-openvpn/internal/serverconf"
 )
 
 var controlDir = "/run/tunneldeck"

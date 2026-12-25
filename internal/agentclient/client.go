@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"ovpn-admin/internal/agentprotocol"
+	"tunneldeck-openvpn/internal/agentprotocol"
 )
 
 // Client is the low privilege API side of the versioned Agent RPC. It exposes

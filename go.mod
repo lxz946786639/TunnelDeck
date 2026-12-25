@@ -1,4 +1,4 @@
-module ovpn-admin
+module tunneldeck-openvpn
 
 go 1.24.0
 

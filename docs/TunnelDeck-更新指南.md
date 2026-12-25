@@ -8,7 +8,7 @@
 
 现在做了两件事：
 
-1. **`.dockerignore` 排除无关目录**（frontend_bak、docs、charts 等），Go 构建层缓存不再被无关改动击穿。
+1. **`.dockerignore` 排除无关目录**（docs、scripts 等），Go 构建层缓存不再被无关改动击穿。
 2. **预编译产物直接部署**：Go 二进制在本机交叉编译（`GOOS=linux GOARCH=amd64`），前端产物提交在 `frontend/static`，Docker 只做 COPY 打包。
 
 ## 一键更新脚本

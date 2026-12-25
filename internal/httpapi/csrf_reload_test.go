@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"ovpn-admin/internal/agentclient"
-	"ovpn-admin/internal/config"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/agentclient"
+	"tunneldeck-openvpn/internal/config"
+	"tunneldeck-openvpn/internal/store"
 )
 
 // TestCSRFReloadFlowWithDB reproduces the exact browser flow that was failing:

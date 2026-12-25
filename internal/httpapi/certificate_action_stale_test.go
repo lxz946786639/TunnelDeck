@@ -2,7 +2,7 @@ package httpapi
 
 import (
 	"github.com/google/uuid"
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/domain"
 	"testing"
 )
 

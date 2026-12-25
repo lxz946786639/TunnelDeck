@@ -1,7 +1,7 @@
 package store
 
 import (
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 const (

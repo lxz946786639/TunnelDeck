@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/store"
 )
 
 const (

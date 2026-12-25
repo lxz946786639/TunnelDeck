@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 // QueueCertificateLifecycleOperation serializes lifecycle work by certificate

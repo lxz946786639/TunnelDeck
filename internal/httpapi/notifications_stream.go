@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/store"
 )
 
 var (

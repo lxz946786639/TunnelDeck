@@ -10,15 +10,15 @@ import (
 	"syscall"
 	"time"
 
-	"ovpn-admin/internal/agentclient"
-	"ovpn-admin/internal/auth"
-	"ovpn-admin/internal/config"
-	"ovpn-admin/internal/hostnat"
-	"ovpn-admin/internal/httpapi"
-	"ovpn-admin/internal/leadership"
-	"ovpn-admin/internal/operations"
-	"ovpn-admin/internal/serverconf"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/agentclient"
+	"tunneldeck-openvpn/internal/auth"
+	"tunneldeck-openvpn/internal/config"
+	"tunneldeck-openvpn/internal/hostnat"
+	"tunneldeck-openvpn/internal/httpapi"
+	"tunneldeck-openvpn/internal/leadership"
+	"tunneldeck-openvpn/internal/operations"
+	"tunneldeck-openvpn/internal/serverconf"
+	"tunneldeck-openvpn/internal/store"
 )
 
 func main() {

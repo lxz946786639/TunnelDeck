@@ -7,7 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 // SetVpnCredentialInitial creates or refreshes a credential with a real

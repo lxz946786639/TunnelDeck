@@ -10,7 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 // Requires TUNNELDECK_TEST_DATABASE_URL pointing to the shared test database.

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 func TestValidateTypeCoversP0P1(t *testing.T) {

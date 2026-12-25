@@ -14,7 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 // SystemSettings is the single source of truth for globally editable policy.

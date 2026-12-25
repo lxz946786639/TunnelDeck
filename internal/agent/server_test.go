@@ -5,7 +5,7 @@ import (
 	"net"
 	"testing"
 
-	"ovpn-admin/internal/config"
+	"tunneldeck-openvpn/internal/config"
 )
 
 func TestMaskLogLineRedactsSecrets(t *testing.T) {

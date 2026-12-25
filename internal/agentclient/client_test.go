@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"ovpn-admin/internal/agentprotocol"
+	"tunneldeck-openvpn/internal/agentprotocol"
 )
 
 func TestCertificateCallsPassDays(t *testing.T) {

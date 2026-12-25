@@ -7,8 +7,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/serverconf"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/serverconf"
+	"tunneldeck-openvpn/internal/store"
 )
 
 // serverStatus reports the OpenVPN service state for the service information

@@ -8,8 +8,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/operations"
+	"tunneldeck-openvpn/internal/domain"
+	"tunneldeck-openvpn/internal/operations"
 )
 
 func TestIssuancePreviewRejectsInvalidCredentialConfig(t *testing.T) {

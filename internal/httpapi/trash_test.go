@@ -6,8 +6,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"ovpn-admin/internal/auth"
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/auth"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 func TestTrashRoutesRequireAdmin(t *testing.T) {

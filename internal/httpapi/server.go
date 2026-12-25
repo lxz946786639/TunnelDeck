@@ -15,14 +15,14 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/agentclient"
-	"ovpn-admin/internal/auth"
-	"ovpn-admin/internal/config"
-	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/hostnat"
-	"ovpn-admin/internal/hostprobe"
-	"ovpn-admin/internal/operations"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/agentclient"
+	"tunneldeck-openvpn/internal/auth"
+	"tunneldeck-openvpn/internal/config"
+	"tunneldeck-openvpn/internal/domain"
+	"tunneldeck-openvpn/internal/hostnat"
+	"tunneldeck-openvpn/internal/hostprobe"
+	"tunneldeck-openvpn/internal/operations"
+	"tunneldeck-openvpn/internal/store"
 )
 
 type captchaService interface {

@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"ovpn-admin/internal/pathsafe"
+	"tunneldeck-openvpn/internal/pathsafe"
 )
 
 const (

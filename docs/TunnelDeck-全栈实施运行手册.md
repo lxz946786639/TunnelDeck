@@ -136,4 +136,3 @@ bash scripts/e2e-issue-test.sh
 - 生产网络环境 NAT/iptables 链
 - 旧 PKI/CCD 废止清单
 
-详见 `docs/TunnelDeck-阶段0-基线验证报告.md`。

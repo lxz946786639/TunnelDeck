@@ -12,11 +12,11 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/agentclient"
-	"ovpn-admin/internal/auth"
-	"ovpn-admin/internal/config"
-	"ovpn-admin/internal/domain"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/agentclient"
+	"tunneldeck-openvpn/internal/auth"
+	"tunneldeck-openvpn/internal/config"
+	"tunneldeck-openvpn/internal/domain"
+	"tunneldeck-openvpn/internal/store"
 )
 
 func requestWithSession(r *http.Request, user domain.User) *http.Request {

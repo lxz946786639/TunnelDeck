@@ -11,8 +11,8 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/auth"
-	"ovpn-admin/internal/domain"
+	"tunneldeck-openvpn/internal/auth"
+	"tunneldeck-openvpn/internal/domain"
 )
 
 func withNotificationAdminSession(r *http.Request) *http.Request {

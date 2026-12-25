@@ -6,7 +6,7 @@ import (
 	"log"
 	"time"
 
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/store"
 )
 
 // Alerter evaluates alert rules against the current system state and creates

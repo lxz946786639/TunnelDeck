@@ -11,9 +11,9 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/agentclient"
-	"ovpn-admin/internal/openvpn"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/agentclient"
+	"tunneldeck-openvpn/internal/openvpn"
+	"tunneldeck-openvpn/internal/store"
 )
 
 // Collector polls the agent for OpenVPN status snapshots and persists them.

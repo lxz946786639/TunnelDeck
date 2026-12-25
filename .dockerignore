@@ -11,18 +11,11 @@ easyrsa_slave
 ccd
 ccd_master
 ccd_slave
-werf.yaml
 frontend/node_modules
 frontend/static/dist
 openvpn-web-ui
 openvpn-ui
-openvpn-admin
-ovpn-admin
 
-docker-compose.yaml
-docker-compose-slave.yaml
-img
-dashboard
 .helm
 
 # TunnelDeck 构建无关目录（避免改动这些目录时 Go/前端构建层缓存失效）
@@ -32,26 +25,16 @@ easyrsa_slave
 ccd
 ccd_master
 ccd_slave
-frontend_bak
 openvpn-web-ui
 openvpn-ui
-openvpn-admin
-ovpn-admin
-charts
-dashboard
-img
 helm
 .helm
 setup
 templates
 docs
 scripts
-docker-compose.yaml
-docker-compose-slave.yaml
 docker-compose.staging.yml
 Dockerfile.openvpn
-Dockerfile.ovpn-admin
-werf.yaml
 *.md
 LICENSE
 Makefile

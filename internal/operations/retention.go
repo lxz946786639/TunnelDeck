@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"ovpn-admin/internal/pathsafe"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/pathsafe"
+	"tunneldeck-openvpn/internal/store"
 )
 
 // RetentionWorker applies the retention policy configured in system settings:

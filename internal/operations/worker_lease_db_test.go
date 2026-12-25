@@ -9,7 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/store"
 )
 
 func leaseTestStore(t *testing.T) *store.Store {

@@ -12,10 +12,10 @@ import (
 
 	"github.com/google/uuid"
 
-	"ovpn-admin/internal/agentclient"
-	"ovpn-admin/internal/config"
-	"ovpn-admin/internal/operations"
-	"ovpn-admin/internal/store"
+	"tunneldeck-openvpn/internal/agentclient"
+	"tunneldeck-openvpn/internal/config"
+	"tunneldeck-openvpn/internal/operations"
+	"tunneldeck-openvpn/internal/store"
 )
 
 // TestAlertsEndpointReadableFieldsWithDB verifies that GET /api/v1/alerts
