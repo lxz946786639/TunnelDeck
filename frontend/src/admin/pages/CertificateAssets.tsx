@@ -325,7 +325,6 @@ export default function CertificateAssets() {
   const [reviewConfig, setReviewConfig] = useState<{
     certificate_name: string;
     platform: string;
-    reason: string;
     validity_days: number;
     fixed_ip: string;
     draft: PolicyDraft;
@@ -729,12 +728,12 @@ export default function CertificateAssets() {
     setReviewConfig({
       certificate_name: r.certificate_name,
       platform: r.platform || "Windows",
-      reason: r.reason || "",
       validity_days: r.validity_days || 365,
       fixed_ip: r.fixed_ip || "",
       draft,
       coverageExceptionNote: r.coverage_exception_note || "",
-      reviewNote: "",
+      // 审批通过默认填写"同意"，管理员可改可清空；拒绝必须另行填写原因。
+      reviewNote: action === "approve" ? "同意" : "",
     });
     setReviewTarget({ request: r, action });
     setReviewActiveRevision(null);
@@ -782,7 +781,6 @@ export default function CertificateAssets() {
         ? {
             certificate_name: reviewConfig.certificate_name,
             platform: reviewConfig.platform,
-            reason: reviewConfig.reason,
             validity_days: reviewConfig.validity_days,
             fixed_ip: reviewConfig.fixed_ip,
             policy,
@@ -1384,7 +1382,8 @@ export default function CertificateAssets() {
               loading={busy}
               disabled={
                 !reviewConfig ||
-                reviewConfig.reviewNote.trim().length === 0 ||
+                // 审批信息仅拒绝时必填；通过时默认"同意"且可清空（与后端契约一致）。
+                (reviewTarget?.action === "reject" && reviewConfig.reviewNote.trim().length === 0) ||
                 (reviewTarget?.action === "approve" &&
                   (reviewConfig.certificate_name.trim().length < 2 ||
                     !Number.isInteger(reviewConfig.validity_days) ||
@@ -1432,8 +1431,10 @@ export default function CertificateAssets() {
                     />
                   </Field>
                 </div>
-                <Field label="申请理由">
-                  <Input value={reviewConfig.reason} onChange={(e) => setReviewConfig({ ...reviewConfig, reason: e.target.value })} />
+                <Field label="申请理由" hint="用户提交申请时填写，审批时不可修改">
+                  <p className="rounded-md border border-line bg-subtle px-3 py-2 text-sm text-ink-2">
+                    {reviewTarget.request.reason || "未填写"}
+                  </p>
                 </Field>
                 <div className="space-y-3 rounded-md border border-line bg-subtle px-3 py-3">
                   <p className="text-sm font-medium">申请要求核对</p>
