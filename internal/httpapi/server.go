@@ -72,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 	protected.HandleFunc("POST /api/v1/me/password", s.changePassword)
 	protected.HandleFunc("PATCH /api/v1/me/profile", s.updateMyProfile)
 	protected.Handle("/api/v1/me/verification", http.HandlerFunc(s.myVerification))
+	protected.Handle("/api/v1/me/onboarding", http.HandlerFunc(s.myOnboarding))
 	protected.HandleFunc("GET /api/v1/me/certificates", s.myCertificateAssets)
 	protected.Handle("GET /api/v1/audit-events", requireRole(domain.RoleAdmin, http.HandlerFunc(s.auditEvents)))
 	protected.Handle("GET /api/v1/operations", requireRole(domain.RoleAdmin, http.HandlerFunc(s.operationList)))

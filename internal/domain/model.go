@@ -190,10 +190,13 @@ type User struct {
 	Temporary          bool         `json:"temporary"`
 	Note               string       `json:"note"`
 	MustChangePassword bool         `json:"must_change_password"`
-	CreatedAt          time.Time    `json:"created_at"`
-	UpdatedAt          time.Time    `json:"updated_at"`
-	DeletedAt          *time.Time   `json:"deleted_at,omitempty"`
-	DeletePending      bool         `json:"delete_pending"`
+	// OnboardingCompletedAt is set the first time the user finishes or
+	// dismisses the portal onboarding guide. NULL means the guide still shows.
+	OnboardingCompletedAt *time.Time `json:"onboarding_completed_at,omitempty"`
+	CreatedAt             time.Time  `json:"created_at"`
+	UpdatedAt             time.Time  `json:"updated_at"`
+	DeletedAt             *time.Time `json:"deleted_at,omitempty"`
+	DeletePending         bool       `json:"delete_pending"`
 }
 
 // CertificateVersionBrief is the latest certificate projection attached to

@@ -13,6 +13,7 @@ export type ApiUser = {
   temporary: boolean
   note: string
   must_change_password: boolean
+  onboarding_completed_at?: string
   created_at: string
   updated_at: string
   delete_pending?: boolean

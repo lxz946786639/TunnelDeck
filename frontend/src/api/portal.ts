@@ -29,6 +29,14 @@ export const updateMyProfile = (input: { display_name: string }) =>
 export const myVerificationRequest = (signal?: AbortSignal) =>
   apiFetch<{ request: ApiUserVerificationRequest | null }>("/me/verification", { signal });
 
+/** 门户操作引导：读取真实进度信号（客户端是否已下载）。 */
+export const myOnboardingProgress = (signal?: AbortSignal) =>
+  apiFetch<{ client_package_downloaded: boolean }>("/me/onboarding", { signal });
+
+/** 标记引导已完成或已跳过（幂等，首次时间优先）。 */
+export const completeOnboarding = () =>
+  apiFetch<{ ok: boolean }>("/me/onboarding", { method: "POST" });
+
 export const submitVerification = (realName: string) =>
   apiFetch<{ request: ApiUserVerificationRequest }>("/me/verification", {
     method: "POST",

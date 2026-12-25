@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect } from "react";
 import Contact from "./Contact";
+import { PortalOnboardingProvider } from "./Onboarding";
 import PortalShell from "./PortalShell";
 import { PortalStoreProvider } from "./store";
 import { ForbiddenState, LoadingBlock } from "../ds/feedback";
@@ -64,9 +65,11 @@ export default function PortalApp({ path }: { path: string }) {
   }
   return (
     <PortalStoreProvider session={session!}>
-      <PortalShell>
-        <Suspense fallback={<LoadingBlock rows={6} label="正在加载页面…" />}>{page}</Suspense>
-      </PortalShell>
+      <PortalOnboardingProvider>
+        <PortalShell>
+          <Suspense fallback={<LoadingBlock rows={6} label="正在加载页面…" />}>{page}</Suspense>
+        </PortalShell>
+      </PortalOnboardingProvider>
     </PortalStoreProvider>
   );
 }

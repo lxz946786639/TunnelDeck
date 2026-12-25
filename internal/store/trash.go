@@ -25,10 +25,10 @@ type TrashItem struct {
 }
 
 func (s *Store) FindUserAny(ctx context.Context, id uuid.UUID) (domain.User, error) {
-	row := s.DB.QueryRowContext(ctx, "SELECT id, username, display_name, source, verified, real_name, role, account_type, state, valid_from, valid_until, temporary, note, must_change_password, created_at, updated_at, deleted_state IS NOT NULL FROM users WHERE id = $1", id)
+	row := s.DB.QueryRowContext(ctx, "SELECT id, username, display_name, source, verified, real_name, role, account_type, state, valid_from, valid_until, temporary, note, must_change_password, created_at, updated_at, onboarding_completed_at, deleted_state IS NOT NULL FROM users WHERE id = $1", id)
 	var u domain.User
 	var role, state string
-	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Source, &u.Verified, &u.RealName, &role, &u.AccountType, &state, &u.ValidFrom, &u.ValidUntil, &u.Temporary, &u.Note, &u.MustChangePassword, &u.CreatedAt, &u.UpdatedAt, &u.DeletePending); err != nil {
+	if err := row.Scan(&u.ID, &u.Username, &u.DisplayName, &u.Source, &u.Verified, &u.RealName, &role, &u.AccountType, &state, &u.ValidFrom, &u.ValidUntil, &u.Temporary, &u.Note, &u.MustChangePassword, &u.CreatedAt, &u.UpdatedAt, &u.OnboardingCompletedAt, &u.DeletePending); err != nil {
 		return u, err
 	}
 	u.Role = domain.Role(role)

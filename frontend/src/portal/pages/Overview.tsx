@@ -11,6 +11,7 @@ import { accountTypeLabel, myProfile } from "../portalApi";
 import Contact from "../Contact";
 
 import { usePortal } from "../store";
+import { OnboardingEntry } from "../Onboarding";
 import { CertTag, PlatformIcon, certificateUnavailable, expiryText } from "./CertificateAssets";
 import type { PortalCertificateAsset } from "../store";
 
@@ -44,6 +45,8 @@ export default function Overview() {
         <h1 className="text-xl font-semibold">你好，{me.displayName}</h1>
         <p className="mt-1 text-sm text-ink-2">这里只显示你本人的 VPN 状态、证书与使用记录。</p>
       </div>
+
+      <OnboardingEntry />
 
       {!loading &&
         !error &&
