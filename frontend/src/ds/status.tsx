@@ -74,7 +74,7 @@ export function OnlineBadge({ label = '在线', className }: { label?: string; c
   return (
     <span className={cx('inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-medium text-ok', className)}>
       <span className="relative inline-flex size-2 shrink-0" aria-hidden>
-        <span className="absolute inset-0 animate-breathe rounded-full bg-ok" />
+        <span className="absolute inset-0 animate-breathe rounded-full bg-[radial-gradient(circle,var(--color-ok)_0%,transparent_72%)]" />
         <span className="m-auto size-1.5 rounded-full bg-ok" />
       </span>
       {label}
