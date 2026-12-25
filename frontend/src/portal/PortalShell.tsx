@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { ShieldCheck, Activity, House, LifeBuoy, MonitorSmartphone, ClipboardList } from "lucide-react";
+import { ShieldCheck, Activity, House, LifeBuoy, MonitorSmartphone } from "lucide-react";
 import { Link, useRouter } from "../lib/router";
 import { LogoMark } from "../ds/brand";
 import { cx } from "../ds/cx";
@@ -10,7 +10,6 @@ import UserMenu from "../shared/UserMenu";
 export const portalNav = [
   { path: "/portal/overview", label: "概览", icon: House },
   { path: "/portal/certificates", label: "我的证书", icon: MonitorSmartphone },
-  { path: "/portal/requests", label: "我的申请", icon: ClipboardList },
   { path: "/portal/history", label: "连接与流量", icon: Activity },
   { path: "/portal/help", label: "客户端与帮助", icon: LifeBuoy },
   { path: "/portal/security", label: "个人安全", icon: ShieldCheck },
@@ -57,7 +56,7 @@ export default function PortalShell({ children }: { children: ReactNode }) {
       </header>
       <main className="mx-auto max-w-[1120px] px-4 py-5 lg:px-6 lg:py-6">{children}</main>
       <nav
-        className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-6 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
+        className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-5 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden"
         aria-label="门户导航"
       >
         {portalNav.map((n) => {

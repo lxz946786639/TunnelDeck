@@ -1,18 +1,18 @@
 import { useEffect, useState } from "react";
-import { ClipboardList, FileText, LoaderCircle } from "lucide-react";
+import { ArrowLeft, ClipboardList, FileText, LoaderCircle } from "lucide-react";
 
-import { myCertificateRequestDetail } from "../../api/portal";
-import type { ApiAuditEvent, ApiOperation } from "../../api/types";
-import { Button, Card, DescList, Mono, PageHeader } from "../../ds/primitives";
-import { Drawer } from "../../ds/overlay";
-import { EmptyState, ErrorState, LoadingBlock, Banner } from "../../ds/feedback";
-import { Tag, OpStatusTag, opStatusMeta } from "../../ds/status";
-import { TaskSteps } from "../../ds/task";
-import { fmtDateTime, requestFailureMessage } from "../../lib/format";
-import type { OpStep } from "../../state/ops";
-import Contact from "../Contact";
-import { usePortal, type PortalRequest } from "../store";
-import { useSystemSettings } from "../../state/systemSettings";
+import { myCertificateRequestDetail } from "../api/portal";
+import type { ApiAuditEvent, ApiOperation } from "../api/types";
+import { Button, Card, DescList } from "../ds/primitives";
+import { Modal } from "../ds/overlay";
+import { EmptyState, ErrorState, LoadingBlock, Banner } from "../ds/feedback";
+import { Tag, OpStatusTag, opStatusMeta } from "../ds/status";
+import { TaskSteps } from "../ds/task";
+import { fmtDateTime, requestFailureMessage } from "../lib/format";
+import type { OpStep } from "../state/ops";
+import Contact from "./Contact";
+import { usePortal, type PortalRequest } from "./store";
+import { useSystemSettings } from "../state/systemSettings";
 
 /** 申请展示状态：服务端推导（与凭据揭示解耦），此处只做中文映射。 */
 const displayMeta: Record<string, { label: string; tone: "brand" | "warn" | "ok" | "bad" | "neutral"; spinning?: boolean }> = {
@@ -200,110 +200,146 @@ function RequestTimeline({ request }: { request: PortalRequest }) {
   );
 }
 
-export default function Requests() {
+/** 单条申请的详情内容：申请信息 + 处理记录时间线（原抽屉主体内容）。 */
+function RequestDetail({ request }: { request: PortalRequest }) {
+  const settings = useSystemSettings();
+  return (
+    <div className="space-y-5">
+      <section>
+        <h3 className="mb-2 text-sm font-semibold text-ink">申请信息</h3>
+        <DescList
+          items={[
+            { label: "类型", value: requestKindLabel(request.kind) },
+            { label: "平台", value: request.platform },
+            { label: "申请理由", value: request.reason || "—" },
+            { label: "有效期", value: request.kind === "quick_temp" ? `${settings.temp_cert_validity_hours ?? 24} 小时` : request.validityDays + " 天" },
+            { label: "固定 IP", value: request.fixedIp || "动态分配" },
+            { label: "申请网段", value: request.requestedRoutes?.length ? request.requestedRoutes.join("、") : "—" },
+            { label: "密码方式", value: request.kind === "quick_temp" ? "系统自动生成（不可修改）" : request.vpnCredentialMode === "manual" ? "手动设置" : "自动生成" },
+            { label: "提交时间", value: fmtDateTime(request.createdAt) },
+            { label: "审核时间", value: request.status === "pending" ? "待审核" : request.reviewedAt ? fmtDateTime(request.reviewedAt) : "—" },
+            {
+              label: "当前状态",
+              value: (
+                <Tag tone={displayMeta[request.displayState]?.tone ?? "neutral"}>
+                  {requestDisplayLabel(request.displayState)}
+                </Tag>
+              ),
+            },
+          ]}
+        />
+      </section>
+      <section>
+        <h3 className="mb-2 text-sm font-semibold text-ink">处理记录</h3>
+        <RequestTimeline request={request} />
+      </section>
+    </div>
+  );
+}
+
+/**
+ * 「我的申请」弹窗：申请列表 + 处理记录在同一弹窗内切换视图。
+ * 传入 certificateId 时只显示该证书相关的申请；恰有 1 条时打开即直接进入处理记录视图。
+ */
+export function MyRequestsDialog({
+  open,
+  onClose,
+  certificateId,
+}: {
+  open: boolean;
+  onClose: () => void;
+  certificateId?: string;
+}) {
   const { requests, stale, error, refresh } = usePortal();
   const settings = useSystemSettings();
+  const scoped = certificateId ? requests.filter((r) => r.certificateId === certificateId) : requests;
   const [openId, setOpenId] = useState<string | null>(null);
-  const open = requests.find((r) => r.id === openId) ?? null;
+  // 证书详情入口且恰有一条相关申请时，跳过列表直接显示处理记录。
+  const [autoId, setAutoId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!open) {
+      setOpenId(null);
+      setAutoId(null);
+      return;
+    }
+    if (certificateId && scoped.length === 1) setAutoId(scoped[0].id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, certificateId]);
+
+  const activeId = openId ?? (autoId && scoped.some((r) => r.id === autoId) ? autoId : null);
+  const active = scoped.find((r) => r.id === activeId) ?? null;
 
   return (
-    <>
-      <PageHeader
-        title="我的申请"
-        desc="普通证书的新增与重签需管理员审核；临时证书免审批自动签发。签发完成后可在「我的证书」中查看凭据。"
-      />
-      {error && !stale ? (
-        <Card>
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={active ? "申请处理记录" : certificateId ? "证书申请进度" : "我的申请"}
+      desc={active ? active.certificateName : undefined}
+      width={640}
+      footer={
+        active && certificateId === undefined ? (
+          <Button icon={<ArrowLeft className="size-3.5" />} onClick={() => setOpenId(null)}>
+            返回列表
+          </Button>
+        ) : undefined
+      }
+    >
+      {!active ? (
+        error && !stale ? (
           <ErrorState onRetry={() => void refresh()} />
-        </Card>
-      ) : stale ? (
-        <Card>
+        ) : stale ? (
           <LoadingBlock rows={4} />
-        </Card>
-      ) : !requests.length ? (
-        <Card>
+        ) : !scoped.length ? (
           <EmptyState
+            compact
             icon={<ClipboardList className="size-5" />}
             title="暂无申请"
-            desc="在「我的证书」中申请新增证书、重签或续期证书，提交后可在这里跟踪处理进度。"
+            desc={certificateId ? "该证书暂无相关申请记录。" : "申请新增证书、重签或续期证书，提交后可在这里跟踪处理进度。"}
           />
-        </Card>
-      ) : (
-        <ul className="space-y-3">
-          {requests.map((r) => {
-            const meta = displayMeta[r.displayState] ?? { label: r.displayState, tone: "neutral" as const };
-            return (
-              <li key={r.id}>
-                <Card className="p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium text-ink">
-                        {requestKindLabel(r.kind)} · {r.certificateName}
-                      </p>
-                      <p className="mt-0.5 text-xs text-ink-3">
-                        {r.platform} · 提交于 {fmtDateTime(r.createdAt)}
-                      </p>
-                      <p className="mt-1 text-xs text-ink-2">
-                        有效期 {r.kind === "quick_temp" ? `${settings.temp_cert_validity_hours ?? 24} 小时` : `${r.validityDays} 天`} · 固定 IP {r.fixedIp || "动态"} · 密码
-                        {r.kind === "quick_temp" ? "系统自动生成" : r.vpnCredentialMode === "manual" ? "手动设置" : "自动生成"}
-                      </p>
-                      <p className="mt-1 text-xs text-ink-2">{requestDisplayHint(r)}</p>
-                      {r.displayState !== "pending" && (
-                        <p className="mt-1 text-xs text-ink-2">
-                          有疑问？ <Contact />
+        ) : (
+          <ul className="space-y-3">
+            {scoped.map((r) => {
+              const meta = displayMeta[r.displayState] ?? { label: r.displayState, tone: "neutral" as const };
+              return (
+                <li key={r.id}>
+                  <Card className="p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium text-ink">
+                          {requestKindLabel(r.kind)} · {r.certificateName}
                         </p>
-                      )}
+                        <p className="mt-0.5 text-xs text-ink-3">
+                          {r.platform} · 提交于 {fmtDateTime(r.createdAt)}
+                        </p>
+                        <p className="mt-1 text-xs text-ink-2">
+                          有效期 {r.kind === "quick_temp" ? `${settings.temp_cert_validity_hours ?? 24} 小时` : `${r.validityDays} 天`} · 固定 IP {r.fixedIp || "动态"} · 密码
+                          {r.kind === "quick_temp" ? "系统自动生成" : r.vpnCredentialMode === "manual" ? "手动设置" : "自动生成"}
+                        </p>
+                        <p className="mt-1 text-xs text-ink-2">{requestDisplayHint(r)}</p>
+                        {r.displayState !== "pending" && (
+                          <p className="mt-1 text-xs text-ink-2">
+                            有疑问？ <Contact />
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex shrink-0 flex-col items-end gap-2">
+                        <Tag tone={meta.tone} icon={meta.spinning ? <LoaderCircle className="size-3.5 animate-spin" /> : undefined}>
+                          {meta.label}
+                        </Tag>
+                        <Button size="sm" icon={<FileText className="size-3.5" />} onClick={() => setOpenId(r.id)}>
+                          查看处理记录
+                        </Button>
+                      </div>
                     </div>
-                    <div className="flex shrink-0 flex-col items-end gap-2">
-                      <Tag tone={meta.tone} icon={meta.spinning ? <LoaderCircle className="size-3.5 animate-spin" /> : undefined}>
-                        {meta.label}
-                      </Tag>
-                      <Button size="sm" icon={<FileText className="size-3.5" />} onClick={() => setOpenId(r.id)}>
-                        查看处理记录
-                      </Button>
-                    </div>
-                  </div>
-                </Card>
-              </li>
-            );
-          })}
-        </ul>
+                  </Card>
+                </li>
+              );
+            })}
+          </ul>
+        )
+      ) : (
+        <RequestDetail request={active} />
       )}
-
-      <Drawer open={!!open} onClose={() => setOpenId(null)} title={open ? (open.kind === "quick_temp" ? "临时证书申请" : requestKindLabel(open.kind) + "申请") : ""} subtitle={open?.certificateName} width={560}>
-        {open && (
-          <div className="space-y-5">
-            <section>
-              <h3 className="mb-2 text-sm font-semibold text-ink">申请信息</h3>
-              <DescList
-                items={[
-                  { label: "类型", value: requestKindLabel(open.kind) },
-                  { label: "平台", value: open.platform },
-                  { label: "申请理由", value: open.reason || "—" },
-                  { label: "有效期", value: open.kind === "quick_temp" ? `${settings.temp_cert_validity_hours ?? 24} 小时` : open.validityDays + " 天" },
-                  { label: "固定 IP", value: open.fixedIp || "动态分配" },
-                  { label: "申请网段", value: open.requestedRoutes?.length ? open.requestedRoutes.join("、") : "—" },
-                  { label: "密码方式", value: open.kind === "quick_temp" ? "系统自动生成（不可修改）" : open.vpnCredentialMode === "manual" ? "手动设置" : "自动生成" },
-                  { label: "提交时间", value: fmtDateTime(open.createdAt) },
-                  { label: "审核时间", value: open.status === "pending" ? "待审核" : open.reviewedAt ? fmtDateTime(open.reviewedAt) : "—" },
-                  {
-                    label: "当前状态",
-                    value: (
-                      <Tag tone={displayMeta[open.displayState]?.tone ?? "neutral"}>
-                        {requestDisplayLabel(open.displayState)}
-                      </Tag>
-                    ),
-                  },
-                ]}
-              />
-            </section>
-            <section>
-              <h3 className="mb-2 text-sm font-semibold text-ink">处理记录</h3>
-              <RequestTimeline request={open} />
-            </section>
-          </div>
-        )}
-      </Drawer>
-    </>
+    </Modal>
   );
 }

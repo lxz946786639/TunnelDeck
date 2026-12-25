@@ -63,7 +63,7 @@ export default function Overview() {
               title={`“${d.name}” · ${expiryText(d)}`}
               action={
                 <Link
-                  to={req ? "/portal/requests" : "/portal/certificates/" + d.id}
+                  to={"/portal/certificates/" + d.id}
                   className="text-sm font-medium text-brand hover:underline"
                 >
                   {temp ? (expired ? "去续期" : "查看证书") : req ? "查看进度" : "申请重签"}
@@ -144,7 +144,7 @@ export default function Overview() {
             ["VPN 可用性", !usable.length ? "暂无可用证书" : stale ? "未知" : "可用", "/portal/certificates"],
             ["在线证书", stale ? "未知" : online + " 台", "/portal/certificates"],
             ["证书名额（含预占）", `${active.length + reserved} / 3`, "/portal/certificates"],
-            ["待处理申请", pending.length + " 项", "/portal/requests"],
+            ["待处理申请", pending.length + " 项", "/portal/certificates"],
           ].map(([label, value, to]) => (
             <Link key={label} to={to} className="border-line px-4 even:border-l hover:text-brand sm:not-first:border-l">
               <p className="text-xs text-ink-3">{label}</p>
