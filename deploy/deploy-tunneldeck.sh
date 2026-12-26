@@ -17,7 +17,7 @@ set -euo pipefail
 DEPLOY_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$DEPLOY_DIR"
 COMPOSE="docker compose -f docker-compose.tunneldeck.yml"
-API_PORT="${TUNNELDECK_API_PORT:-18084}"
+API_PORT="${TUNNELDECK_API_PORT:-1196}"
 # Resolve the host socket group at deploy time; never bake one host's gid into
 # the image. This also supports a socket owned by gid 0.
 if [ -z "${TUNNELDECK_DOCKER_GID:-}" ] && [ -S /var/run/docker.sock ]; then
@@ -148,7 +148,7 @@ RUN chmod +x /app/tunneldeck-api
 COPY migrations /app/migrations
 COPY frontend/static /app/frontend/static
 USER tunneldeck
-EXPOSE 18080
+EXPOSE 1196
 ENTRYPOINT ["/app/tunneldeck-api"]
 EOF
     cp Dockerfile.tunneldeck .build/Dockerfile.tunneldeck.bak
@@ -187,7 +187,7 @@ RUN chmod +x /app/tunneldeck-api
 COPY migrations /app/migrations
 COPY frontend/static /app/frontend/static
 USER tunneldeck
-EXPOSE 18080
+EXPOSE 1196
 ENTRYPOINT ["/app/tunneldeck-api"]
 EOF
     cp Dockerfile.tunneldeck .build/Dockerfile.tunneldeck.bak

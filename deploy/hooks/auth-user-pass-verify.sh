@@ -9,7 +9,7 @@
 # The password is never logged or echoed. Exit 0 = allow, nonzero = reject.
 set -eu
 
-API_URL="${TUNNELDECK_VPN_AUTH_URL:-http://tunneldeck-api:18084/api/v1/openvpn/auth}"
+API_URL="${TUNNELDECK_VPN_AUTH_URL:-http://tunneldeck-api:1196/api/v1/openvpn/auth}"
 SHARED_SECRET="${TUNNELDECK_VPN_AUTH_SHARED_SECRET:-}"
 SHARED_SECRET_FILE="${TUNNELDECK_VPN_AUTH_SHARED_SECRET_FILE:-/run/tunneldeck/vpn-auth-shared-secret}"
 

@@ -35,5 +35,5 @@ COPY --from=go-build /out/tunneldeck-api /app/tunneldeck-api
 COPY migrations /app/migrations
 COPY --from=frontend-build /src/frontend/static /app/frontend/static
 USER tunneldeck
-EXPOSE 18080
+EXPOSE 1196
 ENTRYPOINT ["/app/tunneldeck-api"]

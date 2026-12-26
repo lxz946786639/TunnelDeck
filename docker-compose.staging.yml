@@ -32,7 +32,7 @@ services:
       dockerfile: Dockerfile.tunneldeck
     environment:
       TUNNELDECK_ENV: staging
-      TUNNELDECK_API_LISTEN: 0.0.0.0:18080
+      TUNNELDECK_API_LISTEN: 0.0.0.0:1196
       TUNNELDECK_DATABASE_URL: postgres://tunneldeck:tunneldeck-staging-only@tunneldeck-postgres:5432/tunneldeck_staging?sslmode=disable
       TUNNELDECK_BOOTSTRAP_PASSWORD: change-me-in-staging
       TUNNELDECK_COOKIE_SECURE: "false"
@@ -40,7 +40,7 @@ services:
       TUNNELDECK_AGENT_SOCKET: /run/tunneldeck/agent.sock
       TUNNELDECK_CLIENT_PACKAGE_PATH: /var/lib/tunneldeck/client-packages
     ports:
-      - "18080:18080"
+      - "1196:1196"
     volumes:
       - tunneldeck-staging-agent-socket:/run/tunneldeck
       - ./client-packages:/var/lib/tunneldeck/client-packages
@@ -57,7 +57,7 @@ services:
     volumes:
       - tunneldeck-staging-openvpn:/etc/openvpn
     ports:
-      - "127.0.0.1:11194:1194/udp"
+      - "127.0.0.1:1195:1194/udp"
 
 volumes:
   tunneldeck-staging-pg:

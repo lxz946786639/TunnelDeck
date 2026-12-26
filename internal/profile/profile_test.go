@@ -10,7 +10,7 @@ func TestBuild(t *testing.T) {
 		CertificateName:  "dev-1",
 		CommonName:       "dev-1",
 		RemoteHost:       "vpn.example.com",
-		RemotePort:       11194,
+		RemotePort:       1195,
 		Protocol:         "tcp",
 		CASuffix:         "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----",
 		TLSCryptSuffix:   "-----BEGIN OpenVPN Static key V1-----\nYQ==\n-----END OpenVPN Static key V1-----",
@@ -32,7 +32,7 @@ func TestBuild(t *testing.T) {
 			t.Errorf("profile must not contain %q", forbidden)
 		}
 	}
-	for _, want := range []string{"client\n", "auth-user-pass\n", "remote vpn.example.com 11194\n", "proto tcp\n", "cipher AES-256-GCM\n", "<ca>\n", "<tls-crypt>\n", "<cert>\n", "<key>\n", "route 192.168.1.0 255.255.255.0\n", "dhcp-option DNS 1.1.1.1\n", "topology subnet\n"} {
+	for _, want := range []string{"client\n", "auth-user-pass\n", "remote vpn.example.com 1195\n", "proto tcp\n", "cipher AES-256-GCM\n", "<ca>\n", "<tls-crypt>\n", "<cert>\n", "<key>\n", "route 192.168.1.0 255.255.255.0\n", "dhcp-option DNS 1.1.1.1\n", "topology subnet\n"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q", want)
 		}
@@ -51,7 +51,7 @@ func TestBuildFullTunnelAddsDefaultGateway(t *testing.T) {
 		CertificateName:  "dev-full",
 		CommonName:       "dev-full",
 		RemoteHost:       "vpn.example.com",
-		RemotePort:       11194,
+		RemotePort:       1195,
 		Protocol:         "tcp",
 		CASuffix:         "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----",
 		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----",
@@ -85,7 +85,7 @@ func TestBuildSplitTunnelDoesNotAddDefaultGateway(t *testing.T) {
 		CertificateName:  "dev-split",
 		CommonName:       "dev-split",
 		RemoteHost:       "vpn.example.com",
-		RemotePort:       11194,
+		RemotePort:       1195,
 		Protocol:         "tcp",
 		CASuffix:         "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----",
 		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----",

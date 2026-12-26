@@ -1,5 +1,5 @@
 # TunnelDeck 完整部署 Compose（当前 227 部署为测试环境）
-# 与旧 ovp 栈完全隔离：API 18084、OpenVPN 11194、management 8990
+# 端口：API 1196、OpenVPN 1195、management 8990
 # 部署目录 /opt/docker-data/TunnelDeck，PKI/CCD 均为独立目录
 
 services:
@@ -85,7 +85,7 @@ services:
     restart: unless-stopped
     environment:
       TUNNELDECK_ENV: production
-      TUNNELDECK_API_LISTEN: 0.0.0.0:18084
+      TUNNELDECK_API_LISTEN: 0.0.0.0:1196
       TUNNELDECK_DATABASE_URL: postgres://tunneldeck:${TUNNELDECK_DB_PASSWORD:?set TUNNELDECK_DB_PASSWORD in .env}@tunneldeck-postgres:5432/tunneldeck?sslmode=disable
       TUNNELDECK_BOOTSTRAP_PASSWORD: ${TUNNELDECK_BOOTSTRAP_PASSWORD:?set TUNNELDECK_BOOTSTRAP_PASSWORD in .env}
       TUNNELDECK_COOKIE_SECURE: "false"
@@ -102,7 +102,7 @@ services:
       TUNNELDECK_VPN_AUTH_SHARED_SECRET: ${TUNNELDECK_VPN_AUTH_SHARED_SECRET:?set TUNNELDECK_VPN_AUTH_SHARED_SECRET in .env}
       TUNNELDECK_VPN_CREDENTIAL_SECRET: ${TUNNELDECK_VPN_CREDENTIAL_SECRET:?set TUNNELDECK_VPN_CREDENTIAL_SECRET in .env}
     ports:
-      - "18084:18084"
+      - "1196:1196"
     volumes:
       - tunneldeck-socket:/run/tunneldeck
       - tunneldeck-backups:/var/lib/tunneldeck/backups
@@ -137,7 +137,7 @@ services:
     init: true
     environment:
       TUNNELDECK_VPN_AUTH_SHARED_SECRET: ${TUNNELDECK_VPN_AUTH_SHARED_SECRET:?set TUNNELDECK_VPN_AUTH_SHARED_SECRET in .env}
-      TUNNELDECK_VPN_AUTH_URL: http://tunneldeck-api:18084/api/v1/openvpn/auth
+      TUNNELDECK_VPN_AUTH_URL: http://tunneldeck-api:1196/api/v1/openvpn/auth
     cap_add:
       - NET_ADMIN
     sysctls:
@@ -155,8 +155,8 @@ services:
     devices:
       - /dev/net/tun:/dev/net/tun
     ports:
-      - "11194:1194/tcp"
-      - "11194:1194/udp"
+      - "1195:1194/tcp"
+      - "1195:1194/udp"
     volumes:
       - ./conf/server.conf:/etc/openvpn/server.conf:ro
       - tunneldeck-pki:/etc/openvpn/pki

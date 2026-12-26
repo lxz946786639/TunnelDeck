@@ -5,7 +5,7 @@
 set -euo pipefail
 set +x
 
-: "${TUNNELDECK_E2E_BASE_URL:?set TUNNELDECK_E2E_BASE_URL (for example http://127.0.0.1:18084)}"
+: "${TUNNELDECK_E2E_BASE_URL:?set TUNNELDECK_E2E_BASE_URL (for example http://127.0.0.1:1196)}"
 : "${TUNNELDECK_E2E_USERNAME:?set TUNNELDECK_E2E_USERNAME}"
 : "${TUNNELDECK_E2E_PASSWORD:?set TUNNELDECK_E2E_PASSWORD}"
 : "${TUNNELDECK_E2E_CAPTCHA_ID:?fetch a fresh /api/v1/auth/captcha and set its captcha_id}"

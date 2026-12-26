@@ -118,7 +118,7 @@ func validateTopology(c Config) error {
 
 func load() Config {
 	c := Config{
-		APIListen:              env("TUNNELDECK_API_LISTEN", "0.0.0.0:18080"),
+		APIListen:              env("TUNNELDECK_API_LISTEN", "0.0.0.0:1196"),
 		AgentSocket:            env("TUNNELDECK_AGENT_SOCKET", "/run/tunneldeck/agent.sock"),
 		DatabaseURL:            os.Getenv("TUNNELDECK_DATABASE_URL"),
 		CookieName:             env("TUNNELDECK_COOKIE_NAME", "tunneldeck_session"),

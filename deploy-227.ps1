@@ -34,8 +34,8 @@ $RemoteHost   = 'app227'
 $RemoteDir    = '/opt/docker-data/TunnelDeck'
 $ComposeFile  = 'docker-compose.tunneldeck.yml'
 $ApiService   = 'tunneldeck-api'
-$HealthUrl    = 'http://127.0.0.1:18084/health/live'
-$HealthUrlExt = 'http://172.16.30.227:18084/health/live'
+$HealthUrl    = 'http://127.0.0.1:1196/health/live'
+$HealthUrlExt = 'http://172.16.30.227:1196/health/live'
 
 $SyncPaths = @(
     'cmd'
@@ -409,7 +409,7 @@ Write-Ok 'Cleanup done'
 Write-Host ''
 Write-Host '============================================' -ForegroundColor Green
 Write-Host '  Deploy complete!' -ForegroundColor Green
-Write-Host '  API:  http://172.16.30.227:18084' -ForegroundColor Green
+Write-Host '  API:  http://172.16.30.227:1196' -ForegroundColor Green
 Write-Host "  Backup: $backupDir" -ForegroundColor Green
 Write-Host "  Rollback: ssh $RemoteHost `"cp -a $backupDir/* $RemoteDir/ && cd $RemoteDir && docker compose -f $ComposeFile up -d --force-recreate $ApiService`"" -ForegroundColor Yellow
 Write-Host '============================================' -ForegroundColor Green

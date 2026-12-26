@@ -27,7 +27,7 @@ go vet ./...
 ```bash
 docker compose -f docker-compose.staging.yml build
 docker compose -f docker-compose.staging.yml up -d
-Invoke-WebRequest http://localhost:18080/health/live
+Invoke-WebRequest http://localhost:1196/health/live
 ```
 
 staging 首个管理员默认用户名为 admin，密码来自 TUNNELDECK_BOOTSTRAP_PASSWORD。Compose 中的 change-me-in-staging 只用于本地演示，部署到共享环境前必须通过环境变量替换。
@@ -67,7 +67,7 @@ OpenVPN fixture 使用 openvpn profile，并保持停用状态，直到阶段 0 
 `scripts/e2e-issue-test.sh` 面向隔离测试环境，使用当前 `/api/v1/auth/login` 验证码、`/api/v1/certificates/issue` 和 `/api/v1/certificates/{id}/profile-download` 接口。它会创建证书资产，不提供内置账号或密码。运行前准备一个新鲜验证码并设置：
 
 ```bash
-export TUNNELDECK_E2E_BASE_URL=http://127.0.0.1:18084
+export TUNNELDECK_E2E_BASE_URL=http://127.0.0.1:1196
 export TUNNELDECK_E2E_USERNAME=... TUNNELDECK_E2E_PASSWORD=...
 export TUNNELDECK_E2E_CAPTCHA_ID=... TUNNELDECK_E2E_CAPTCHA_TEXT=...
 bash scripts/e2e-issue-test.sh
