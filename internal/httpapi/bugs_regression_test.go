@@ -111,6 +111,37 @@ func TestNetworkDefaultsSaveAcceptsRoundTrippedUpdatedAt(t *testing.T) {
 	}
 }
 
+// TestNetworkDefaultsSaveRejectsInvalidNatChain verifies the NAT chain name is
+// rejected at save time (400 INVALID_NAT_CHAIN), not deferred to the
+// apply-to-host step. Validation happens before any DB access, so the
+// dead-DB test server still exercises the full path.
+func TestNetworkDefaultsSaveRejectsInvalidNatChain(t *testing.T) {
+	s := newTestServer(t)
+	for _, chain := range []string{"bad;chain", "has space", strings.Repeat("a", 29), "POSTROUTING", "DOCKER-USER"} {
+		body := `{"mode":"full_tunnel","nat_enabled":true,"nat_chain":"` + chain + `","forward_enabled":true}`
+		rec := callHandler(t, s, s.networkDefaults, http.MethodPost, "/api/v1/network/defaults", body)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("chain %q: expected 400, got %d: %s", chain, rec.Code, rec.Body.String())
+		}
+		if code := decodeError(t, rec).Code; code != "INVALID_NAT_CHAIN" {
+			t.Fatalf("chain %q: expected INVALID_NAT_CHAIN, got %s", chain, rec.Body.String())
+		}
+	}
+}
+
+// TestNetworkDefaultsSaveAcceptsEmptyNatChain verifies an empty chain name is
+// normalized to the default (TunnelDeck) at save time instead of being stored
+// empty. With the dead-DB test server the save fails downstream, which proves
+// validation passed.
+func TestNetworkDefaultsSaveAcceptsEmptyNatChain(t *testing.T) {
+	s := newTestServer(t)
+	body := `{"mode":"full_tunnel","nat_enabled":true,"nat_chain":"","forward_enabled":true}`
+	rec := callHandler(t, s, s.networkDefaults, http.MethodPost, "/api/v1/network/defaults", body)
+	if code := decodeError(t, rec).Code; code == "INVALID_NAT_CHAIN" {
+		t.Fatalf("empty chain must fall back to the default, not be rejected: %s", rec.Body.String())
+	}
+}
+
 // TestMeReissuesCSRFToken verifies that GET /me returns the CSRF token derived
 // from the session token, so the frontend can restore it after a page reload
 // instead of failing every subsequent write with a CSRF error.

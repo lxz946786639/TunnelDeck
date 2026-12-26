@@ -28,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -171,7 +172,41 @@ func (c *Client) Probe(ctx context.Context) (Result, error) {
 }
 
 // chainPattern constrains the NAT chain name to shell/iptables-safe tokens.
-var chainPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+// iptables itself rejects custom chain names longer than 28 characters, so
+// the limit matches the kernel tool instead of being more permissive.
+var chainPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,28}$`)
+
+// reservedChainNames lists iptables builtin chains and Docker-managed chains.
+// The applier flushes (-F) and deletes (-X) the configured chain, so claiming
+// one of these names would wipe unrelated host firewall rules.
+var reservedChainNames = map[string]bool{
+	"PREROUTING": true, "INPUT": true, "FORWARD": true, "OUTPUT": true, "POSTROUTING": true,
+	"DOCKER":                    true,
+	"DOCKER-USER":               true,
+	"DOCKER-ISOLATION-STAGE-1":  true,
+	"DOCKER-ISOLATION-STAGE-2":  true,
+	"DOCKER-BRIDGE":             true,
+	"DOCKER-INTERNAL":           true,
+	"DOCKER-FORWARD":            true,
+	"DOCKER-HA-PREROUTING":      true,
+	"DOCKER-HA-INPUT":           true,
+	"DOCKER-HA-OUTPUT":          true,
+}
+
+// ValidateChainName checks a TunnelDeck-managed NAT chain name: iptables-safe
+// characters, length limit, and no collision with builtin or Docker-managed
+// chains. Shared by the defaults-save handler and the apply pipeline so the
+// rules can never drift apart.
+func ValidateChainName(name string) error {
+	chain := strings.TrimSpace(name)
+	if !chainPattern.MatchString(chain) {
+		return fmt.Errorf("invalid NAT chain name %q: only letters, digits, underscores and hyphens are allowed, 1-28 characters", name)
+	}
+	if reservedChainNames[strings.ToUpper(chain)] {
+		return fmt.Errorf("invalid NAT chain name %q: builtin iptables or Docker-managed chain names are reserved", name)
+	}
+	return nil
+}
 
 // Apply writes the validated request into the shared volume as a fixed
 // key=value document, runs the applier and reads its report.
@@ -198,8 +233,8 @@ func boolText(b bool) string {
 }
 
 func validateApplyRequest(req ApplyRequest) error {
-	if !chainPattern.MatchString(req.Chain) {
-		return fmt.Errorf("invalid NAT chain name %q", req.Chain)
+	if err := ValidateChainName(req.Chain); err != nil {
+		return err
 	}
 	if _, err := netip.ParsePrefix(req.Source); err != nil {
 		return fmt.Errorf("invalid source CIDR %q: %w", req.Source, err)

@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   rollbackServerConfig: vi.fn(),
   getServerConfigDefaults: vi.fn(),
   refresh: vi.fn(),
+  refreshServerRoutes: vi.fn(),
 }));
 
 vi.mock("../../api/admin", () => ({
@@ -42,6 +43,12 @@ vi.mock("../../state/ops", () => ({
   useRefreshOnOpsComplete: (cb: () => void) => {
     void cb;
   },
+}));
+
+vi.mock("../ConfigStore", () => ({
+  useConfig: () => ({
+    refreshServerRoutes: mocks.refreshServerRoutes,
+  }),
 }));
 
 const routeFixture = {
@@ -148,6 +155,25 @@ describe("ServiceConfig page", () => {
     fireEvent.click(screen.getByRole("button", { name: "添加" }));
     await waitFor(() => expect(mocks.createServerRoute).toHaveBeenCalledWith("172.16.10.0/24"));
     await waitFor(() => expect(mocks.listServerRoutes).toHaveBeenCalledTimes(2));
+    // 路由变更后应同步共享的 ConfigStore，网络管理页无需刷新即可看到新路由。
+    await waitFor(() => expect(mocks.refreshServerRoutes).toHaveBeenCalled());
+  });
+
+  it("shows the built-in default for max_clients when the server has none", async () => {
+    setup();
+    expect(await screen.findByText("服务参数")).toBeInTheDocument();
+    // 当前生效版本未配置 max_clients，表单应展示默认值 253。
+    expect(screen.getByLabelText("客户端上限")).toHaveValue("253");
+  });
+
+  it("does not flag fields missing from the applied revision as modified", async () => {
+    setup();
+    expect(await screen.findByText("服务参数")).toBeInTheDocument();
+    // 回归：当前生效版本缺少 max_clients 时，未做任何编辑不应提示“已修改”。
+    expect(screen.queryByText(/已修改/)).not.toBeInTheDocument();
+    // 用户真正修改参数后，修改提示照常出现。
+    fireEvent.change(screen.getByLabelText("监听协议"), { target: { value: "udp" } });
+    expect(await screen.findByText(/预检通过后确认应用/)).toBeInTheDocument();
   });
 
   it("deletes a route after the confirm dialog", async () => {

@@ -331,4 +331,33 @@ describe("Network page", () => {
       await screen.findByText("已应用，之后默认值有更新未重新应用"),
     ).toBeInTheDocument();
   });
+
+  it("blocks saving when the NAT chain name is invalid", async () => {
+    setup();
+    expect(await screen.findByText("NAT 规则链")).toBeInTheDocument();
+    const input = screen.getByLabelText("NAT 规则链");
+    fireEvent.change(input, { target: { value: "bad;chain" } });
+    expect(
+      screen.getByText("只允许字母、数字、下划线和连字符，长度 1-28 位。"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "保存默认值" })).toBeDisabled();
+  });
+
+  it("blocks reserved chain names that would wipe host firewall rules", async () => {
+    setup();
+    expect(await screen.findByText("NAT 规则链")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("NAT 规则链"), { target: { value: "POSTROUTING" } });
+    expect(await screen.findByText(/会清空并删除它，破坏宿主防火墙规则/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "保存默认值" })).toBeDisabled();
+  });
+
+  it("falls back to the default chain name when the NAT chain is left empty", async () => {
+    setup();
+    expect(await screen.findByText("NAT 规则链")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("NAT 规则链"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存默认值" }));
+    await waitFor(() => expect(mocks.saveNetworkDefaults).toHaveBeenCalled());
+    const payload = mocks.saveNetworkDefaults.mock.calls[0][0];
+    expect(payload.nat_chain).toBe("TunnelDeck");
+  });
 });

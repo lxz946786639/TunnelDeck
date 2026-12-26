@@ -60,7 +60,7 @@ func (e *NetworkNatApplyExecutor) Execute(ctx context.Context, op domain.Operati
 	}
 	chain := defaults.NATChain
 	if chain == "" {
-		chain = "TunnelDeck"
+		chain = store.DefaultNATChain
 	}
 	req := hostnat.ApplyRequest{
 		Enable:       defaults.NATEnabled,

@@ -42,6 +42,28 @@ const blankDefaults = (): ApiNetworkDefaults => ({
   forward_enabled: false,
 });
 
+// 与后端 hostnat.ValidateChainName 保持一致的链名校验规则。
+const DEFAULT_NAT_CHAIN = "TunnelDeck";
+const NAT_CHAIN_PATTERN = /^[A-Za-z0-9_-]{1,28}$/;
+const RESERVED_NAT_CHAINS = new Set([
+  "PREROUTING", "INPUT", "FORWARD", "OUTPUT", "POSTROUTING",
+  "DOCKER", "DOCKER-USER", "DOCKER-ISOLATION-STAGE-1", "DOCKER-ISOLATION-STAGE-2",
+  "DOCKER-BRIDGE", "DOCKER-INTERNAL", "DOCKER-FORWARD",
+  "DOCKER-HA-PREROUTING", "DOCKER-HA-INPUT", "DOCKER-HA-OUTPUT",
+]);
+
+function natChainError(value: string): string {
+  const chain = value.trim();
+  if (!chain) return "";
+  if (!NAT_CHAIN_PATTERN.test(chain)) {
+    return "只允许字母、数字、下划线和连字符，长度 1-28 位。";
+  }
+  if (RESERVED_NAT_CHAINS.has(chain.toUpperCase())) {
+    return "该名称是 iptables 内建链或 Docker 占用链，应用时会清空并删除它，破坏宿主防火墙规则，请换一个名称。";
+  }
+  return "";
+}
+
 function stringList(value: unknown): string[] {
   if (Array.isArray(value)) return value.filter((item): item is string => typeof item === "string");
   if (typeof value === "string") return cidrList(value);
@@ -58,7 +80,10 @@ function normalizeDefaults(value: unknown): ApiNetworkDefaults {
     default_routes: stringList(raw.default_routes),
     allowed_dns: stringList(raw.allowed_dns),
     nat_enabled: typeof raw.nat_enabled === "boolean" ? raw.nat_enabled : base.nat_enabled,
-    nat_chain: typeof raw.nat_chain === "string" ? raw.nat_chain : base.nat_chain,
+    nat_chain:
+      typeof raw.nat_chain === "string" && raw.nat_chain.trim()
+        ? raw.nat_chain
+        : base.nat_chain,
     forward_enabled: typeof raw.forward_enabled === "boolean" ? raw.forward_enabled : base.forward_enabled,
     updated_at: typeof raw.updated_at === "string" ? raw.updated_at : undefined,
   };
@@ -148,16 +173,25 @@ export default function Network() {
   useRefreshOnOpsComplete(() => load());
   useEffect(() => {
     void load();
+    // 进入页面时同步最新路由表，避免其它端或自动发现造成的路由变更不显示。
+    void refreshServerRoutes();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const save = async () => {
+    const chainIssue = natChainError(defaults.nat_chain);
+    if (chainIssue) {
+      setError(`NAT 规则链不合法：${chainIssue}`);
+      return;
+    }
     setBusy(true);
     setError("");
     try {
       // 批准范围只保留路由表中仍存在的网段，避免残留已删除的手填旧值。
       const payload: ApiNetworkDefaults = {
         ...defaults,
+        // 链名留空时回退为默认值，与后端保存逻辑一致。
+        nat_chain: defaults.nat_chain.trim() || DEFAULT_NAT_CHAIN,
         allowed_routes: defaults.allowed_routes.filter((cidr) =>
           serverRoutes.some((route) => route.cidr === cidr),
         ),
@@ -186,6 +220,7 @@ export default function Network() {
   };
 
   const changed = JSON.stringify(defaults) !== JSON.stringify(savedDefaults);
+  const natChainIssue = natChainError(defaults.nat_chain);
   const reset = () => {
     setDefaults(savedDefaults);
     setError("");
@@ -557,11 +592,20 @@ export default function Network() {
                 label="启用内核转发"
               />
             </div>
-            <Field label="NAT 规则链">
+            <Field
+              label="NAT 规则链"
+              error={natChainIssue || null}
+            >
               <Input
                 value={defaults.nat_chain}
                 onChange={(e) => setDefaults({ ...defaults, nat_chain: e.target.value })}
+                invalid={Boolean(natChainIssue)}
               />
+              {!natChainIssue && (
+                <Banner tone="info" className="mt-2 mb-4">
+                  {`留空保存时自动使用默认链 ${DEFAULT_NAT_CHAIN}。仅允许字母、数字、下划线和连字符（最长 28 位）。不要填写 PREROUTING、POSTROUTING 等 iptables 内建链，或 DOCKER、DOCKER-USER 等宿主已占用链名：应用到宿主机时会清空并删除该链，填写已有链名会破坏宿主防火墙规则。`}
+                </Banner>
+              )}
             </Field>
             <DescList
               items={[
@@ -644,6 +688,7 @@ export default function Network() {
       <FormActionBar
         changed={changed}
         saving={busy}
+        saveDisabled={Boolean(natChainIssue)}
         saveIcon={<Save size={14} />}
         saveLabel="保存默认值"
         onSave={() => void save()}

@@ -263,6 +263,22 @@ func TestApplyRejectsInvalidChain(t *testing.T) {
 	}
 }
 
+func TestValidateChainName(t *testing.T) {
+	valid := []string{"TunnelDeck", "tunneldeck_nat", "A1-_x", strings.Repeat("a", 28), " TunnelDeck "}
+	for _, name := range valid {
+		if err := ValidateChainName(name); err != nil {
+			t.Errorf("expected %q to be valid: %v", name, err)
+		}
+	}
+	invalid := []string{"", "bad;chain", "has space", "中文链名", strings.Repeat("a", 29),
+		"PREROUTING", "postrouting", "OUTPUT", "DOCKER", "docker-user", "DOCKER-USER", "Docker-Ha-Output"}
+	for _, name := range invalid {
+		if err := ValidateChainName(name); err == nil {
+			t.Errorf("expected %q to be invalid", name)
+		}
+	}
+}
+
 func TestApplyRejectsInvalidCIDR(t *testing.T) {
 	fake := &fakeDocker{createOK: true, startOK: true, waitCode: 0}
 	client := newTestClient(t, fake)

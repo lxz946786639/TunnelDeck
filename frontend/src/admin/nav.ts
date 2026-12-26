@@ -49,20 +49,20 @@ export const adminNav: NavItem[] = [
     scope: ['在线连接（含采集时间与过期提示）', '断开连接任务', '连接历史与筛选', '流量统计（含时区说明与精确数值）'],
   },
   {
-    path: '/admin/network',
-    label: '网络管理',
-    icon: Network,
-    group: '网络与服务',
-    desc: '受管网络配置：地址池、路由、DNS、出口与 NAT 的期望配置与实际状态',
-    scope: ['期望配置 / 实际状态对照', '结构化表单编辑（无原始规则输入）', '差异与影响预览', '预检 → 应用 → 健康核验 → 回滚'],
-  },
-  {
     path: '/admin/service',
     label: '服务配置',
     icon: SlidersHorizontal,
     group: '网络与服务',
     desc: 'OpenVPN 服务参数的版本化配置与变更流程',
     scope: ['配置版本历史', '结构化参数编辑（不提供原始指令或路径输入）', '差异预览、预检、应用与回滚'],
+  },
+  {
+    path: '/admin/network',
+    label: '网络管理',
+    icon: Network,
+    group: '网络与服务',
+    desc: '受管网络配置：地址池、路由、DNS、出口与 NAT 的期望配置与实际状态',
+    scope: ['期望配置 / 实际状态对照', '结构化表单编辑（无原始规则输入）', '差异与影响预览', '预检 → 应用 → 健康核验 → 回滚'],
   },
   {
     path: '/admin/client-endpoint',

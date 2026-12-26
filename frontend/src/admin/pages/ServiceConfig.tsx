@@ -17,6 +17,7 @@ import { Modal, ConfirmDialog, useToast } from "../../ds/overlay";
 import { OnlineBadge, Tag } from "../../ds/status";
 import { DataTable } from "../../ds/table";
 import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
+import { useConfig } from "../ConfigStore";
 import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import {
   listServerConfigRevisions,
@@ -46,6 +47,8 @@ type ServiceField = {
   readOnly?: boolean;
   impact?: string;
   critical?: boolean;
+  // 服务端未配置该参数时表单展示的默认值；预检/应用时会一并写入配置。
+  defaultValue?: string;
 };
 
 const serviceFields: ServiceField[] = [
@@ -55,7 +58,7 @@ const serviceFields: ServiceField[] = [
   { key: "topology", label: "拓扑", kind: "select", options: ["subnet"], readOnly: true, impact: "系统固定为 subnet，确保固定 IP、CCD 和客户端配置保持一致" },
   { key: "keepalive", label: "Keepalive（如 10 60）", kind: "text", hint: "间隔与超时（秒）", restart: true, impact: "仅影响服务端心跳检测，不影响客户端连接" },
   { key: "persist_key", label: "持久化本地端口", kind: "bool", restart: true, impact: "仅影响服务端进程行为，不影响客户端" },
-  { key: "max_clients", label: "客户端上限", kind: "number", hint: "≥1", restart: true, impact: "限制并发连接数，不影响已有客户端" },
+  { key: "max_clients", label: "客户端上限", kind: "number", hint: "≥1", restart: true, impact: "限制并发连接数，不影响已有客户端", defaultValue: "253" },
   { key: "log", label: "日志级别", kind: "select", options: ["level0", "level3", "level5"], restart: true, impact: "应用配置时会自动受控重启 OpenVPN" },
   { key: "status", label: "状态版本", kind: "select", options: ["1", "3"], restart: true, impact: "应用配置时会自动受控重启 OpenVPN" },
   { key: "duplicate_cn", label: "重复 CN", kind: "bool", readOnly: true, impact: "系统固定关闭，避免同名证书造成身份混淆" },
@@ -63,6 +66,7 @@ const serviceFields: ServiceField[] = [
 
 export default function ServiceConfig() {
   const { refresh } = useOps();
+  const { refreshServerRoutes } = useConfig();
   const toast = useToast();
   const [revisions, setRevisions] = useState<ApiServerConfigRevision[]>([]);
   const [loading, setLoading] = useState(true);
@@ -182,6 +186,8 @@ export default function ServiceConfig() {
     try {
       const result = await listServerRoutes();
       setRoutes(result.routes ?? []);
+      // 同步共享的 ConfigStore，网络管理等页面切回时无需刷新页面即可看到最新路由。
+      void refreshServerRoutes();
     } catch (cause) {
       setRoutesError(requestFailureMessage(cause, "路由表读取失败"));
     } finally {
@@ -232,6 +238,27 @@ export default function ServiceConfig() {
     setPreview(null);
   };
 
+  // 表单展示值：编辑草稿 > 当前生效版本 > 字段默认值。
+  const resolveValue = (f: ServiceField): string => {
+    const edited = values[f.key];
+    if (edited !== undefined) return edited;
+    const current = currentValues[f.key];
+    if (current !== undefined && current !== "") return current;
+    return f.defaultValue ?? "";
+  };
+
+  // 预检/应用提交时的字段默认值兜底：服务端从未配置过该参数时，
+  // 用字段默认值补齐，保证表单展示与实际下发一致。
+  const fieldDefaults = (): Record<string, string> => {
+    const out: Record<string, string> = {};
+    for (const f of serviceFields) {
+      if (f.defaultValue === undefined) continue;
+      const current = currentValues[f.key];
+      if (current === undefined || current === "") out[f.key] = f.defaultValue;
+    }
+    return out;
+  };
+
   const toTyped = (map: Record<string, string>): Record<string, unknown> => {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(map)) {
@@ -253,7 +280,7 @@ export default function ServiceConfig() {
     setError("");
     setPreview(null);
     try {
-      const typed = toTyped({ ...currentValues, ...(defaults ?? {}), ...draft });
+      const typed = toTyped({ ...fieldDefaults(), ...currentValues, ...(defaults ?? {}), ...draft });
       const result = await previewServerConfig(typed);
       setPreview({ revision_id: result.revision_id, values: typed });
     } catch (cause) {
@@ -403,7 +430,9 @@ export default function ServiceConfig() {
   const changedKeys = serviceFields
     .map((f) => f.key)
     .filter((key) => !serviceFields.find((f) => f.key === key)?.readOnly)
-    .filter((k) => effectiveValues[k] !== (currentValues[k] ?? ""));
+    // 两侧都按“未设置 = 空串”比较：否则当前版本缺失的字段（如从未配置过
+    // max_clients）会被 undefined !== "" 误判为已修改。
+    .filter((k) => (effectiveValues[k] ?? "") !== (currentValues[k] ?? ""));
 
   const routeTableState = routesError ? "error" : routesLoading ? "loading" : "ready";
 
@@ -534,12 +563,12 @@ export default function ServiceConfig() {
           title="服务参数"
           desc="结构化编辑，不提供原始指令或路径输入；修改需预检后应用"
         />
-        <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
+        <div className="grid gap-x-4 gap-y-3 px-4 py-4 sm:grid-cols-2">
           {serviceFields.map((f) => (
-            <Field key={f.key} label={f.label} hint={f.hint}>
+            <Field key={f.key} label={f.label}>
               {f.kind === "select" || f.kind === "bool" ? (
                 <Select
-                  value={values[f.key] ?? currentValues[f.key] ?? ""}
+                  value={resolveValue(f)}
                   disabled={f.readOnly}
                   onChange={(e) => edit(f.key, e.target.value)}
                 >
@@ -559,14 +588,14 @@ export default function ServiceConfig() {
                 </Select>
               ) : (
                 <Input
-                  value={values[f.key] ?? currentValues[f.key] ?? ""}
+                  value={resolveValue(f)}
                   disabled={f.readOnly}
                   onChange={(e) => edit(f.key, e.target.value)}
                 />
               )}
-              {f.impact && (
-                <p className={`mt-1 text-xs ${f.critical ? "text-bad" : "text-ink-3"}`}>
-                  {f.critical && "⚠️ "}{f.impact}
+              {(f.impact || f.hint) && (
+                <p className={`mt-1 truncate text-xs ${f.critical ? "text-bad" : "text-ink-3"}`} title={[f.impact, f.hint].filter(Boolean).join("；")}>
+                  {f.critical && "⚠️ "}{[f.impact, f.hint].filter(Boolean).join("；")}
                 </p>
               )}
             </Field>

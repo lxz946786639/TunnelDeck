@@ -513,6 +513,7 @@ export function Tooltip({ content, children }: { content: ReactNode; children: R
 export function FormActionBar({
   changed,
   saving = false,
+  saveDisabled = false,
   onSave,
   onReset,
   saveLabel = "保存",
@@ -523,6 +524,7 @@ export function FormActionBar({
 }: {
   changed: boolean;
   saving?: boolean;
+  saveDisabled?: boolean;
   onSave: () => void;
   onReset?: () => void;
   saveLabel?: string;
@@ -546,7 +548,7 @@ export function FormActionBar({
           size="sm"
           icon={saveIcon}
           loading={saving}
-          disabled={!changed}
+          disabled={!changed || saveDisabled}
           onClick={onSave}
         >
           {saveLabel}

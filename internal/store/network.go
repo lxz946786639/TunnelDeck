@@ -29,9 +29,18 @@ type NetworkDefaults struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
+// DefaultNATChain is the TunnelDeck-managed iptables nat chain name used
+// when the administrator has not chosen one. Fresh deployments (no saved
+// revision yet) report this value so the UI never shows an empty field.
+const DefaultNATChain = "TunnelDeck"
+
 // SaveNetworkDefaults stores the global defaults as a network config revision.
 // It never rewrites existing certificate policies.
 func (s *Store) SaveNetworkDefaults(ctx context.Context, defaults NetworkDefaults, actorID *uuid.UUID) error {
+	defaults.NATChain = strings.TrimSpace(defaults.NATChain)
+	if defaults.NATChain == "" {
+		defaults.NATChain = DefaultNATChain
+	}
 	values, _ := json.Marshal(defaults)
 	_, err := s.DB.ExecContext(ctx, `
 		INSERT INTO network_config_revisions(id, version, values, diff, actual, state, created_by)
@@ -42,17 +51,26 @@ func (s *Store) SaveNetworkDefaults(ctx context.Context, defaults NetworkDefault
 
 // LatestNetworkDefaults returns the newest network config revision values.
 func (s *Store) LatestNetworkDefaults(ctx context.Context) (NetworkDefaults, error) {
+	// Fresh deployments have no revision row; report the built-in defaults
+	// (full_tunnel + TunnelDeck chain) so consumers never see empty values.
+	defaults := NetworkDefaults{
+		Mode:           string(domain.PolicyFullTunnel),
+		DNSServers:     []string{},
+		AllowedRoutes:  []string{},
+		DefaultRoutes:  []string{},
+		AllowedDNS:     []string{},
+		NATChain:       DefaultNATChain,
+	}
 	var body []byte
 	err := s.DB.QueryRowContext(ctx, `
 		SELECT values FROM network_config_revisions
 		ORDER BY version DESC LIMIT 1`).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
-		return NetworkDefaults{}, nil
+		return defaults, nil
 	}
 	if err != nil {
 		return NetworkDefaults{}, err
 	}
-	defaults := NetworkDefaults{}
 	if err := json.Unmarshal(body, &defaults); err != nil {
 		return NetworkDefaults{}, err
 	}
@@ -73,7 +91,7 @@ func (s *Store) LatestNetworkDefaults(ctx context.Context) (NetworkDefaults, err
 		defaults.AllowedDNS = []string{}
 	}
 	if defaults.NATChain == "" {
-		defaults.NATChain = "TunnelDeck"
+		defaults.NATChain = DefaultNATChain
 	}
 	return defaults, nil
 }

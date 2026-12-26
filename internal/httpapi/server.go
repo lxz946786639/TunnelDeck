@@ -1233,12 +1233,22 @@ func (s *Server) networkDefaults(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	session, _ := sessionFromContext(r.Context())
+	// NAT 规则链在保存时就校验（而不是等到“应用到宿主机”才报错）：
+	// 空值回退为默认链名，非法字符或与内建/Docker 链名冲突则直接拒绝。
+	natChain := strings.TrimSpace(input.NATChain)
+	if natChain == "" {
+		natChain = store.DefaultNATChain
+	}
+	if err := hostnat.ValidateChainName(natChain); err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_NAT_CHAIN", "NAT 规则链不合法", map[string]any{"detail": err.Error()})
+		return
+	}
 	defaults := store.NetworkDefaults{
 		// RouteCIDRs retired: the authoritative default-route source is the
 		// server_routes table (see /api/v1/server/routes).
 		Mode: mode, DNSServers: input.DNSServers,
 		AllowedRoutes: input.AllowedRoutes, DefaultRoutes: input.DefaultRoutes, AllowedDNS: input.AllowedDNS,
-		NATEnabled: input.NATEnabled, NATChain: input.NATChain, ForwardEnabled: input.ForwardEnabled,
+		NATEnabled: input.NATEnabled, NATChain: natChain, ForwardEnabled: input.ForwardEnabled,
 	}
 	if err := s.Store.SaveNetworkDefaults(r.Context(), defaults, &session.User.ID); err != nil {
 		writeError(w, r, http.StatusInternalServerError, "NETWORK_DEFAULTS_SAVE_FAILED", "全局默认保存失败", nil)
