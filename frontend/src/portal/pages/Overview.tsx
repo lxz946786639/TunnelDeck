@@ -42,14 +42,13 @@ export default function Overview() {
 
   return (
     <>
-      <div className="mb-5">
-        <h1 className="text-xl font-semibold">你好，{me.displayName}</h1>
-        <p className="mt-1 text-sm text-ink-2">这里只显示你本人的 VPN 状态、证书与使用记录。</p>
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold">你好，{me.displayName}</h1>
+          <p className="mt-1 text-sm text-ink-2">这里只显示你本人的 VPN 状态、证书与使用记录。</p>
+        </div>
+        <OnboardingEntry />
       </div>
-
-      <AvailabilityCard />
-
-      <OnboardingEntry />
 
       {!loading &&
         !error &&
@@ -86,6 +85,8 @@ export default function Overview() {
             </Banner>
           );
         })}
+
+      <AvailabilityCard />
 
       {/* Connection status */}
       <Card className="mb-4">

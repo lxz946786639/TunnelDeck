@@ -216,11 +216,11 @@ export const useOnboarding = () => {
   return value;
 };
 
-/** 概览页常驻入口：安静的单行卡片，随时可重开引导。 */
+/** 概览页常驻入口：位于问候行右侧的安静单行卡片，随时可重开引导。 */
 export function OnboardingEntry() {
   const { stepsDone, openGuide } = useOnboarding();
   return (
-    <div className="mb-4 flex items-center gap-3 rounded-lg border border-line bg-surface px-4 py-3">
+    <div className="flex shrink-0 items-center gap-3 rounded-lg border border-line bg-surface px-4 py-3">
       <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand">
         <Compass className="size-4.5" />
       </span>
