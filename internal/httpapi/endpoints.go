@@ -1731,7 +1731,7 @@ func (s *Server) serverConfigPreview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusBadRequest, "SERVER_CONFIG_INVALID", "配置字段数量无效", nil)
 		return
 	}
-	if err := validateServerConfigValues(input.Values); err != nil {
+	if err := s.validateServerConfigValues(r.Context(), input.Values); err != nil {
 		writeError(w, r, http.StatusBadRequest, "SERVER_CONFIG_INVALID", err.Error(), nil)
 		return
 	}
@@ -1813,9 +1813,38 @@ func toValueMap(v any) (map[string]any, bool) {
 	}
 }
 
-func validateServerConfigValues(values map[string]any) error {
+// validateServerConfigValues normalizes the structured values and, when the
+// revision carries a virtual address, rejects subnets that overlap any route
+// in the authoritative server route table: the host would otherwise carry
+// conflicting routes for the same prefix and break return traffic.
+func (s *Server) validateServerConfigValues(ctx context.Context, values map[string]any) error {
 	if _, err := serverconf.NormalizeValues(values); err != nil {
 		return fmt.Errorf("配置字段值无效: %w", err)
+	}
+	raw, ok := values["server"].(string)
+	if !ok || strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	cidr, _, err := serverconf.SubnetCIDR(raw)
+	if err != nil {
+		return fmt.Errorf("虚拟地址网段无效: %w", err)
+	}
+	prefix, err := netip.ParsePrefix(cidr)
+	if err != nil {
+		return fmt.Errorf("虚拟地址网段无效: %w", err)
+	}
+	routes, err := s.Store.ServerRouteCIDRs(ctx)
+	if err != nil {
+		return fmt.Errorf("路由表读取失败: %w", err)
+	}
+	for _, route := range routes {
+		routePrefix, routeErr := netip.ParsePrefix(route)
+		if routeErr != nil {
+			continue
+		}
+		if routePrefix.Overlaps(prefix) {
+			return fmt.Errorf("虚拟网段 %s 与路由表网段 %s 重叠，请先调整路由表", cidr, route)
+		}
 	}
 	return nil
 }

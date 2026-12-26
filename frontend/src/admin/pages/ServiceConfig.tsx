@@ -16,7 +16,7 @@ import { Banner } from "../../ds/feedback";
 import { Modal, ConfirmDialog, useToast } from "../../ds/overlay";
 import { OnlineBadge, Tag } from "../../ds/status";
 import { DataTable } from "../../ds/table";
-import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
+import { useOps, useRefreshOnOpsComplete, TERMINAL } from "../../state/ops";
 import { useConfig } from "../ConfigStore";
 import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import {
@@ -35,6 +35,8 @@ import {
   discoverNetwork,
   runNetworkDiscover,
   type ApiServerConfigRevision,
+  watchOperation,
+  type ApiOperation,
 } from "../../api/admin";
 import type { ApiServerStatus, ApiServerRoute, ApiHostProbeResult } from "../../api/types";
 
@@ -48,15 +50,20 @@ type ServiceField = {
   readOnly?: boolean;
   impact?: string;
   critical?: boolean;
+  // 该字段变更后已签发的 .ovpn 是否失效（需重新签发/下载）。
+  // 仅协议、加密套件等写入客户端配置的字段为 true；虚拟网段等
+  // 服务端下发型字段客户端重连即生效，不应显示"重新签发"提示。
+  requiresReissue?: boolean;
   // 服务端未配置该参数时表单展示的默认值；预检/应用时会一并写入配置。
   defaultValue?: string;
 };
 
 const serviceFields: ServiceField[] = [
-  { key: "protocol", label: "监听协议", kind: "select", options: ["udp", "tcp"], restart: true, impact: "修改后已签发客户端的 .ovpn 配置将失效，需重新下载", critical: true },
+  { key: "protocol", label: "监听协议", kind: "select", options: ["udp", "tcp"], restart: true, impact: "修改后已签发客户端的 .ovpn 配置将失效，需重新下载", critical: true, requiresReissue: true },
   { key: "port", label: "监听端口", kind: "number", hint: "容器内部端口固定为 1194；宿主机映射由部署配置管理", readOnly: true },
-  { key: "cipher", label: "加密套件", kind: "select", options: ["AES-256-GCM", "AES-128-GCM"], restart: true, impact: "修改后客户端与服务端加密套件不匹配，握手将失败", critical: true },
+  { key: "cipher", label: "加密套件", kind: "select", options: ["AES-256-GCM", "AES-128-GCM"], restart: true, impact: "修改后客户端与服务端加密套件不匹配，握手将失败", critical: true, requiresReissue: true },
   { key: "topology", label: "拓扑", kind: "select", options: ["subnet"], readOnly: true, impact: "系统固定为 subnet，确保固定 IP、CCD 和客户端配置保持一致" },
+  { key: "server", label: "虚拟地址网段", kind: "text", hint: "格式：网段/掩码，如 10.9.0.0/255.255.255.0 或 10.9.0.0/24；掩码长度 /16-/30", restart: true, impact: "修改后地址池同步迁移，网段外的固定 IP 将被回收，宿主机 NAT 按新网段重建；客户端重连即生效，.ovpn 无需重新下载", critical: true },
   { key: "keepalive", label: "Keepalive（如 10 60）", kind: "text", hint: "间隔与超时（秒）", restart: true, impact: "仅影响服务端心跳检测，不影响客户端连接" },
   { key: "persist_key", label: "持久化本地端口", kind: "bool", restart: true, impact: "仅影响服务端进程行为，不影响客户端" },
   { key: "max_clients", label: "客户端上限", kind: "number", hint: "≥1", restart: true, impact: "限制并发连接数，不影响已有客户端", defaultValue: "253" },
@@ -64,6 +71,37 @@ const serviceFields: ServiceField[] = [
   { key: "status", label: "状态版本", kind: "select", options: ["1", "3"], restart: true, impact: "应用配置时会自动受控重启 OpenVPN" },
   { key: "duplicate_cn", label: "重复 CN", kind: "bool", readOnly: true, impact: "系统固定关闭，避免同名证书造成身份混淆" },
 ];
+
+// describeTaskResult renders a human-readable summary of an apply/rollback
+// operation result, including the virtual-subnet migration report when present.
+function describeTaskResult(label: string, op: ApiOperation): string {
+  const result = (op.result ?? {}) as {
+    version?: number;
+    subnet?: {
+      old_cidr?: string;
+      new_cidr?: string;
+      released_allocations?: number;
+      nat_reapplied?: boolean;
+      warnings?: string[];
+    };
+  };
+  const parts: string[] = [];
+  parts.push(
+    result.version
+      ? `配置版本 v${result.version} 已应用，OpenVPN 已完成受控重启。`
+      : `${label}任务已完成。`,
+  );
+  const subnet = result.subnet;
+  if (subnet?.old_cidr && subnet.new_cidr) {
+    parts.push(
+      `虚拟地址网段已从 ${subnet.old_cidr} 迁移到 ${subnet.new_cidr}，回收网段外固定 IP ${subnet.released_allocations ?? 0} 个，宿主机 NAT${subnet.nat_reapplied ? "已按新网段重建" : "未重建，请到网络管理页手动应用"}。`,
+    );
+  }
+  if (subnet?.warnings?.length) {
+    parts.push(`注意：${subnet.warnings.join("；")}`);
+  }
+  return parts.join("");
+}
 
 export default function ServiceConfig() {
   const { refresh } = useOps();
@@ -75,11 +113,41 @@ export default function ServiceConfig() {
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<{ revision_id: string; values: Record<string, unknown> } | null>(null);
+  const previewRef = useRef<HTMLDivElement | null>(null);
   const [applyId, setApplyId] = useState("");
   const [confirmApply, setConfirmApply] = useState(false);
   const [confirmRollback, setConfirmRollback] = useState(false);
   const [confirmRestore, setConfirmRestore] = useState(false);
   const [restoredDefaults, setRestoredDefaults] = useState<Record<string, string> | null>(null);
+  // 应用/回滚任务的结果跟踪：任务是异步执行的，页面必须轮询任务状态并把
+  // 成功/失败（含网段迁移摘要与警告）显式呈现，而不是静默刷新。
+  const [taskLabel, setTaskLabel] = useState("");
+  const [taskOutcome, setTaskOutcome] = useState<ApiOperation | null>(null);
+  const taskWatchStop = useRef<(() => void) | null>(null);
+
+  useEffect(() => () => taskWatchStop.current?.(), []);
+
+  const watchTaskOutcome = (label: string, operationId: string) => {
+    taskWatchStop.current?.();
+    setTaskLabel(label);
+    setTaskOutcome(null);
+    taskWatchStop.current = watchOperation(operationId, (remote) => {
+      setTaskOutcome(remote);
+      if (!TERMINAL.includes(remote.state)) return;
+      taskWatchStop.current = null;
+      void refresh();
+      void load();
+      if (remote.state === "succeeded") {
+        toast({ tone: "ok", title: `${label}成功`, desc: describeTaskResult(label, remote) });
+      } else {
+        toast({
+          tone: "bad",
+          title: `${label}未成功`,
+          desc: remote.error_message || `任务状态：${remote.state}，请到任务中心查看。`,
+        });
+      }
+    });
+  };
 
   // Service information card.
   const [status, setStatus] = useState<ApiServerStatus | null>(null);
@@ -157,6 +225,13 @@ export default function ServiceConfig() {
     seededRef.current = false;
   }, [discoverOpen]);
 
+  // 预检结果出现在较长的表单下方：生成草稿后自动滚动到提示区，
+  // 避免用户停在页面顶部漏看"预检通过"与关键参数警示。
+  useEffect(() => {
+    if (!preview) return;
+    previewRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }, [preview]);
+
   const latest = revisions.find((r) => r.state === "applied") ?? revisions[0];
 
   const load = async () => {
@@ -233,6 +308,11 @@ export default function ServiceConfig() {
     if (typeof v === "boolean") currentValues[f.key] = v ? "true" : "false";
     else if (v !== undefined && v !== null) currentValues[f.key] = String(v);
   }
+  // 历史版本没有 server 字段：用服务状态里的实时虚拟地址兜底展示，
+  // 保证表单值与运行中的 OpenVPN 一致（格式同为 网段/掩码）。
+  if (currentValues.server === undefined && status?.virtual_address) {
+    currentValues.server = status.virtual_address;
+  }
 
   const edit = (key: string, value: string) => {
     if (serviceFields.find((field) => field.key === key)?.readOnly) return;
@@ -273,6 +353,8 @@ export default function ServiceConfig() {
       else out[k] = v;
     }
     out.topology = "subnet";
+    // 虚拟网段留空表示"不修改"：不提交该字段，服务端保留现有 server 指令。
+    if (typeof out.server === "string" && out.server.trim() === "") delete out.server;
     return out;
   };
 
@@ -298,7 +380,8 @@ export default function ServiceConfig() {
     setBusy(true);
     setError("");
     try {
-      await applyServerConfig(id);
+      const result = await applyServerConfig(id);
+      watchTaskOutcome("应用", result.operation_id);
       await refresh();
       setConfirmApply(false);
       setApplyId("");
@@ -317,7 +400,8 @@ export default function ServiceConfig() {
     setBusy(true);
     setError("");
     try {
-      await rollbackServerConfig();
+      const result = await rollbackServerConfig();
+      watchTaskOutcome("回滚", result.operation_id);
       await refresh();
       setConfirmRollback(false);
       setRestoredDefaults(null);
@@ -454,6 +538,8 @@ export default function ServiceConfig() {
     // 两侧都按“未设置 = 空串”比较：否则当前版本缺失的字段（如从未配置过
     // max_clients）会被 undefined !== "" 误判为已修改。
     .filter((k) => (effectiveValues[k] ?? "") !== (currentValues[k] ?? ""));
+  // 修改摘要展示字段标签而非内部 key（如"虚拟地址网段"而非"server"）。
+  const changedLabels = changedKeys.map((k) => serviceFields.find((f) => f.key === k)?.label ?? k);
 
   const routeTableState = routesError ? "error" : routesLoading ? "loading" : "ready";
 
@@ -474,6 +560,23 @@ export default function ServiceConfig() {
         }
       />
       {error && <Banner tone="bad">{error}</Banner>}
+      {taskOutcome && !TERMINAL.includes(taskOutcome.state) && (
+        <Banner tone="info">
+          {taskLabel}任务执行中：发布配置并受控重启 OpenVPN，完成后本页会自动刷新并显示结果。
+        </Banner>
+      )}
+      {taskOutcome?.state === "succeeded" && (
+        <Banner tone="ok" title={`${taskLabel}成功`}>
+          {describeTaskResult(taskLabel, taskOutcome)}
+        </Banner>
+      )}
+      {taskOutcome &&
+        TERMINAL.includes(taskOutcome.state) &&
+        taskOutcome.state !== "succeeded" && (
+          <Banner tone="bad" title={`${taskLabel}未成功（${taskOutcome.state}）`}>
+            {taskOutcome.error_message || "任务未成功完成，请到任务中心查看详情。"}
+          </Banner>
+        )}
       <Card>
         <CardHeader
           title="服务信息"
@@ -624,16 +727,18 @@ export default function ServiceConfig() {
         </div>
         {changedKeys.length > 0 && (
           <div className="border-t border-line px-4 py-3 text-sm text-ink-2">
-            已修改 {changedKeys.length} 项：{changedKeys.join("、")}
+            已修改 {changedKeys.length} 项：{changedLabels.join("、")}
           </div>
         )}
         {preview && (
-          <div className="border-t border-line px-4 py-3">
+          <div ref={previewRef} className="scroll-mt-20 border-t border-line px-4 py-3">
             <Banner tone="ok" title="预检通过，已生成配置版本">
               新版本已登记（草稿）。确认后会发布配置并自动受控重启 OpenVPN。
             </Banner>
             {changedKeys.some((k) => serviceFields.find((f) => f.key === k)?.critical) && (
-              <Banner tone="warn" title="⚠️ 包含影响客户端连接的关键参数">
+              // Banner 组件自带警示图标，标题里不再重复加 emoji。
+              // mt-2：与上方"预检通过"横幅留出间距，避免两块提示贴在一起。
+              <Banner tone="warn" title="包含影响客户端连接的关键参数" className="mt-2">
                 <ul className="list-disc pl-5 mt-2 space-y-1">
                   {changedKeys
                     .map((k) => serviceFields.find((f) => f.key === k))
@@ -644,9 +749,14 @@ export default function ServiceConfig() {
                       </li>
                     ))}
                 </ul>
-                <p className="mt-2 text-sm">
-                  应用后需要重新签发或下载客户端配置才能恢复连接。
-                </p>
+                {changedKeys.some((k) => {
+                  const field = serviceFields.find((f) => f.key === k);
+                  return Boolean(field?.critical && field?.requiresReissue);
+                }) && (
+                  <p className="mt-2 text-sm">
+                    应用后需要重新签发或下载客户端配置才能恢复连接。
+                  </p>
+                )}
               </Banner>
             )}
             <div className="mt-3 flex gap-2">
@@ -667,7 +777,7 @@ export default function ServiceConfig() {
         saveIcon={<Server size={14} />}
         onSave={() => void doPreview()}
         savedHint="当前为已应用的服务配置。"
-        dirtyHint={changedKeys.length > 0 ? `已修改 ${changedKeys.length} 项：${changedKeys.join("、")}。预检通过后确认应用。` : "当前为已应用的服务配置。"}
+        dirtyHint={changedKeys.length > 0 ? `已修改 ${changedKeys.length} 项：${changedLabels.join("、")}。预检通过后确认应用。` : "当前为已应用的服务配置。"}
         extra={
           <Button size="sm" icon={<Undo2 size={14} />} disabled={changedKeys.length === 0 && restoredDefaults === null} onClick={() => setConfirmRestore(true)}>
             恢复默认值

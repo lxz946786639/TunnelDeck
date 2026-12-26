@@ -70,13 +70,16 @@ func main() {
 				fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot find OpenVPN process:", err)
 				continue
 			}
-			if err := process.Signal(syscall.SIGTERM); err != nil {
-				fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot stop OpenVPN:", err)
-				continue
-			}
-			last = token
+			// Publish the acknowledgement BEFORE signalling: OpenVPN can exit
+			// within tens of milliseconds of the SIGTERM, and the supervisor
+			// checks for the ack the moment the process exits. Writing it
+			// afterwards races that check and can misclassify a controlled
+			// restart as a crash. 0666 because the low-privilege agent (uid
+			// 999) reads this file in the shared control volume; the token is
+			// a random UUID and the directory is not listable, so this is safe
+			// — same convention as the diagnostic and probe response files.
 			temp := ack + ".tmp"
-			if err := os.WriteFile(temp, []byte(token+"\n"), 0600); err != nil {
+			if err := os.WriteFile(temp, []byte(token+"\n"), 0666); err != nil {
 				fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot write acknowledgement:", err)
 				continue
 			}
@@ -85,6 +88,12 @@ func main() {
 				fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot publish acknowledgement:", err)
 				continue
 			}
+			if err := process.Signal(syscall.SIGTERM); err != nil {
+				_ = os.Remove(ack)
+				fmt.Fprintln(os.Stderr, "tunneldeck-openvpn-restart: cannot stop OpenVPN:", err)
+				continue
+			}
+			last = token
 			fmt.Fprintln(os.Stdout, "tunneldeck-openvpn-restart: controlled restart requested")
 			_ = os.Remove(request)
 			return

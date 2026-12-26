@@ -3,6 +3,7 @@ package hostroute
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -21,7 +22,7 @@ func TestReconcileOnceRepairsStaleRoute(t *testing.T) {
 			return "192.168.0.4", nil
 		},
 		Lookup: func(prefix string) (RouteState, error) {
-			if prefix != Subnet {
+			if prefix != DefaultSubnet {
 				t.Fatalf("unexpected prefix %q", prefix)
 			}
 			return RouteState{Via: "192.168.0.5", Dev: "br-0f48c06df73a"}, nil
@@ -38,7 +39,7 @@ func TestReconcileOnceRepairsStaleRoute(t *testing.T) {
 	if setCalls != 1 {
 		t.Fatalf("expected 1 Set call, got %d", setCalls)
 	}
-	if gotPrefix != Subnet || gotVia != "192.168.0.4" || gotDev != "br-0f48c06df73a" {
+	if gotPrefix != DefaultSubnet || gotVia != "192.168.0.4" || gotDev != "br-0f48c06df73a" {
 		t.Fatalf("unexpected Set args: %q %q %q", gotPrefix, gotVia, gotDev)
 	}
 	if g.Successes != 1 {
@@ -175,5 +176,69 @@ func TestParseRouteLine(t *testing.T) {
 		if got != tc.want {
 			t.Fatalf("parseRouteLine(%q) = %+v, want %+v", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestReconcileOnceUsesSubnetFunc(t *testing.T) {
+	var gotPrefix string
+	g := Guardian{
+		ContainerIP: func(ctx context.Context, container string) (string, error) { return "192.168.0.4", nil },
+		Lookup: func(prefix string) (RouteState, error) {
+			gotPrefix = prefix
+			return RouteState{Via: "192.168.0.5"}, nil
+		},
+		Set: func(prefix, via, dev string) error { return nil },
+		SubnetFunc: func() (string, error) { return "10.9.0.0/24", nil },
+	}
+	if err := g.ReconcileOnce(context.Background()); err != nil {
+		t.Fatalf("ReconcileOnce: %v", err)
+	}
+	if gotPrefix != "10.9.0.0/24" {
+		t.Fatalf("expected route managed for 10.9.0.0/24, got %q", gotPrefix)
+	}
+}
+
+func TestReconcileOnceSubnetFuncErrorFallsBackToDefault(t *testing.T) {
+	var gotPrefix string
+	g := Guardian{
+		ContainerIP: func(ctx context.Context, container string) (string, error) { return "192.168.0.4", nil },
+		Lookup: func(prefix string) (RouteState, error) {
+			gotPrefix = prefix
+			return RouteState{Via: "192.168.0.5"}, nil
+		},
+		Set:        func(prefix, via, dev string) error { return nil },
+		SubnetFunc: func() (string, error) { return "", errors.New("missing file") },
+	}
+	if err := g.ReconcileOnce(context.Background()); err != nil {
+		t.Fatalf("ReconcileOnce: %v", err)
+	}
+	if gotPrefix != DefaultSubnet {
+		t.Fatalf("expected fallback to %q, got %q", DefaultSubnet, gotPrefix)
+	}
+}
+
+func TestParseSubnetFromServerConf(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/server.conf.active"
+	body := "# comment\nport 1194\nserver 10.9.0.0 255.255.255.0\nkeepalive 10 60\n"
+	if err := os.WriteFile(path, []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ParseSubnetFromServerConf(path)
+	if err != nil {
+		t.Fatalf("ParseSubnetFromServerConf: %v", err)
+	}
+	if got != "10.9.0.0/24" {
+		t.Fatalf("got %q, want 10.9.0.0/24", got)
+	}
+	if _, err := ParseSubnetFromServerConf(dir + "/missing.conf"); err == nil {
+		t.Fatal("expected error for missing file")
+	}
+	badPath := dir + "/bad.conf"
+	if err := os.WriteFile(badPath, []byte("port 1194\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseSubnetFromServerConf(badPath); err == nil {
+		t.Fatal("expected error when server directive is absent")
 	}
 }

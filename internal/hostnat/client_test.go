@@ -322,3 +322,71 @@ func TestRunStaleReportRemovedBeforeCreate(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 }
+
+func TestApplyWritesOldSourceLine(t *testing.T) {
+	fake := &fakeDocker{
+		createOK: true, startOK: true, waitCode: 0,
+		report: `{"chain":"TunnelDeck","exists":true,"forward_enabled":true,"collected_at":"2026-12-19T00:00:00Z"}`,
+	}
+	var requestContents string
+	fake.onApplyRequest = func(contents string) { requestContents = contents }
+	dir := t.TempDir()
+	origMount := responseMountPath
+	responseMountPath = dir
+	t.Cleanup(func() { responseMountPath = origMount })
+	client := newTestClientWithFake(t, fake, dir)
+	_, err := client.Apply(context.Background(), ApplyRequest{
+		Enable:    true,
+		Chain:     "TunnelDeck",
+		Source:    "10.9.0.0/24",
+		OldSource: "10.8.0.0/24",
+	})
+	if err != nil {
+		t.Fatalf("expected success, got %v", err)
+	}
+	if !strings.Contains(requestContents, "old_source=10.8.0.0/24") {
+		t.Fatalf("request file missing old_source line; got %q", requestContents)
+	}
+}
+
+func TestApplyOmitsEmptyOldSource(t *testing.T) {
+	fake := &fakeDocker{
+		createOK: true, startOK: true, waitCode: 0,
+		report: `{"chain":"TunnelDeck","exists":true,"forward_enabled":true,"collected_at":"2026-12-19T00:00:00Z"}`,
+	}
+	var requestContents string
+	fake.onApplyRequest = func(contents string) { requestContents = contents }
+	dir := t.TempDir()
+	origMount := responseMountPath
+	responseMountPath = dir
+	t.Cleanup(func() { responseMountPath = origMount })
+	client := newTestClientWithFake(t, fake, dir)
+	_, err := client.Apply(context.Background(), ApplyRequest{
+		Enable: true,
+		Chain:  "TunnelDeck",
+		Source: "10.8.0.0/24",
+	})
+	if err != nil {
+		t.Fatalf("expected success, got %v", err)
+	}
+	if strings.Contains(requestContents, "old_source") {
+		t.Fatalf("request file should not carry old_source; got %q", requestContents)
+	}
+}
+
+func TestApplyRejectsInvalidOldSource(t *testing.T) {
+	fake := &fakeDocker{createOK: true, startOK: true, waitCode: 0}
+	client := newTestClient(t, fake)
+	_, err := client.Apply(context.Background(), ApplyRequest{
+		Enable:    true,
+		Chain:     "TunnelDeck",
+		Source:    "10.9.0.0/24",
+		OldSource: "not-a-cidr",
+	})
+	if err == nil {
+		t.Fatal("expected old source validation error")
+	}
+	if !strings.Contains(err.Error(), "old source") {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}

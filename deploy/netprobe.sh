@@ -8,7 +8,9 @@
 #
 # This script is executed by the pinned netprobe container created through
 # the Docker Engine API. It accepts no arguments and reads no environment
-# variables that influence behaviour.
+# variables that influence behaviour. The only external input is the live
+# server.conf.active on the shared volume, used to skip the current VPN
+# subnet from discovery results.
 set -eu
 
 OUT_DIR="/run/tunneldeck"
@@ -19,6 +21,40 @@ DNS_TMP="/tmp/netprobe.dns"
 
 : > "$ROUTE_TMP"
 : > "$DNS_TMP"
+
+# --- current VPN subnet ------------------------------------------------------
+# The host carries a route to the OpenVPN subnet (installed by natprobe when
+# NAT is enabled); it must never surface as an importable "discovered" route.
+# Resolve the live subnet from server.conf.active; fall back to the shipped
+# template subnet when the active config is unavailable.
+vpn_skip_subnets() {
+  _conf="$OUT_DIR/server.conf.active"
+  if [ -r "$_conf" ]; then
+    _net=$(awk '$1 == "server" && NF >= 3 { print $2; exit }' "$_conf" 2>/dev/null)
+    _mask=$(awk '$1 == "server" && NF >= 3 { print $3; exit }' "$_conf" 2>/dev/null)
+    if [ -n "$_net" ] && [ -n "$_mask" ]; then
+      case "$_mask" in
+        255.255.0.0) _p=16 ;;
+        255.255.252.0) _p=22 ;;
+        255.255.254.0) _p=23 ;;
+        255.255.255.0) _p=24 ;;
+        255.255.255.128) _p=25 ;;
+        255.255.255.192) _p=26 ;;
+        255.255.255.224) _p=27 ;;
+        255.255.255.240) _p=28 ;;
+        255.255.255.248) _p=29 ;;
+        255.255.255.252) _p=30 ;;
+        *) _p="" ;;
+      esac
+      if [ -n "$_p" ]; then
+        printf '%s\n' "$_net/$_p"
+        return 0
+      fi
+    fi
+  fi
+  printf '%s\n' "10.9.8.0/24" "10.9.8.0/16"
+}
+VPN_SKIP_SUBNETS=$(vpn_skip_subnets)
 
 # --- collect DNS servers from the resolver configuration -------------------
 if [ -r /etc/resolv.conf ]; then
@@ -56,9 +92,9 @@ ip -4 route 2>/dev/null | while read -r line; do
   case "$dev" in
     tun*|tap*|ppp*) continue ;;
   esac
-  case "$dest" in
-    10.8.0.0/24|10.8.0.0/16) continue ;;
-  esac
+  if printf '%s\n' "$VPN_SKIP_SUBNETS" | grep -qx -- "$dest"; then
+    continue
+  fi
 
   # Skip Docker-managed virtual bridges and their subnets.
   case "$dev" in

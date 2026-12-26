@@ -180,6 +180,55 @@ describe("ServiceConfig page", () => {
     expect(screen.getByLabelText("客户端上限")).toHaveValue("253");
   });
 
+  it("seeds the virtual subnet field from the live status and submits edits", async () => {
+    setup();
+    expect(await screen.findByText("服务参数")).toBeInTheDocument();
+    // 历史生效版本没有 server 字段：表单应回退展示服务状态里的实时虚拟地址。
+    const input = screen.getByLabelText("虚拟地址网段");
+    expect(input).toHaveValue("10.8.0.0/255.255.255.0");
+    expect(input).toBeEnabled();
+    fireEvent.change(input, { target: { value: "10.9.0.0/255.255.255.0" } });
+    fireEvent.click(screen.getByRole("button", { name: "预检并生成版本" }));
+    await waitFor(() =>
+      expect(mocks.previewServerConfig).toHaveBeenCalledWith(
+        expect.objectContaining({ server: "10.9.0.0/255.255.255.0" }),
+      ),
+    );
+  });
+
+  it("uses field labels in the changed summary instead of raw keys", async () => {
+    setup();
+    expect(await screen.findByText("服务参数")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("虚拟地址网段"), { target: { value: "10.9.0.0/255.255.255.0" } });
+    // 卡片内的修改摘要使用中文标签，不出现内部 key "server"。
+    expect(screen.getByText("已修改 1 项：虚拟地址网段")).toBeInTheDocument();
+    expect(screen.queryByText(/已修改 1 项：server/)).not.toBeInTheDocument();
+  });
+
+  it("warns about a subnet change without the reissue notice", async () => {
+    setup();
+    expect(await screen.findByText("服务参数")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("虚拟地址网段"), { target: { value: "10.9.0.0/255.255.255.0" } });
+    fireEvent.click(screen.getByRole("button", { name: "预检并生成版本" }));
+    expect(await screen.findByText("包含影响客户端连接的关键参数")).toBeInTheDocument();
+    // 网段变更的 .ovpn 不需要重发：逐字段影响说明在，"重新签发"结语不在。
+    expect(screen.getAllByText(/客户端重连即生效/).length).toBeGreaterThan(0);
+    expect(
+      screen.queryByText(/应用后需要重新签发或下载客户端配置才能恢复连接/),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the reissue notice when the listen protocol changes", async () => {
+    setup();
+    expect(await screen.findByText("服务参数")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("监听协议"), { target: { value: "udp" } });
+    fireEvent.click(screen.getByRole("button", { name: "预检并生成版本" }));
+    expect(await screen.findByText("包含影响客户端连接的关键参数")).toBeInTheDocument();
+    expect(
+      await screen.findByText(/应用后需要重新签发或下载客户端配置才能恢复连接/),
+    ).toBeInTheDocument();
+  });
+
   it("does not flag fields missing from the applied revision as modified", async () => {
     setup();
     expect(await screen.findByText("服务参数")).toBeInTheDocument();

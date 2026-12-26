@@ -254,7 +254,13 @@ func (s Server) writeCCD(ctx context.Context, payload ccdPayload) (any, error) {
 		if s.Config.VPNTopology != "" && s.Config.VPNTopology != "subnet" {
 			return nil, fmt.Errorf("fixed IP is unsupported for VPN topology %q", s.Config.VPNTopology)
 		}
+		// The active server configuration is authoritative for the tunnel
+		// mask: a subnet change applied through the console may use a mask
+		// that differs from the deploy-time TUNNELDECK_VPN_NETMASK env.
 		netmask := s.Config.VPNNetmask
+		if parsed, err := serverconf.MaskFromServerConf(filepath.Join(controlDir, "server.conf.active")); err == nil && parsed != "" {
+			netmask = parsed
+		}
 		if netmask == "" {
 			netmask = "255.255.255.0"
 		}
@@ -832,26 +838,41 @@ func (s Server) restartOpenVPN(ctx context.Context) (any, error) {
 		_ = os.Remove(temporary)
 		return nil, err
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	// Success must not depend on reading the acknowledgement file: OpenVPN can
+	// exit within tens of milliseconds of the SIGTERM and the supervisor
+	// deletes the ack immediately afterwards — a lifetime far below any
+	// polling interval, so the agent can systematically miss it. The
+	// authoritative proof of a completed controlled restart is the PID file
+	// being rewritten after this request was issued plus a responsive
+	// management interface. The ack is read best-effort only to classify
+	// timeout errors.
+	acknowledged := false
+	deadline := time.Now().Add(12 * time.Second)
 	for time.Now().Before(deadline) {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		default:
 		}
-		body, err := os.ReadFile(acknowledgement)
-		if err == nil && strings.TrimSpace(string(body)) == token {
-			pidInfo, pidErr := os.Stat(pidPath)
-			if pidErr == nil && (previousPIDModTime.IsZero() || pidInfo.ModTime().After(previousPIDModTime)) {
-				client := openvpn.Client{Address: s.Config.OpenVPNManagement, Timeout: time.Second}
-				if _, err := client.Status(ctx); err == nil {
-					return map[string]any{"restarted": true, "request_id": token, "management": "ready"}, nil
-				}
+		if !acknowledged {
+			body, err := os.ReadFile(acknowledgement)
+			if err == nil && strings.TrimSpace(string(body)) == token {
+				acknowledged = true
+			}
+		}
+		pidInfo, pidErr := os.Stat(pidPath)
+		if pidErr == nil && (previousPIDModTime.IsZero() || pidInfo.ModTime().After(previousPIDModTime)) {
+			client := openvpn.Client{Address: s.Config.OpenVPNManagement, Timeout: time.Second}
+			if _, err := client.Status(ctx); err == nil {
+				return map[string]any{"restarted": true, "request_id": token, "management": "ready"}, nil
 			}
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return nil, errors.New("OpenVPN supervisor did not acknowledge the controlled restart")
+	if !acknowledged {
+		return nil, errors.New("OpenVPN supervisor did not acknowledge the controlled restart")
+	}
+	return nil, errors.New("OpenVPN restart was acknowledged but the process did not become ready in time")
 }
 
 var (

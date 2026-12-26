@@ -175,7 +175,8 @@ func TestParseWithNetworkExtractsDevAndServer(t *testing.T) {
 	if values["server"] != "10.8.0.0/255.255.255.0" {
 		t.Errorf("server = %v, want 10.8.0.0/255.255.255.0", values["server"])
 	}
-	// Plain Parse must not carry the network fields.
+	// Plain Parse carries the managed virtual address but not dev (which is
+	// display-only network information).
 	values, err = Parse(path)
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
@@ -183,8 +184,8 @@ func TestParseWithNetworkExtractsDevAndServer(t *testing.T) {
 	if _, ok := values["dev"]; ok {
 		t.Error("Parse should not expose dev")
 	}
-	if _, ok := values["server"]; ok {
-		t.Error("Parse should not expose server")
+	if values["server"] != "10.8.0.0/255.255.255.0" {
+		t.Errorf("Parse server = %v, want 10.8.0.0/255.255.255.0", values["server"])
 	}
 }
 
@@ -253,10 +254,135 @@ func TestNormalizeValuesRejectsUnsupportedDeploymentSettings(t *testing.T) {
 		{"port": 1195},
 		{"duplicate_cn": true},
 		{"keepalive": "0 60"},
+		{"server": "10.9.0.5/24"},
+		{"server": "10.9.0.0/255.0.255.0"},
+		{"server": "10.9.0.0/32"},
+		{"server": "10.9.0.0/8"},
+		{"server": "not-a-subnet"},
+		{"server": 42},
 	}
 	for _, values := range cases {
 		if _, err := NormalizeValues(values); err == nil {
 			t.Errorf("NormalizeValues(%v) unexpectedly succeeded", values)
 		}
+	}
+}
+
+func TestNormalizeServerAcceptsMaskAndCidr(t *testing.T) {
+	cases := []struct {
+		in           string
+		network      string
+		mask         string
+		prefix       int
+	}{
+		{"10.9.0.0/255.255.255.0", "10.9.0.0", "255.255.255.0", 24},
+		{" 10.9.0.0/24 ", "10.9.0.0", "255.255.255.0", 24},
+		{"10.9.0.0/255.255.0.0", "10.9.0.0", "255.255.0.0", 16},
+		{"172.16.5.8/255.255.255.248", "172.16.5.8", "255.255.255.248", 29},
+		{"10.9.0.0/255.255.255.192", "10.9.0.0", "255.255.255.192", 26},
+	}
+	for _, tc := range cases {
+		network, mask, prefix, err := NormalizeServer(tc.in)
+		if err != nil {
+			t.Errorf("NormalizeServer(%q): %v", tc.in, err)
+			continue
+		}
+		if network != tc.network || mask != tc.mask || prefix != tc.prefix {
+			t.Errorf("NormalizeServer(%q) = %q/%q/%d, want %q/%q/%d", tc.in, network, mask, prefix, tc.network, tc.mask, tc.prefix)
+		}
+	}
+}
+
+func TestSubnetCIDRPairs(t *testing.T) {
+	cidr, server, err := SubnetCIDR("10.9.0.0/255.255.255.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cidr != "10.9.0.0/24" || server != "10.9.0.1" {
+		t.Fatalf("got %q / %q, want 10.9.0.0/24 / 10.9.0.1", cidr, server)
+	}
+	cidr, server, err = SubnetCIDR("172.16.5.8/29")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cidr != "172.16.5.8/29" || server != "172.16.5.9" {
+		t.Fatalf("got %q / %q, want 172.16.5.8/29 / 172.16.5.9", cidr, server)
+	}
+}
+
+func TestNormalizeValuesServerCanonicalForm(t *testing.T) {
+	normalized, err := NormalizeValues(map[string]any{"server": "10.9.0.0/24"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if normalized["server"] != "10.9.0.0/255.255.255.0" {
+		t.Fatalf("server = %v, want 10.9.0.0/255.255.255.0", normalized["server"])
+	}
+}
+
+func TestRenderFileReplacesServerDirective(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.conf")
+	body := "# keep\nport 1194\nserver 10.8.0.0 255.255.255.0\nkeepalive 10 60\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := RenderFile(path, map[string]any{"server": "10.9.0.0/255.255.255.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(rendered)
+	if !strings.Contains(text, "server 10.9.0.0 255.255.255.0") {
+		t.Errorf("rendered config missing new server directive: %s", text)
+	}
+	if strings.Contains(text, "10.8.0.0") {
+		t.Errorf("old server directive survived: %s", text)
+	}
+}
+
+func TestRenderFileAppendsServerWhenAbsent(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.conf")
+	body := "# keep\nport 1194\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rendered, err := RenderFile(path, map[string]any{"server": "10.9.0.0/24"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(rendered), "server 10.9.0.0 255.255.255.0") {
+		t.Fatalf("server directive not appended: %s", rendered)
+	}
+}
+
+func TestMaskFromServerConf(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "server.conf.active")
+	body := "# comment\nport 1194\nserver 10.9.0.0 255.255.255.128\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mask, err := MaskFromServerConf(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mask != "255.255.255.128" {
+		t.Fatalf("mask = %q, want 255.255.255.128", mask)
+	}
+	// Invalid masks and missing directives are errors, not silent defaults.
+	bad := filepath.Join(dir, "bad.conf")
+	if err := os.WriteFile(bad, []byte("server 10.9.0.0 255.0.255.0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MaskFromServerConf(bad); err == nil {
+		t.Fatal("expected error for non-contiguous mask")
+	}
+	empty := filepath.Join(dir, "empty.conf")
+	if err := os.WriteFile(empty, []byte("port 1194\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := MaskFromServerConf(empty); err == nil {
+		t.Fatal("expected error when server directive is absent")
 	}
 }

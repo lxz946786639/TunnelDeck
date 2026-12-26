@@ -8,6 +8,7 @@ package serverconf
 import (
 	"bufio"
 	"fmt"
+	"net/netip"
 	"os"
 	"regexp"
 	"strconv"
@@ -17,7 +18,7 @@ import (
 var keepalivePattern = regexp.MustCompile(`^[1-9][0-9]* [1-9][0-9]*$`)
 
 var supportedKeys = map[string]bool{
-	"protocol": true, "port": true, "cipher": true, "topology": true,
+	"protocol": true, "port": true, "cipher": true, "topology": true, "server": true,
 	"keepalive": true, "persist_key": true, "max_clients": true,
 	"log": true, "status": true, "duplicate_cn": true,
 }
@@ -48,6 +49,16 @@ func NormalizeValues(values map[string]any) (map[string]any, error) {
 				return nil, fmt.Errorf("topology must be subnet")
 			}
 			normalized[key] = "subnet"
+		case "server":
+			text, ok := value.(string)
+			if !ok {
+				return nil, fmt.Errorf("server must be a string like 10.9.0.0/255.255.255.0")
+			}
+			network, mask, _, err := NormalizeServer(text)
+			if err != nil {
+				return nil, err
+			}
+			normalized[key] = network + "/" + mask
 		case "cipher":
 			text, ok := value.(string)
 			if !ok || (text != "AES-256-GCM" && text != "AES-128-GCM") {
@@ -149,7 +160,7 @@ func RenderFile(path string, values map[string]any) ([]byte, error) {
 			seen[configValueKey(key)] = true
 		}
 	}
-	for _, key := range []string{"protocol", "port", "cipher", "topology", "keepalive", "persist_key", "max_clients", "log", "status", "duplicate_cn"} {
+	for _, key := range []string{"protocol", "port", "cipher", "topology", "server", "keepalive", "persist_key", "max_clients", "log", "status", "duplicate_cn"} {
 		if seen[key] {
 			continue
 		}
@@ -171,7 +182,7 @@ func directiveParts(line string) (string, string, bool) {
 
 func supportedDirective(key string) bool {
 	switch key {
-	case "proto", "port", "cipher", "topology", "keepalive", "persist-key", "max-clients", "verb", "status-version", "duplicate-cn":
+	case "proto", "port", "cipher", "topology", "server", "keepalive", "persist-key", "max-clients", "verb", "status-version", "duplicate-cn":
 		return true
 	default:
 		return false
@@ -211,6 +222,16 @@ func renderDirective(key string, values map[string]any) (string, bool) {
 		return "proto " + value.(string), true
 	case "port":
 		return "port " + strconv.Itoa(value.(int)), true
+	case "server":
+		text, ok := value.(string)
+		if !ok {
+			return "", false
+		}
+		network, mask, _, err := NormalizeServer(text)
+		if err != nil {
+			return "", false
+		}
+		return "server " + network + " " + mask, true
 	case "cipher", "topology", "keepalive":
 		return key + " " + value.(string), true
 	case "persist-key":
@@ -332,11 +353,11 @@ func parseFile(path string, includeNetwork bool) (map[string]any, error) {
 				values["dev"] = value
 			}
 		case "server":
-			if includeNetwork {
-				network, mask, ok := splitServerPair(value)
-				if ok {
-					values["server"] = network + "/" + mask
-				}
+			// The virtual address is a managed field of the service config
+			// page, so Parse reports it too (not only ParseWithNetwork).
+			network, mask, ok := splitServerPair(value)
+			if ok {
+				values["server"] = network + "/" + mask
 			}
 		}
 	}
@@ -400,4 +421,158 @@ func normalizeVerb(v string) string {
 	default:
 		return "level3"
 	}
+}
+
+// NormalizeServer parses the virtual-address value accepted by the service
+// configuration page. Both "network/mask" (10.9.0.0/255.255.255.0, the form
+// the status endpoint renders) and CIDR notation (10.9.0.0/24) are accepted.
+// It returns the network address, the dotted-quad mask and the prefix length.
+// The mask must be contiguous and the prefix must stay within 16-30 so the
+// address pool, the server (gateway) address and the host route remain
+// meaningful.
+func NormalizeServer(value string) (network, mask string, prefix int, err error) {
+	text := strings.TrimSpace(value)
+	parts := strings.SplitN(text, "/", 2)
+	if len(parts) != 2 {
+		return "", "", 0, fmt.Errorf("虚拟网段格式应为 网段/掩码，如 10.9.0.0/255.255.255.0 或 10.9.0.0/24")
+	}
+	networkText := strings.TrimSpace(parts[0])
+	addr, parseErr := netip.ParseAddr(networkText)
+	if parseErr != nil || !addr.Is4() {
+		return "", "", 0, fmt.Errorf("无效的网络地址 %q", networkText)
+	}
+	second := strings.TrimSpace(parts[1])
+	if onlyDigits(second) {
+		bits, convErr := strconv.Atoi(second)
+		if convErr != nil {
+			return "", "", 0, fmt.Errorf("无效的前缀长度 %q", second)
+		}
+		prefix = bits
+	} else {
+		maskAddr, maskErr := netip.ParseAddr(second)
+		if maskErr != nil || !maskAddr.Is4() {
+			return "", "", 0, fmt.Errorf("无效的掩码 %q", second)
+		}
+		prefix, err = prefixFromMask(maskAddr)
+		if err != nil {
+			return "", "", 0, err
+		}
+	}
+	if prefix < 16 || prefix > 30 {
+		return "", "", 0, fmt.Errorf("掩码长度需在 /16 到 /30 之间，当前为 /%d", prefix)
+	}
+	networkPrefix, prefixErr := netip.ParsePrefix(fmt.Sprintf("%s/%d", addr.String(), prefix))
+	if prefixErr != nil {
+		return "", "", 0, prefixErr
+	}
+	if networkPrefix.Addr() != networkPrefix.Masked().Addr() {
+		return "", "", 0, fmt.Errorf("网络地址 %s 在 /%d 下未对齐（主机位不为 0）", networkText, prefix)
+	}
+	maskString, maskErr := maskFromPrefix(prefix)
+	if maskErr != nil {
+		return "", "", 0, maskErr
+	}
+	return networkPrefix.Addr().String(), maskString, prefix, nil
+}
+
+// SubnetCIDR converts a server value into the address-pool pair: the pool
+// CIDR and the server (gateway) address stored next to it, which is the first
+// usable address of the subnet.
+func SubnetCIDR(value string) (cidr, serverAddress string, err error) {
+	network, _, prefix, err := NormalizeServer(value)
+	if err != nil {
+		return "", "", err
+	}
+	addr, addrErr := netip.ParseAddr(network)
+	if addrErr != nil {
+		return "", "", addrErr
+	}
+	return fmt.Sprintf("%s/%d", network, prefix), addr.Next().String(), nil
+}
+
+func onlyDigits(text string) bool {
+	if text == "" {
+		return false
+	}
+	for _, r := range text {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// prefixFromMask converts a dotted-quad mask address into a prefix length.
+// Non-contiguous masks are rejected.
+func prefixFromMask(mask netip.Addr) (int, error) {
+	bits := 0
+	seenZero := false
+	for _, b := range mask.AsSlice() {
+		switch {
+		case seenZero && b != 0:
+			return 0, fmt.Errorf("掩码 %s 不连续", mask)
+		case b == 0xff:
+			bits += 8
+		case b == 0x00:
+			seenZero = true
+		default:
+			for shift := 7; shift >= 0; shift-- {
+				if b&(1<<uint(shift)) != 0 {
+					if seenZero {
+						return 0, fmt.Errorf("掩码 %s 不连续", mask)
+					}
+					bits++
+				} else {
+					seenZero = true
+				}
+			}
+		}
+	}
+	return bits, nil
+}
+
+func maskFromPrefix(prefix int) (string, error) {
+	if prefix < 0 || prefix > 32 {
+		return "", fmt.Errorf("无效的前缀长度 /%d", prefix)
+	}
+	value := uint32(0xffffffff) << uint(32-prefix)
+	return fmt.Sprintf("%d.%d.%d.%d", value>>24, value>>16&0xff, value>>8&0xff, value&0xff), nil
+}
+
+// MaskToPrefix converts a dotted-quad netmask into a prefix length and
+// rejects non-contiguous masks. Shared with packages that rebuild CIDRs from
+// OpenVPN push lines (e.g. CCD route lines).
+func MaskToPrefix(mask string) (int, error) {
+	addr, err := netip.ParseAddr(mask)
+	if err != nil || !addr.Is4() {
+		return 0, fmt.Errorf("invalid netmask %q", mask)
+	}
+	return prefixFromMask(addr)
+}
+
+// MaskFromServerConf reads a server.conf-style file and returns the mask of
+// its `server <network> <mask>` directive in canonical dotted-quad form. It
+// errors when the directive is absent or the mask is invalid, so callers can
+// decide their own fallback.
+func MaskFromServerConf(path string) (string, error) {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) < 3 || fields[0] != "server" {
+			continue
+		}
+		_, mask, _, err := NormalizeServer(fields[1] + "/" + fields[2])
+		if err != nil {
+			return "", err
+		}
+		return mask, nil
+	}
+	return "", fmt.Errorf("no server directive in %s", path)
 }

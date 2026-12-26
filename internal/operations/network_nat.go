@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -34,7 +35,8 @@ var _ Executor = (*NetworkNatApplyExecutor)(nil)
 // Execute applies (or removes) the host NAT configuration.
 func (e *NetworkNatApplyExecutor) Execute(ctx context.Context, op domain.Operation, input json.RawMessage) (any, error) {
 	var in struct {
-		ActorID *string `json:"actor_id,omitempty"`
+		ActorID   *string `json:"actor_id,omitempty"`
+		OldSource string  `json:"old_source,omitempty"`
 	}
 	if err := json.Unmarshal(input, &in); err != nil {
 		return nil, fmt.Errorf("invalid network nat apply input: %w", err)
@@ -68,6 +70,7 @@ func (e *NetworkNatApplyExecutor) Execute(ctx context.Context, op domain.Operati
 		Source:       pool.CIDR,
 		Destinations: destinations,
 		Forward:      defaults.ForwardEnabled,
+		OldSource:    strings.TrimSpace(in.OldSource),
 	}
 	if e.HostNAT == nil {
 		return nil, fmt.Errorf("host NAT collector is not configured")
@@ -99,6 +102,9 @@ func (e *NetworkNatApplyExecutor) Execute(ctx context.Context, op domain.Operati
 		"exists":          result.Exists,
 		"forward_enabled": result.ForwardEnabled,
 	})
+	if req.OldSource != "" {
+		_ = e.Store.InsertAudit(ctx, actorID, "network.nat_old_source_cleanup", "system", nil, op.RequestID, "orchestrator", "succeeded", map[string]any{"old_source": req.OldSource})
+	}
 	return map[string]any{
 		"state":           "succeeded",
 		"enable":          req.Enable,

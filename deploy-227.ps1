@@ -261,7 +261,9 @@ export DOCKER_BUILDKIT=1
 # netprobe 采集器镜像与 api 一并构建：netprobe.sh/natprobe.sh 变更必须反映到
 # 镜像里，否则宿主机 IP 探测/NAT 探测仍运行旧脚本（与 deploy-tunneldeck.sh
 # 的 "api 一并构建 netprobe" 行为保持一致）。
-docker compose -f $ComposeFile build $ApiService tunneldeck-agent tunneldeck-openvpn tunneldeck-netprobe
+# hostguard 一并构建：其路由守护逻辑（虚拟网段解析）随平台演进，旧镜像会
+# 继续按硬编码网段维护宿主机路由。
+docker compose -f $ComposeFile build $ApiService tunneldeck-agent tunneldeck-openvpn tunneldeck-hostguard tunneldeck-netprobe
 "@
 $buildScriptPath = Join-Path $repoRoot ".build\remote-build-$stamp.sh"
 Write-LfScript $buildScript $buildScriptPath
@@ -334,7 +336,7 @@ $restartScript = @"
 set -euo pipefail
 cd $RemoteDir
 export TUNNELDECK_DOCKER_GID=`$(stat -c '%g' /var/run/docker.sock)
-docker compose -f $ComposeFile up -d --force-recreate $ApiService tunneldeck-agent tunneldeck-openvpn
+docker compose -f $ComposeFile up -d --force-recreate $ApiService tunneldeck-agent tunneldeck-openvpn tunneldeck-hostguard
 # 绑定挂载的 client-packages 需容器用户可写（上传安装包）；best-effort，失败不阻断重启
 api_uid=`$(docker exec $ApiService id -u 2>/dev/null || echo 999)
 api_gid=`$(docker exec $ApiService id -g 2>/dev/null || echo 999)

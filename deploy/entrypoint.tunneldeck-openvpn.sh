@@ -4,7 +4,7 @@
 # command, path, PID or container identifier is accepted.
 set -eu
 
-VPN_SUBNET="${TUNNELDECK_VPN_SUBNET:-10.8.0.0/24}"
+VPN_SUBNET="${TUNNELDECK_VPN_SUBNET:-10.9.8.0/24}"
 HOOK_SPOOL="${TUNNELDECK_HOOK_SPOOL:-/run/tunneldeck/hooks}"
 CONTROL_DIR="${TUNNELDECK_CONTROL_DIR:-/run/tunneldeck}"
 RESTART_REQUEST="$CONTROL_DIR/restart.request"
@@ -95,16 +95,63 @@ if [ -n "${TUNNELDECK_VPN_AUTH_SHARED_SECRET:-}" ]; then
     chmod 0600 "$VPN_AUTH_SECRET_FILE"
 fi
 
-if command -v iptables >/dev/null 2>&1; then
-    if ! iptables -t nat -S POSTROUTING 2>/dev/null | grep -q -- "--comment tunneldeck"; then
-        iptables -t nat -A POSTROUTING -s "$VPN_SUBNET" -j MASQUERADE -m comment --comment tunneldeck \
-            && echo "entrypoint: added MASQUERADE for $VPN_SUBNET" \
-            || echo "entrypoint: WARNING failed to add MASQUERADE for $VPN_SUBNET" >&2
+# --- container-side MASQUERADE ------------------------------------------------
+# VPN clients exit through eth0; without SNAT to the bridge IP, LAN hosts have
+# no route back to the tunnel subnet. The rule tracks the `server` subnet of
+# the ACTIVE configuration, so a subnet change applied through the console is
+# picked up on the next controlled restart without touching compose env.
+mask_to_prefix() {
+    case "$1" in
+        255.255.0.0) echo 16 ;;
+        255.255.252.0) echo 22 ;;
+        255.255.254.0) echo 23 ;;
+        255.255.255.0) echo 24 ;;
+        255.255.255.128) echo 25 ;;
+        255.255.255.192) echo 26 ;;
+        255.255.255.224) echo 27 ;;
+        255.255.255.240) echo 28 ;;
+        255.255.255.248) echo 29 ;;
+        255.255.255.252) echo 30 ;;
+        *) echo "" ;;
+    esac
+}
+
+active_vpn_cidr() {
+    _net=$(awk '$1 == "server" && NF >= 3 { print $2; exit }' "$ACTIVE_CONFIG" 2>/dev/null)
+    _mask=$(awk '$1 == "server" && NF >= 3 { print $3; exit }' "$ACTIVE_CONFIG" 2>/dev/null)
+    if [ -n "$_net" ] && [ -n "$_mask" ]; then
+        _prefix=$(mask_to_prefix "$_mask")
+        if [ -n "$_prefix" ]; then
+            printf '%s/%s\n' "$_net" "$_prefix"
+            return 0
+        fi
     fi
-fi
+    printf '%s\n' "$VPN_SUBNET"
+}
+
+sync_container_nat() {
+    command -v iptables >/dev/null 2>&1 || return 0
+    _cidr=$(active_vpn_cidr)
+    # Remove any previously installed tunneldeck rule: the subnet may have
+    # changed since the last restart. Rule specs come from our own iptables
+    # -S output; the comment token is fixed and contains no spaces.
+    while :; do
+        _line=$(iptables -t nat -S POSTROUTING 2>/dev/null | grep -F -- '--comment tunneldeck' | head -n 1)
+        [ -n "$_line" ] || break
+        _spec=${_line#'-A POSTROUTING '}
+        # shellcheck disable=SC2086
+        iptables -t nat -D POSTROUTING $_spec >/dev/null 2>&1 || break
+    done
+    if iptables -t nat -A POSTROUTING -s "$_cidr" -j MASQUERADE -m comment --comment tunneldeck; then
+        echo "entrypoint: MASQUERADE for $_cidr"
+    else
+        echo "entrypoint: WARNING failed to add MASQUERADE for $_cidr" >&2
+    fi
+}
 
 while :; do
     rm -f "$RESTART_ACK" 2>/dev/null || true
+    sync_container_nat
     set +e
     openvpn --config "$ACTIVE_CONFIG" "$@" &
     openvpn_pid=$!

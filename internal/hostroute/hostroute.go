@@ -23,15 +23,86 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
 )
 
-// Subnet is the OpenVPN server subnet (server.conf `server 10.8.0.0
-// 255.255.255.0`). It is fixed by the server configuration; the guardian only
-// ever manages the route for this exact prefix.
-const Subnet = "10.8.0.0/24"
+// DefaultSubnet is the fallback OpenVPN server subnet, matching the shipped
+// server.conf template (`server 10.9.8.0 255.255.255.0`). The live subnet is
+// whatever the active server configuration declares; see Guardian.SubnetFunc
+// and ParseSubnetFromServerConf.
+const DefaultSubnet = "10.9.8.0/24"
+
+// ParseSubnetFromServerConf reads an OpenVPN server.conf-style file and
+// extracts the `server <network> <mask>` directive as a CIDR prefix
+// (e.g. "10.9.0.0/24"). It errors when the directive is missing or the mask
+// is not a contiguous IPv4 netmask.
+func ParseSubnetFromServerConf(path string) (string, error) {
+	body, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") || strings.HasPrefix(trimmed, ";") {
+			continue
+		}
+		fields := strings.Fields(trimmed)
+		if len(fields) < 3 || fields[0] != "server" {
+			continue
+		}
+		prefix, err := maskToPrefix(fields[2])
+		if err != nil {
+			return "", fmt.Errorf("server directive mask %q: %w", fields[2], err)
+		}
+		addr, addrErr := netip.ParseAddr(fields[1])
+		if addrErr != nil || !addr.Is4() {
+			return "", fmt.Errorf("server directive network %q is not a valid IPv4 address", fields[1])
+		}
+		network, netErr := netip.ParsePrefix(fmt.Sprintf("%s/%d", addr.String(), prefix))
+		if netErr != nil {
+			return "", netErr
+		}
+		return network.String(), nil
+	}
+	return "", fmt.Errorf("no server directive in %s", path)
+}
+
+// maskToPrefix converts a dotted-quad netmask into a prefix length and
+// rejects non-contiguous masks.
+func maskToPrefix(mask string) (int, error) {
+	addr, err := netip.ParseAddr(mask)
+	if err != nil || !addr.Is4() {
+		return 0, fmt.Errorf("invalid netmask %q", mask)
+	}
+	bits := 0
+	seenZero := false
+	for _, b := range addr.AsSlice() {
+		switch {
+		case seenZero && b != 0:
+			return 0, fmt.Errorf("netmask %s is not contiguous", mask)
+		case b == 0xff:
+			bits += 8
+		case b == 0x00:
+			seenZero = true
+		default:
+			for shift := 7; shift >= 0; shift-- {
+				if b&(1<<uint(shift)) != 0 {
+					if seenZero {
+						return 0, fmt.Errorf("netmask %s is not contiguous", mask)
+					}
+					bits++
+				} else {
+					seenZero = true
+				}
+			}
+		}
+	}
+	return bits, nil
+}
 
 // ContainerIP resolves the IPv4 address of a container. Injected in tests.
 type ContainerIP func(ctx context.Context, container string) (string, error)
@@ -61,6 +132,28 @@ type Guardian struct {
 	FailureBackoff   time.Duration // extra sleep after an error round
 	StopAfterSuccess int           // test hook: stop the loop after N successful reconciles (0 = run forever)
 	Successes        int           // counter for StopAfterSuccess
+	// SubnetFunc resolves the VPN subnet to manage on every reconcile. When
+	// nil (or when it fails), DefaultSubnet is used so a missing or broken
+	// active configuration never stalls route repair entirely.
+	SubnetFunc func() (string, error)
+}
+
+// currentSubnet resolves the subnet for this reconcile round, falling back to
+// DefaultSubnet when no SubnetFunc is configured or resolution fails.
+func (g *Guardian) currentSubnet(ctx context.Context) string {
+	if g.SubnetFunc == nil {
+		return DefaultSubnet
+	}
+	resolved, err := g.SubnetFunc()
+	if err != nil {
+		g.log(ctx, "hostroute: subnet resolution failed (%v); using default %s", err, DefaultSubnet)
+		return DefaultSubnet
+	}
+	if _, err := netip.ParsePrefix(resolved); err != nil {
+		g.log(ctx, "hostroute: resolved subnet %q invalid (%v); using default %s", resolved, err, DefaultSubnet)
+		return DefaultSubnet
+	}
+	return resolved
 }
 
 func (g *Guardian) log(ctx context.Context, format string, args ...any) {
@@ -114,6 +207,7 @@ func (g *Guardian) Run(ctx context.Context) error {
 // ReconcileOnce compares the current route with the container's live IP and
 // repairs drift. It is the unit under test; Run wraps it in the loop.
 func (g *Guardian) ReconcileOnce(ctx context.Context) error {
+	subnet := g.currentSubnet(ctx)
 	ip, err := g.ContainerIP(ctx, g.Container)
 	if err != nil {
 		return fmt.Errorf("resolve container ip: %w", err)
@@ -121,7 +215,7 @@ func (g *Guardian) ReconcileOnce(ctx context.Context) error {
 	if net.ParseIP(ip) == nil {
 		return fmt.Errorf("container ip %q is not a valid IPv4 address", ip)
 	}
-	route, err := g.Lookup(Subnet)
+	route, err := g.Lookup(subnet)
 	if err != nil {
 		return fmt.Errorf("inspect host route: %w", err)
 	}
@@ -132,20 +226,20 @@ func (g *Guardian) ReconcileOnce(ctx context.Context) error {
 	if route.Via == "" && route.Dev == "" {
 		// No route at all: let the kernel pick the egress device (the docker
 		// bridge) by resolving the gateway on-link.
-		if err := g.Set(Subnet, ip, ""); err != nil {
-			return fmt.Errorf("install host route %s via %s: %w", Subnet, ip, err)
+		if err := g.Set(subnet, ip, ""); err != nil {
+			return fmt.Errorf("install host route %s via %s: %w", subnet, ip, err)
 		}
 	} else if dev != "" {
-		if err := g.Set(Subnet, ip, dev); err != nil {
-			return fmt.Errorf("replace host route %s via %s dev %s: %w", Subnet, ip, dev, err)
+		if err := g.Set(subnet, ip, dev); err != nil {
+			return fmt.Errorf("replace host route %s via %s dev %s: %w", subnet, ip, dev, err)
 		}
 	} else {
-		if err := g.Set(Subnet, ip, ""); err != nil {
-			return fmt.Errorf("replace host route %s via %s: %w", Subnet, ip, err)
+		if err := g.Set(subnet, ip, ""); err != nil {
+			return fmt.Errorf("replace host route %s via %s: %w", subnet, ip, err)
 		}
 	}
 	g.Successes++
-	g.log(ctx, "hostroute: repaired host route %s via %s", Subnet, ip)
+	g.log(ctx, "hostroute: repaired host route %s via %s", subnet, ip)
 	return nil
 }
 

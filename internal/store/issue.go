@@ -265,6 +265,59 @@ func (s *Store) FindDefaultPool(ctx context.Context) (IssueAddressPool, error) {
 	return pool, nil
 }
 
+// MigrateDefaultPoolSubnet repoints the default address pool at a new subnet
+// and releases every reserved/active allocation that falls outside it, in a
+// single transaction. The server (gateway) address moves with the subnet.
+// It is idempotent: repeating it with the same CIDR updates nothing and
+// releases nothing further. It returns the certificate IDs whose allocations
+// were released, so callers can clean up their CCD files.
+func (s *Store) MigrateDefaultPoolSubnet(ctx context.Context, cidr, serverAddress string) ([]uuid.UUID, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var poolID uuid.UUID
+	var currentCIDR string
+	err = tx.QueryRowContext(ctx, `
+		SELECT id, cidr::text FROM address_pools WHERE state = 'active' ORDER BY created_at LIMIT 1 FOR UPDATE`).
+		Scan(&poolID, &currentCIDR)
+	if err != nil {
+		return nil, err
+	}
+	if currentCIDR != cidr {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE address_pools SET cidr = $2::cidr, server_address = $3::inet,
+				revision = revision + 1, updated_at = now()
+			WHERE id = $1`, poolID, cidr, serverAddress); err != nil {
+			return nil, err
+		}
+	}
+	rows, err := tx.QueryContext(ctx, `
+		UPDATE ip_allocations SET state = 'released', released_at = now()
+		WHERE state IN ('reserved', 'active') AND NOT (address <<= $1::cidr)
+		RETURNING certificate_id`, cidr)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var released []uuid.UUID
+	for rows.Next() {
+		var certificateID uuid.UUID
+		if err := rows.Scan(&certificateID); err != nil {
+			return nil, err
+		}
+		released = append(released, certificateID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return released, nil
+}
+
 // ReserveIPAllocation reserves or activates an IP for a certificate inside the
 // default pool. Fixed addresses are validated against the pool CIDR, reserved
 // network/broadcast/server addresses, other active allocations and addresses

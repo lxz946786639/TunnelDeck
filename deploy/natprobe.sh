@@ -13,7 +13,8 @@
 #
 # The request file is a simple line-oriented key=value document written by the
 # API after validating every field; this script never interprets arbitrary
-# input. Recognised keys: chain, enable, source, forward, dest (repeatable).
+# input. Recognised keys: chain, enable, source, forward, old_source (optional,
+# a stale previous VPN subnet whose host route gets removed), dest (repeatable).
 #
 # Runs in the host network namespace with privileged caps so iptables changes
 # affect the host. Only the fixed chain jump + per-destination MASQUERADE rules
@@ -48,6 +49,7 @@ fi
 CHAIN="TunnelDeck"
 ENABLE=""
 SOURCE=""
+OLD_SOURCE=""
 FORWARD=""
 DESTS=""
 if [ -r "$REQ_FILE" ]; then
@@ -57,11 +59,27 @@ if [ -r "$REQ_FILE" ]; then
       chain)   CHAIN="$value" ;;
       enable)  ENABLE="$value" ;;
       source)  SOURCE="$value" ;;
+      old_source) OLD_SOURCE="$value" ;;
       forward) FORWARD="$value" ;;
       dest)    DESTS="$DESTS $value" ;;
     esac
   done < "$REQ_FILE"
 fi
+
+# remove_old_source drops the host route of a previous VPN subnet after a
+# subnet migration, so the old prefix never blackholes traffic that now
+# belongs to the real network owning it. It also removes the old subnet's
+# POSTROUTING jump rule so stale rules do not accumulate across migrations
+# (remove_jump only handles the current source). No-op when unset or
+# identical to the current source.
+remove_old_source() {
+  [ -n "$OLD_SOURCE" ] || return 0
+  [ "$OLD_SOURCE" != "$SOURCE" ] || return 0
+  while $IPT -t nat -D POSTROUTING -s "$OLD_SOURCE" -j "$CHAIN" 2>/dev/null; do
+    :
+  done
+  remove_host_route "$OLD_SOURCE"
+}
 
 # --- helpers -----------------------------------------------------------------
 chain_exists() {
@@ -91,7 +109,7 @@ add_jump() {
 
 # --- host route helpers -------------------------------------------------------
 # The OpenVPN server runs in a bridge-network container: its tun0 (the VPN
-# subnet, e.g. 10.8.0.0/24) lives INSIDE the container's network namespace.
+# subnet, e.g. 10.9.8.0/24) lives INSIDE the container's network namespace.
 # The host has no tun0 and, by default, no route to the VPN subnet. When a
 # client packet (src=10.8.0.x) is forwarded out of the container's eth0 onto
 # the host bridge, the host cannot route the return path back to 10.8.0.x and
@@ -219,6 +237,7 @@ if [ "$ENABLE" = "true" ]; then
   VPN_ROUTE_CONTAINER="${TUNNELDECK_VPN_ROUTE_CONTAINER:-tunneldeck-openvpn}"
   VPN_ROUTE_NETWORK="${TUNNELDECK_VPN_ROUTE_NETWORK:-tunneldeck_default}"
   ensure_host_route "$SOURCE" "$VPN_ROUTE_CONTAINER" "$VPN_ROUTE_NETWORK"
+  remove_old_source
 else
   # Disable: remove the jump and tear the chain down entirely.
   remove_jump
@@ -228,6 +247,7 @@ else
   fi
   # Remove the host route too; the VPN subnet is unreachable without NAT.
   remove_host_route "$SOURCE"
+  remove_old_source
 fi
 
 # Kernel forwarding: only ever enable it, never disable (disabling could break

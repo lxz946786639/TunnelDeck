@@ -86,6 +86,11 @@ func main() {
 	worker.ServerConfigRollback = &operations.ServerConfigRollbackExecutor{Store: db, Agent: agentClient}
 	worker.NetworkApply = &operations.NetworkApplyExecutor{Store: db, Agent: agentClient}
 	worker.NetworkNatApply = &operations.NetworkNatApplyExecutor{Store: db, HostNAT: hostnat.New(cfg.DockerSocket)}
+	// A virtual-subnet change re-applies host NAT against the new subnet
+	// source (and removes the stale route for the old one) through the same
+	// executor the network management page uses.
+	worker.ServerConfigApply.NAT = worker.NetworkNatApply
+	worker.ServerConfigRollback.NAT = worker.NetworkNatApply
 	worker.BackupRestore = &operations.BackupRestoreExecutor{Store: db, Agent: agentClient, Config: cfg}
 	worker.ServiceRestart = &operations.ServiceRestartExecutor{Store: db, Agent: agentClient}
 	go worker.Run(ctx)

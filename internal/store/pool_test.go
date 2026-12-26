@@ -157,6 +157,50 @@ func TestPoolUsageStatsCountsFixedAndOnlineDynamic(t *testing.T) {
 	}
 }
 
+func TestMigrateDefaultPoolSubnetMovesPoolAndReleasesOutsideAllocations(t *testing.T) {
+	s, ctx := poolTestStore(t)
+	poolID, prefix := seedPoolForTest(t, s, ctx)
+	certInside := seedCertificateForTest(t, s, ctx)
+	certOutside := seedCertificateForTest(t, s, ctx)
+
+	// certOutside holds an address inside the OLD pool; certInside holds one
+	// inside the NEW pool only.
+	seedAllocation(t, s, ctx, poolID, certOutside, prefix+"10")
+	newCIDR := "10.88.7.0/24"
+	seedAllocation(t, s, ctx, poolID, certInside, "10.88.7.20")
+
+	released, err := s.MigrateDefaultPoolSubnet(ctx, newCIDR, "10.88.7.1")
+	if err != nil {
+		t.Fatalf("MigrateDefaultPoolSubnet: %v", err)
+	}
+	if len(released) != 1 || released[0] != certOutside {
+		t.Fatalf("released = %v, want [%s]", released, certOutside)
+	}
+	pool, err := s.FindDefaultPool(ctx)
+	if err != nil {
+		t.Fatalf("FindDefaultPool: %v", err)
+	}
+	if pool.CIDR != newCIDR || pool.ServerIP != "10.88.7.1" {
+		t.Fatalf("pool = %q/%q, want %q/10.88.7.1", pool.CIDR, pool.ServerIP, newCIDR)
+	}
+	// The inside address stays active; the outside one is released.
+	if _, ok, err := s.FindActiveIPAllocation(ctx, certInside); err != nil || !ok {
+		t.Fatalf("inside allocation should remain active: ok=%v err=%v", ok, err)
+	}
+	if _, ok, err := s.FindActiveIPAllocation(ctx, certOutside); err != nil || ok {
+		t.Fatalf("outside allocation should be released: ok=%v err=%v", ok, err)
+	}
+
+	// Idempotent: repeating the migration releases nothing further.
+	released, err = s.MigrateDefaultPoolSubnet(ctx, newCIDR, "10.88.7.1")
+	if err != nil {
+		t.Fatalf("second MigrateDefaultPoolSubnet: %v", err)
+	}
+	if len(released) != 0 {
+		t.Fatalf("second run released %v, want none", released)
+	}
+}
+
 func TestPoolAvailableIPsExcludesReservedAllocatedAndLeased(t *testing.T) {
 	s, ctx := poolTestStore(t)
 	poolID, prefix := seedPoolForTest(t, s, ctx)

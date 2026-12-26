@@ -88,6 +88,10 @@ type ApplyRequest struct {
 	Source       string   `json:"source"`
 	Destinations []string `json:"destinations"`
 	Forward      bool     `json:"forward"`
+	// OldSource is an optional previous VPN subnet CIDR. When set and
+	// different from Source, the applier also removes the stale host route
+	// for it (subnet migration through the service config page).
+	OldSource string `json:"old_source,omitempty"`
 }
 
 // DockerError is a non-2xx response from the Docker Engine API.
@@ -219,6 +223,9 @@ func (c *Client) Apply(ctx context.Context, req ApplyRequest) (Result, error) {
 	buf.WriteString("enable=" + boolText(req.Enable) + "\n")
 	buf.WriteString("source=" + req.Source + "\n")
 	buf.WriteString("forward=" + boolText(req.Forward) + "\n")
+	if old := strings.TrimSpace(req.OldSource); old != "" {
+		buf.WriteString("old_source=" + old + "\n")
+	}
 	for _, dest := range req.Destinations {
 		buf.WriteString("dest=" + dest + "\n")
 	}
@@ -238,6 +245,11 @@ func validateApplyRequest(req ApplyRequest) error {
 	}
 	if _, err := netip.ParsePrefix(req.Source); err != nil {
 		return fmt.Errorf("invalid source CIDR %q: %w", req.Source, err)
+	}
+	if old := strings.TrimSpace(req.OldSource); old != "" {
+		if _, err := netip.ParsePrefix(old); err != nil {
+			return fmt.Errorf("invalid old source CIDR %q: %w", old, err)
+		}
 	}
 	if req.Enable {
 		for _, dest := range req.Destinations {
