@@ -67,6 +67,12 @@ func (a Adapter) EnsurePKI(ctx context.Context) error {
 	if !filepath.IsAbs(a.PKIDir) || !filepath.IsAbs(a.Binary) {
 		return errors.New("PKI paths must be absolute")
 	}
+	// Staging directory for first-time initialization (see below). Clear any
+	// leftover from a previous crashed attempt so every start begins clean.
+	staging := filepath.Join(filepath.Dir(a.PKIDir), ".pki-init-staging")
+	if err := os.RemoveAll(staging); err != nil {
+		return fmt.Errorf("clear PKI staging directory: %w", err)
+	}
 	// 0711: the OpenVPN container drops privileges to nobody and must be able
 	// to traverse the PKI tree to stat/read public files at runtime (notably
 	// crl.pem, which OpenVPN re-stats before every TLS handshake to
@@ -110,10 +116,24 @@ func (a Adapter) EnsurePKI(ctx context.Context) error {
 		{"--batch", "gen-dh"},
 		{"--batch", "gen-crl"},
 	}
+	// Easy-RSA's init-pki unconditionally rm -rf's an existing EASYRSA_PKI
+	// directory (auto-confirmed in batch mode). PKIDir is a Docker volume
+	// mount point and the kernel refuses to remove mount points (EBUSY), so
+	// initializing directly on the volume can never succeed. Run the five
+	// steps in a staging directory on the container's own filesystem (a
+	// sibling of PKIDir, not a mount point), then move the finished tree
+	// into the volume.
 	for _, step := range steps {
-		if _, err := a.run(ctx, step...); err != nil {
+		if _, err := a.runInPKIDir(ctx, staging, step...); err != nil {
+			os.RemoveAll(staging)
 			return fmt.Errorf("initialize PKI with %s: %w", strings.Join(step, " "), err)
 		}
+	}
+	if err := movePKIContents(staging, a.PKIDir); err != nil {
+		return fmt.Errorf("move initialized PKI into %s: %w", a.PKIDir, err)
+	}
+	if err := os.RemoveAll(staging); err != nil {
+		return fmt.Errorf("remove PKI staging directory: %w", err)
 	}
 	return a.FixPKIPermissions()
 }
@@ -377,7 +397,14 @@ func readCertValidity(pkiDir, cn string) (time.Time, time.Time, error) {
 }
 
 func (a Adapter) run(ctx context.Context, args ...string) (Result, error) {
-	if !filepath.IsAbs(a.Binary) || !filepath.IsAbs(a.PKIDir) {
+	return a.runInPKIDir(ctx, a.PKIDir, args...)
+}
+
+// runInPKIDir executes Easy-RSA against the given PKI directory. Besides the
+// live a.PKIDir it is used for the staged first-time initialization in
+// EnsurePKI, where the PKI must not live on a mount point yet.
+func (a Adapter) runInPKIDir(ctx context.Context, pkiDir string, args ...string) (Result, error) {
+	if !filepath.IsAbs(a.Binary) || !filepath.IsAbs(pkiDir) {
 		return Result{}, errors.New("PKI paths must be absolute")
 	}
 	if _, err := os.Stat(a.Binary); err != nil {
@@ -387,20 +414,20 @@ func (a Adapter) run(ctx context.Context, args ...string) (Result, error) {
 		return Result{}, err
 	}
 	command := exec.CommandContext(ctx, a.Binary, args...)
-	command.Dir = a.PKIDir
+	command.Dir = pkiDir
 	// Easy-RSA 3.2.5 needs an explicit temporary directory and a consistent
 	// EASYRSA root when invoked from an arbitrary working directory.
-	tmpDir := filepath.Join(a.PKIDir, "tmp")
+	tmpDir := filepath.Join(pkiDir, "tmp")
 	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
 		return Result{}, fmt.Errorf("easyrsa tmp dir unavailable: %w", err)
 	}
 	command.Env = append(os.Environ(),
 		"EASYRSA_BATCH=1",
-		"EASYRSA="+filepath.Dir(a.PKIDir),
-		"EASYRSA_PKI="+a.PKIDir,
+		"EASYRSA="+filepath.Dir(pkiDir),
+		"EASYRSA_PKI="+pkiDir,
 		"EASYRSA_TEMP_DIR="+tmpDir,
 	)
-	args = append([]string{"--pki-dir=" + a.PKIDir, "--tmp-dir=" + tmpDir}, args...)
+	args = append([]string{"--pki-dir=" + pkiDir, "--tmp-dir=" + tmpDir}, args...)
 	var output limitedBuffer
 	command.Stdout, command.Stderr = &output, &output
 	err := command.Run()
@@ -416,11 +443,74 @@ func (a Adapter) run(ctx context.Context, args ...string) (Result, error) {
 	if err := a.FixPKIPermissions(); err != nil {
 		return result, fmt.Errorf("fix PKI permissions: %w", err)
 	}
-	if serial, fingerprint, ok := parseSerialFingerprint(output.String(), cn, a.PKIDir); ok {
+	if serial, fingerprint, ok := parseSerialFingerprint(output.String(), cn, pkiDir); ok {
 		result.Serial = serial
 		result.Fingerprint = fingerprint
 	}
 	return result, nil
+}
+
+// movePKIContents moves every entry of the staging tree into dst, falling
+// back to a recursive copy when the two live on different filesystems (the
+// normal case: container layer -> named volume). The Easy-RSA scratch "tmp"
+// directory is skipped; runInPKIDir re-creates it on demand.
+func movePKIContents(src, dst string) error {
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.Name() == "tmp" {
+			continue
+		}
+		s := filepath.Join(src, entry.Name())
+		d := filepath.Join(dst, entry.Name())
+		err := os.Rename(s, d)
+		if err == nil {
+			continue
+		}
+		// Cross-device renames (container layer -> named volume) are the
+		// normal case; fall back to a recursive copy for any rename error.
+		if cerr := copyTree(s, d); cerr != nil {
+			return fmt.Errorf("move %s: %v (copy fallback: %w)", entry.Name(), err, cerr)
+		}
+		if rerr := os.RemoveAll(s); rerr != nil {
+			return fmt.Errorf("remove staged %s: %w", entry.Name(), rerr)
+		}
+	}
+	return nil
+}
+
+// copyTree recursively copies src to dst preserving file modes. Easy-RSA
+// output contains only regular files and directories.
+func copyTree(src, dst string) error {
+	info, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
+			return err
+		}
+		entries, err := os.ReadDir(src)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if err := copyTree(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("unsupported PKI entry type: %s", src)
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(dst, data, info.Mode().Perm())
 }
 
 // FixPKIPermissions applies the shared-volume policy. Public PKI material is
