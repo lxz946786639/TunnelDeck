@@ -27,6 +27,13 @@ if [ -r /etc/resolv.conf ]; then
     | awk '!seen[$0]++' > "$DNS_TMP" || true
 fi
 
+# --- collect the host's primary IPv4 address --------------------------------
+# `ip -4 route get 1.1.1.1` resolves the source address the host would use to
+# reach off-box networks; this is the best heuristic for the address clients
+# should use when the deployment is reachable directly. Empty when unavailable.
+HOST_IP=$(ip -4 route get 1.1.1.1 2>/dev/null \
+  | awk '{for (i = 1; i < NF; i++) if ($i == "src") {print $(i+1); exit}}')
+
 # --- collect routes from the IPv4 main table --------------------------------
 # Only kernel main-table routes are considered. `ip -4 route` lines look like:
 #   default via 172.16.30.254 dev ens33
@@ -99,9 +106,9 @@ COLLECTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 SHA=$(sha256sum "$ROUTE_TMP" | awk '{print $1}')
 
 mkdir -p "$OUT_DIR"
-printf '{"routes":[%s],"dns":[%s],"collected_at":"%s","host_routes_sha256":"%s"}\n' \
-  "$ROUTES_JSON" "$DNS_JSON" "$COLLECTED_AT" "$SHA" > "$TMP_FILE"
+printf '{"routes":[%s],"dns":[%s],"host_ip":"%s","collected_at":"%s","host_routes_sha256":"%s"}\n' \
+  "$ROUTES_JSON" "$DNS_JSON" "$HOST_IP" "$COLLECTED_AT" "$SHA" > "$TMP_FILE"
 chmod 0666 "$TMP_FILE"
 mv "$TMP_FILE" "$OUT_FILE"
 
-printf 'netprobe: collected %s routes, %s dns servers\n' "$ROUTE_COUNT" "$DNS_COUNT"
+printf 'netprobe: collected %s routes, %s dns servers, host_ip=%s\n' "$ROUTE_COUNT" "$DNS_COUNT" "$HOST_IP"

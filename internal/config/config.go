@@ -58,6 +58,10 @@ type Config struct {
 	ClientProfileProtocol string
 	ClientProfileCipher   string
 	ClientProfileTopology string
+	// ClientEndpointDefaultPort is the port paired with the auto-detected
+	// host IP when no client endpoint row has been saved yet (客户端接入默认
+	// 地址). It matches the compose port mapping for tunneldeck-openvpn.
+	ClientEndpointDefaultPort int
 	// VPNTopology and VPNNetmask describe the OpenVPN server's address
 	// semantics used when rendering fixed-IP CCD entries. They must match the
 	// server.conf deployment values; fixed addresses are intentionally rejected
@@ -149,6 +153,7 @@ func load() Config {
 		ClientProfileProtocol:  env("TUNNELDECK_CLIENT_PROFILE_PROTOCOL", ""),
 		ClientProfileCipher:    env("TUNNELDECK_CLIENT_PROFILE_CIPHER", ""),
 		ClientProfileTopology:  env("TUNNELDECK_CLIENT_PROFILE_TOPOLOGY", ""),
+		ClientEndpointDefaultPort: envInt("TUNNELDECK_CLIENT_ENDPOINT_PORT", 1195),
 		VPNTopology:            env("TUNNELDECK_VPN_TOPOLOGY", "subnet"),
 		VPNNetmask:             env("TUNNELDECK_VPN_NETMASK", "255.255.255.0"),
 		HostRouteGuardian:      envBool("TUNNELDECK_HOST_ROUTE_GUARDIAN", true),

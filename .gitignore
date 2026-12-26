@@ -40,6 +40,8 @@ tunneldeck-agent.exe
 # 本地编译的 agent / hostguard 可执行文件（部署用，不入库）
 tunneldeck-agent
 tunneldeck-hostguard.exe
+# OpenVPN 容器内重启助手的本地编译产物（不入库）
+agentrestart.exe
 .build-check/
 # 内置客户端安装包二进制不入库（部署时由部署人员另行提供下载包；本地保留）
 client-packages/*.msi

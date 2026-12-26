@@ -201,8 +201,11 @@ Write-Ok 'Uploaded'
 
 if (-not $SkipBuild) {
     Write-Step 'Upload binaries'
+    Invoke-Remote "mkdir -p $RemoteDir/.build" | Out-Null
     scp (Join-Path $repoRoot '.build\tunneldeck-api') "${RemoteHost}:$RemoteDir/.build/tunneldeck-api"
+    if ($LASTEXITCODE -ne 0) { throw 'binary upload failed: tunneldeck-api' }
     scp (Join-Path $repoRoot '.build\tunneldeck-agent') "${RemoteHost}:$RemoteDir/.build/tunneldeck-agent"
+    if ($LASTEXITCODE -ne 0) { throw 'binary upload failed: tunneldeck-agent' }
     Write-Ok 'Binaries uploaded'
 }
 
@@ -248,14 +251,17 @@ Invoke-Remote "cd $RemoteDir && tar -xzf $remoteTar && rm -f $remoteTar && chmod
 Write-Ok 'Extracted'
 
 # -- 4. build image --------------------------------------------------------
-Write-Step "Build Docker image ($ApiService)"
+Write-Step "Build Docker images ($ApiService + netprobe collector)"
 $buildScript = @"
 #!/bin/bash
 set -euo pipefail
 cd $RemoteDir
 export TUNNELDECK_DOCKER_GID=`$(stat -c '%g' /var/run/docker.sock)
 export DOCKER_BUILDKIT=1
-docker compose -f $ComposeFile build $ApiService tunneldeck-agent tunneldeck-openvpn
+# netprobe 采集器镜像与 api 一并构建：netprobe.sh/natprobe.sh 变更必须反映到
+# 镜像里，否则宿主机 IP 探测/NAT 探测仍运行旧脚本（与 deploy-tunneldeck.sh
+# 的 "api 一并构建 netprobe" 行为保持一致）。
+docker compose -f $ComposeFile build $ApiService tunneldeck-agent tunneldeck-openvpn tunneldeck-netprobe
 "@
 $buildScriptPath = Join-Path $repoRoot ".build\remote-build-$stamp.sh"
 Write-LfScript $buildScript $buildScriptPath
@@ -347,7 +353,10 @@ $restartOutput = $null
 $restartDeadline = (Get-Date).AddSeconds(240)
 while ((Get-Date) -lt $restartDeadline) {
     Start-Sleep -Seconds 3
-    $restartStatus = Invoke-Remote "if [ -f /tmp/remote-restart.done ]; then cat /tmp/remote-restart.log; echo __RESTART_DONE__; elif [ -f /tmp/remote-restart.pid ] && kill -0 `$(cat /tmp/remote-restart.pid) 2>/dev/null; then echo __RESTART_RUNNING__; else cat /tmp/remote-restart.log 2>/dev/null || true; echo __RESTART_FAILED__; fi" -IgnoreError
+    # 完成标记存在 = 成功；否则只要重启脚本进程还在跑就继续等待
+    # （此前依赖从未写入的 pid 文件，导致重启超过一个轮询周期即被误判为失败）。
+    # 模式中的 [.] 写法避免 pgrep -f 匹配到执行检查的 shell 自身。
+    $restartStatus = Invoke-Remote "if [ -f /tmp/remote-restart.done ]; then cat /tmp/remote-restart.log; echo __RESTART_DONE__; elif pgrep -f 'bash /tmp/remote-restart[.]sh' > /dev/null 2>&1; then echo __RESTART_RUNNING__; else cat /tmp/remote-restart.log 2>/dev/null || true; echo __RESTART_FAILED__; fi" -IgnoreError
     if ($restartStatus -match "__RESTART_DONE__") {
         $restartOutput = $restartStatus
         break

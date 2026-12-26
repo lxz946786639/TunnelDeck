@@ -468,3 +468,24 @@ export type ApiCertificateTimeline = {
     purpose?: string
   }>
 }
+
+/** 客户端接入可用性监控：设置、单次探测记录与窗口统计（管理端与门户共享）。 */
+export type ApiEndpointMonitorSettings = {
+  enabled: boolean
+  interval_seconds: number
+  window_days: number
+  updated_at?: string
+}
+export type ApiEndpointCheck = {
+  checked_at: string
+  ok: boolean
+  latency_ms: number | null
+  error?: string
+}
+export type ApiEndpointMonitorStats = {
+  total_checks: number
+  ok_checks: number
+  availability_percent: number | null
+  last_check: ApiEndpointCheck | null
+  recent: ApiEndpointCheck[]
+}

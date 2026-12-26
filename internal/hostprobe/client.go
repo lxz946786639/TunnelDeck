@@ -54,8 +54,11 @@ type Collector interface {
 
 // Result is a parsed host probe report.
 type Result struct {
-	Routes      []string  `json:"routes"`
-	DNS         []string  `json:"dns"`
+	Routes []string `json:"routes"`
+	DNS    []string `json:"dns"`
+	// HostIP is the host's primary IPv4 address (the source address used to
+	// reach off-box networks). Empty when the probe could not determine it.
+	HostIP      string    `json:"host_ip"`
 	CollectedAt time.Time `json:"collected_at"`
 	SHA256      string    `json:"host_routes_sha256,omitempty"`
 }
@@ -296,6 +299,7 @@ func (c *Client) readResponse() (Result, error) {
 	var parsed struct {
 		Routes      []string `json:"routes"`
 		DNS         []string `json:"dns"`
+		HostIP      string   `json:"host_ip"`
 		CollectedAt string   `json:"collected_at"`
 		SHA256      string   `json:"host_routes_sha256"`
 	}
@@ -310,6 +314,7 @@ func (c *Client) readResponse() (Result, error) {
 	return Result{
 		Routes:      normalizeList(parsed.Routes),
 		DNS:         normalizeList(parsed.DNS),
+		HostIP:      trimSpace(parsed.HostIP),
 		CollectedAt: collectedAt,
 		SHA256:      parsed.SHA256,
 	}, nil

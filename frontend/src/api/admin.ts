@@ -11,6 +11,16 @@ import type {
 } from "./types";
 import type { ApiOperation } from "./types";
 export type { ApiOperation } from "./types";
+import type {
+  ApiEndpointCheck,
+  ApiEndpointMonitorSettings,
+  ApiEndpointMonitorStats,
+} from "./types";
+export type {
+  ApiEndpointCheck,
+  ApiEndpointMonitorSettings,
+  ApiEndpointMonitorStats,
+} from "./types";
 import type { ApiServerRoute, ApiServerStatus, ApiServerConfigDetail } from "./types";
 
 export const listUsers = (signal?: AbortSignal) =>
@@ -325,12 +335,43 @@ export const saveSystemSettings = (settings: ApiSystemSettings) =>
   });
 
 export type ApiClientEndpoint = { remote_host: string; remote_port: number; updated_at?: string };
-export const getClientEndpoint = () =>
-  apiFetch<{ endpoint: ApiClientEndpoint | null; configured: boolean }>("/client-endpoint");
+/** 生效接入地址：saved=已保存配置，auto=运行时探测的默认值（未保存）。 */
+export type ApiClientEndpointEffective = {
+  remote_host: string;
+  remote_port: number;
+  source: "saved" | "auto";
+};
+export const getClientEndpoint = (signal?: AbortSignal) =>
+  apiFetch<{
+    endpoint: ApiClientEndpoint | null;
+    configured: boolean;
+    effective: ApiClientEndpointEffective | null;
+  }>("/client-endpoint", { signal });
 export const saveClientEndpoint = (host: string, port: number) =>
   apiFetch<{ ok: boolean; configured: boolean; endpoint: ApiClientEndpoint }>("/client-endpoint", {
     method: "PUT",
     body: JSON.stringify({ remote_host: host, remote_port: port }),
+  });
+/** 手动连通性测试：即时结果，不落库。 */
+export const testClientEndpoint = () =>
+  apiFetch<{
+    ok: boolean;
+    latency_ms: number;
+    error: string;
+    remote_host: string;
+    remote_port: number;
+    source: "saved" | "auto";
+    checked_at: string;
+  }>("/client-endpoint/test", { method: "POST" });
+export const getEndpointMonitor = (signal?: AbortSignal) =>
+  apiFetch<{ settings: ApiEndpointMonitorSettings; stats: ApiEndpointMonitorStats }>(
+    "/client-endpoint/monitor",
+    { signal },
+  );
+export const saveEndpointMonitor = (enabled: boolean, intervalSeconds: number, windowDays: number) =>
+  apiFetch<{ ok: boolean; settings: ApiEndpointMonitorSettings }>("/client-endpoint/monitor", {
+    method: "PUT",
+    body: JSON.stringify({ enabled, interval_seconds: intervalSeconds, window_days: windowDays }),
   });
 export const discoverNetwork = () => apiFetch<{ probe: ApiHostProbeResult }>("/network/discover");
 export const runNetworkDiscover = () =>

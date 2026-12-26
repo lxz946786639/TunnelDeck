@@ -1480,12 +1480,13 @@ func (s *Server) profileDownload(w http.ResponseWriter, r *http.Request) {
 // the client certificate material from the agent, then delegates to the
 // profile package. No private key content is logged or persisted.
 func (s *Server) buildClientProfile(r *http.Request, certificate domain.CertificateAsset) ([]byte, error) {
-	endpoint, err := s.Store.GetClientEndpoint(r.Context())
+	remoteHost, remotePort, source, err := s.resolveClientEndpoint(r.Context())
 	if err != nil {
 		return nil, fmt.Errorf("client endpoint unavailable: %w", err)
 	}
-	remoteHost := endpoint.RemoteHost
-	remotePort := endpoint.RemotePort
+	if source == "" {
+		return nil, store.ErrClientEndpointUnconfigured
+	}
 
 	protocol := s.Config.ClientProfileProtocol
 	if protocol == "" {

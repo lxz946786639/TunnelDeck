@@ -142,6 +142,35 @@ func TestInstallAndCollectHappyPath(t *testing.T) {
 	}
 }
 
+// TestInstallAndCollectParsesHostIP verifies the host_ip field added for the
+// default client endpoint: present values are exposed, and reports without
+// the field (older scripts) simply yield an empty string.
+func TestInstallAndCollectParsesHostIP(t *testing.T) {
+	fake := &fakeDocker{createOK: true, startOK: true, waitCode: 0}
+	report := `{"routes":[],"dns":[],"host_ip":"172.16.30.227","collected_at":"2026-12-26T00:00:00Z"}`
+	client := newTestClient(t, fake, report)
+	result, err := client.InstallAndCollect(context.Background())
+	if err != nil {
+		t.Fatalf("expected success, got %v", err)
+	}
+	if result.HostIP != "172.16.30.227" {
+		t.Fatalf("host_ip = %q, want 172.16.30.227", result.HostIP)
+	}
+}
+
+func TestInstallAndCollectMissingHostIPIsEmpty(t *testing.T) {
+	fake := &fakeDocker{createOK: true, startOK: true, waitCode: 0}
+	report := `{"routes":[],"dns":[],"collected_at":"2026-12-26T00:00:00Z"}`
+	client := newTestClient(t, fake, report)
+	result, err := client.InstallAndCollect(context.Background())
+	if err != nil {
+		t.Fatalf("expected success, got %v", err)
+	}
+	if result.HostIP != "" {
+		t.Fatalf("host_ip = %q, want empty", result.HostIP)
+	}
+}
+
 func TestInstallAndCollectCreateFails(t *testing.T) {
 	fake := &fakeDocker{createOK: false}
 	client := newTestClient(t, fake, "")

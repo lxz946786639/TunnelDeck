@@ -43,10 +43,18 @@ type Server struct {
 	// and validated apply); nil falls back to a collector built from
 	// Config.DockerSocket.
 	HostNAT hostnat.Collector
+	// HostIP caches the runtime-discovered host primary IPv4 address used as
+	// the default client endpoint; nil (no Docker socket) disables the
+	// auto-discovery fallback.
+	HostIP *HostIPResolver
 }
 
 func NewServer(cfg config.Config, db *store.Store, agent agentclient.Client) *Server {
-	return &Server{Config: cfg, Store: db, Auth: &auth.Service{Store: db, Config: cfg}, Captcha: auth.NewCaptchaStore(), Agent: agent}
+	s := &Server{Config: cfg, Store: db, Auth: &auth.Service{Store: db, Config: cfg}, Captcha: auth.NewCaptchaStore(), Agent: agent}
+	if cfg.DockerSocket != "" {
+		s.HostIP = NewHostIPResolver(hostprobe.New(cfg.DockerSocket))
+	}
+	return s
 }
 
 func (s *Server) Handler() http.Handler {
@@ -123,6 +131,9 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("GET /api/v1/me/system-settings", http.HandlerFunc(s.mySystemSettings))
 	protected.HandleFunc("GET /api/v1/me/sessions", s.mySessions)
 	protected.HandleFunc("GET /api/v1/me/traffic", s.myTraffic)
+	// 门户可用性卡片数据源：任何已登录会话可读（与 /me/sessions 同模式），
+	// 监控未开启时返回 enabled:false 且不查统计。
+	protected.HandleFunc("GET /api/v1/me/endpoint-monitor", s.myEndpointMonitor)
 	protected.Handle("/api/v1/me/certificate-requests", requireRole(domain.RoleUser, http.HandlerFunc(s.myCertificateRequests)))
 	protected.Handle("POST /api/v1/me/quick-certificate-requests", requireRole(domain.RoleUser, http.HandlerFunc(s.myQuickCertificateRequests)))
 	protected.Handle("/api/v1/me/certificate-requests/", requireRole(domain.RoleUser, http.HandlerFunc(s.myCertificateRequestAction)))
@@ -134,6 +145,9 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("/api/v1/server/config/revisions/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigRevisionDelete)))
 	protected.Handle("GET /api/v1/client-endpoint", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientEndpointGet)))
 	protected.Handle("PUT /api/v1/client-endpoint", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientEndpointUpdate)))
+	protected.Handle("GET /api/v1/client-endpoint/monitor", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientEndpointMonitorGet)))
+	protected.Handle("PUT /api/v1/client-endpoint/monitor", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientEndpointMonitorUpdate)))
+	protected.Handle("POST /api/v1/client-endpoint/test", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientEndpointTest)))
 	protected.Handle("/api/v1/server/config/defaults", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigDefaults)))
 	protected.Handle("/api/v1/server/config/preview", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigPreview)))
 	protected.Handle("/api/v1/server/config/apply", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigApply)))

@@ -42,6 +42,12 @@ vi.mock("../Onboarding", () => ({
   OnboardingEntry: () => null,
 }));
 
+// 可用性卡片有独立测试文件（AvailabilityCard.test.tsx），此处以哨兵替换，
+// 概览测试只关注卡片出现在首页内容中。
+vi.mock("../AvailabilityCard", () => ({
+  default: () => <div data-testid="availability-card" />,
+}));
+
 beforeEach(() => {
   mocks.session.accountType = "temp";
   mocks.portal.certificates = [];
@@ -131,5 +137,12 @@ describe("Portal Overview recent connection activity", () => {
     // Stale collection degrades to skeletons: no online claim anywhere.
     expect(screen.queryByText("在线")).not.toBeInTheDocument();
     expect(screen.queryByText("进行中")).not.toBeInTheDocument();
+  });
+});
+
+describe("Portal Overview availability card", () => {
+  it("renders the availability card among the overview content", () => {
+    render(<Overview />);
+    expect(screen.getByTestId("availability-card")).toBeInTheDocument();
   });
 });

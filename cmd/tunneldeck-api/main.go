@@ -71,6 +71,12 @@ func main() {
 	}
 	authService := &auth.Service{Store: db, Config: cfg}
 	agentClient := agentclient.Client{Network: "unix", Address: cfg.AgentSocket, Timeout: 15 * time.Second}
+	apiServer := httpapi.NewServer(cfg, db, agentClient)
+	if apiServer.HostIP != nil {
+		// Kick off the first host-IP probe in the background so the default
+		// client endpoint becomes available as soon as the probe finishes.
+		apiServer.HostIP.Start(ctx)
+	}
 	worker := operations.NewWorker(db, operations.AgentExecutor{Agent: agentClient, Store: db}, cfg.OperationPoll, cfg.OperationLease)
 	worker.Issuer = &operations.CertificateIssuer{Store: db, Agent: agentClient, Auth: authService}
 	worker.TempMigrate = &operations.TempCertificateMigrator{Store: db, Agent: agentClient, Auth: authService}
@@ -87,17 +93,19 @@ func main() {
 	alerter := &operations.Alerter{Store: db, Interval: 60 * time.Second}
 	expiryWorker := &operations.ExpiryWorker{Store: db, Agent: agentClient, Interval: time.Minute}
 	retentionWorker := &operations.RetentionWorker{Store: db, Interval: time.Hour, BackupPath: cfg.BackupPath}
+	endpointMonitor := &operations.EndpointMonitor{Store: db, ResolveEndpoint: apiServer.ResolveClientEndpoint}
 	go func() {
 		if err := leadership.Elect(ctx, db.DB, "api-housekeeping", func(runCtx context.Context) {
 			go collector.Run(runCtx)
 			go alerter.Run(runCtx)
 			go expiryWorker.Run(runCtx)
+			go endpointMonitor.Run(runCtx)
 			retentionWorker.Run(runCtx)
 		}); err != nil && ctx.Err() == nil {
 			log.Printf("housekeeping leadership stopped: %v", err)
 		}
 	}()
-	server := &http.Server{Addr: cfg.APIListen, Handler: httpapi.NewServer(cfg, db, agentClient).Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
+	server := &http.Server{Addr: cfg.APIListen, Handler: apiServer.Handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second}
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

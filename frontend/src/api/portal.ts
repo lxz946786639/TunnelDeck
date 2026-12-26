@@ -12,6 +12,7 @@ import type {
   ApiCertificateTimeline,
   ApiUserVerificationRequest,
   ApiPoolAvailable,
+  ApiEndpointMonitorStats,
 } from "./types";
 
 export const myCertificateAssets = (signal?: AbortSignal) =>
@@ -156,3 +157,15 @@ export const changeMyCertificateAssetVpnPassword = (
   );
 export const downloadMyCertificateAssetProfile = (certificateId: string) =>
   apiBlob("/me/certificates/" + certificateId + "/profile");
+
+/**
+ * 门户可用性监控（只读）：管理端开启监控时返回窗口统计，
+ * 未开启时 stats 为 null，首页卡片据此整体隐藏。
+ */
+export type ApiMyEndpointMonitor = {
+  enabled: boolean;
+  window_days: number;
+  stats: ApiEndpointMonitorStats | null;
+};
+export const myEndpointMonitor = (signal?: AbortSignal) =>
+  apiFetch<ApiMyEndpointMonitor>("/me/endpoint-monitor", { signal });
