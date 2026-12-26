@@ -131,6 +131,7 @@ func (s *Server) Handler() http.Handler {
 	protected.Handle("GET /api/v1/me/pool/available", requireRole(domain.RoleUser, http.HandlerFunc(s.poolAvailable)))
 	protected.Handle("/api/v1/sessions/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.sessionDisconnect)))
 	protected.Handle("/api/v1/server/config/revisions", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigRevisions)))
+	protected.Handle("/api/v1/server/config/revisions/", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigRevisionDelete)))
 	protected.Handle("GET /api/v1/client-endpoint", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientEndpointGet)))
 	protected.Handle("PUT /api/v1/client-endpoint", requireRole(domain.RoleAdmin, http.HandlerFunc(s.clientEndpointUpdate)))
 	protected.Handle("/api/v1/server/config/defaults", requireRole(domain.RoleAdmin, http.HandlerFunc(s.serverConfigDefaults)))

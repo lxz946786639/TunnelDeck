@@ -156,3 +156,21 @@ func TestServerRouteDeleteRejectsInvalidID(t *testing.T) {
 		t.Fatalf("expected INVALID_ID, got %s", code)
 	}
 }
+
+// TestServerConfigRevisionDeleteValidation covers method/id validation before
+// the store is touched. Deeper states (404 / not-deletable / in-progress) need
+// a live database and are covered by the store-level test.
+func TestServerConfigRevisionDeleteValidation(t *testing.T) {
+	s := newTestServer(t)
+	rec := callHandler(t, s, s.serverConfigRevisionDelete, http.MethodPost, "/api/v1/server/config/revisions/whatever", "")
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("delete POST: expected 405, got %d", rec.Code)
+	}
+	rec = callHandler(t, s, s.serverConfigRevisionDelete, http.MethodDelete, "/api/v1/server/config/revisions/not-a-uuid", "")
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if code := decodeError(t, rec).Code; code != "INVALID_ID" {
+		t.Fatalf("expected INVALID_ID, got %s", code)
+	}
+}

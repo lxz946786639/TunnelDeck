@@ -1635,6 +1635,54 @@ func (s *Server) serverConfigRevisions(w http.ResponseWriter, r *http.Request) {
 
 }
 
+// serverConfigRevisionDelete hard-deletes one draft server config revision.
+// Only drafts are deletable: applied/rolled_back revisions anchor the rollback
+// chain, and a revision still referenced by a queued/running apply task must
+// not disappear mid-flight.
+func (s *Server) serverConfigRevisionDelete(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	id, err := uuidFromPath(r.URL.Path, "/api/v1/server/config/revisions/")
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "INVALID_ID", "配置版本标识无效", nil)
+		return
+	}
+	revision, err := s.Store.FindServerConfigRevision(r.Context(), id)
+	if err != nil {
+		writeError(w, r, http.StatusNotFound, "REVISION_NOT_FOUND", "配置版本不存在", nil)
+		return
+	}
+	if revision.State != "draft" {
+		writeError(w, r, http.StatusConflict, "REVISION_NOT_DELETABLE", "只有草稿版本可删除，已应用版本用于回滚", nil)
+		return
+	}
+	active, err := s.Store.HasActiveServerConfigApplyForRevision(r.Context(), id)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "OPERATION_CHECK_FAILED", "应用任务状态读取失败", nil)
+		return
+	}
+	if active {
+		writeError(w, r, http.StatusConflict, "OPERATION_IN_PROGRESS", "该版本正被应用任务使用，请等待任务结束后再删除", nil)
+		return
+	}
+	deleted, err := s.Store.DeleteServerConfigRevision(r.Context(), id)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "SERVER_CONFIG_REVISION_DELETE_FAILED", "配置版本删除失败", nil)
+		return
+	}
+	if !deleted {
+		// Lost a race between the state check and the delete (e.g. the revision
+		// was applied or already removed concurrently).
+		writeError(w, r, http.StatusConflict, "REVISION_NOT_DELETABLE", "配置版本状态已变化，删除未执行", nil)
+		return
+	}
+	session, _ := sessionFromContext(r.Context())
+	s.audit(r, &session.User.ID, "server_config.revision_deleted", "system", &id, "succeeded", map[string]any{"revision_id": id.String(), "version": revision.Version})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+}
+
 // serverConfigDefaults returns the recommended default service parameters
 // parsed from the deployed server.conf template. It is the single source of
 // truth for the configuration page's "restore defaults" action and never

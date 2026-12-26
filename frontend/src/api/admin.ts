@@ -530,6 +530,9 @@ export type ApiServerConfigRevision = {
 };
 export const listServerConfigRevisions = () =>
   apiFetch<{ items: ApiServerConfigRevision[]; next_cursor?: string }>("/server/config/revisions");
+// 删除草稿配置版本；仅 draft 状态可删，已应用版本用于回滚不可删除。
+export const deleteServerConfigRevision = (revisionId: string) =>
+  apiFetch<{ ok: boolean; id: string }>(`/server/config/revisions/${revisionId}`, { method: "DELETE" });
 export const getServerConfigDefaults = () =>
   apiFetch<{ values: Record<string, unknown> }>("/server/config/defaults");
 export const previewServerConfig = (values: Record<string, unknown>) =>

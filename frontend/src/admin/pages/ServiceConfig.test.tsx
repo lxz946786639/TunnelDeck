@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "../../ds/overlay";
 import type { ApiHostProbeResult, ApiServerRoute } from "../../api/types";
@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   discoverNetwork: vi.fn(),
   runNetworkDiscover: vi.fn(),
   listServerConfigRevisions: vi.fn(),
+  deleteServerConfigRevision: vi.fn(),
   previewServerConfig: vi.fn(),
   applyServerConfig: vi.fn(),
   rollbackServerConfig: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock("../../api/admin", () => ({
   discoverNetwork: mocks.discoverNetwork,
   runNetworkDiscover: mocks.runNetworkDiscover,
   listServerConfigRevisions: mocks.listServerConfigRevisions,
+  deleteServerConfigRevision: mocks.deleteServerConfigRevision,
   getServerConfigDefaults: mocks.getServerConfigDefaults,
   previewServerConfig: mocks.previewServerConfig,
   applyServerConfig: mocks.applyServerConfig,
@@ -113,7 +115,19 @@ function setup(
         created_at: "2026-12-22T09:53:00Z",
         applied_at: "2026-12-22T09:53:00Z",
       },
+      {
+        id: "33333333-3333-3333-3333-333333333333",
+        version: 3,
+        state: "draft",
+        values: { protocol: "tcp", port: 1194, max_clients: 253 },
+        created_at: "2026-12-23T10:00:00Z",
+        applied_at: null,
+      },
     ],
+  });
+  mocks.deleteServerConfigRevision.mockResolvedValue({
+    ok: true,
+    id: "33333333-3333-3333-3333-333333333333",
   });
   mocks.previewServerConfig.mockResolvedValue({ revision_id: "33333333-3333-3333-3333-333333333333" });
   mocks.applyServerConfig.mockResolvedValue({ operation_id: "op-1" });
@@ -193,6 +207,49 @@ describe("ServiceConfig page", () => {
     expect((await screen.findAllByText("配置版本历史")).length).toBeGreaterThan(0);
     expect(screen.getByText("v2")).toBeInTheDocument();
     expect(screen.getByText("已应用")).toBeInTheDocument();
+  });
+
+  it("deletes a draft revision from the history dialog after confirmation", async () => {
+    setup();
+    expect(await screen.findByText("服务信息")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "配置版本历史" }));
+    await screen.findByText("v3");
+    // 仅草稿行有删除入口，已应用行没有。
+    expect(screen.getAllByRole("button", { name: "删除此版本" })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "删除此版本" }));
+    expect(await screen.findByText("删除草稿版本")).toBeInTheDocument();
+    // ConfirmDialog 在路由对话框之后渲染，取最后一个 dialog 作用域操作。
+    const dialogs = screen.getAllByRole("dialog");
+    const confirmDialog = dialogs[dialogs.length - 1];
+    fireEvent.click(within(confirmDialog).getByRole("checkbox"));
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "删除" }));
+    await waitFor(() =>
+      expect(mocks.deleteServerConfigRevision).toHaveBeenCalledWith("33333333-3333-3333-3333-333333333333"),
+    );
+    // 删除成功后列表应重新加载。
+    await waitFor(() => expect(mocks.listServerConfigRevisions).toHaveBeenCalledTimes(2));
+  });
+
+  it("clears the preview banner when the previewed draft revision is deleted", async () => {
+    setup();
+    expect(await screen.findByText("服务信息")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("监听协议"), { target: { value: "udp" } });
+    fireEvent.click(screen.getByRole("button", { name: "预检并生成版本" }));
+    expect(await screen.findByText("预检通过，已生成配置版本")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "配置版本历史" }));
+    await screen.findByText("v3");
+    fireEvent.click(screen.getByRole("button", { name: "删除此版本" }));
+    const dialogs = screen.getAllByRole("dialog");
+    const confirmDialog = dialogs[dialogs.length - 1];
+    fireEvent.click(within(confirmDialog).getByRole("checkbox"));
+    fireEvent.click(within(confirmDialog).getByRole("button", { name: "删除" }));
+    await waitFor(() =>
+      expect(mocks.deleteServerConfigRevision).toHaveBeenCalledWith("33333333-3333-3333-3333-333333333333"),
+    );
+    // 被删的正是当前预检版本时，预检条应失效。
+    await waitFor(() =>
+      expect(screen.queryByText("预检通过，已生成配置版本")).not.toBeInTheDocument(),
+    );
   });
 
   it("opens the server configuration detail dialog with numbered lines", async () => {

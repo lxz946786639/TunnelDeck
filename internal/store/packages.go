@@ -218,6 +218,39 @@ func (s *Store) FindServerConfigRevision(ctx context.Context, id uuid.UUID) (Ser
 	return rev, nil
 }
 
+// DeleteServerConfigRevision hard-deletes one server config revision, but only
+// when it is still a draft. Applied/rolled_back revisions anchor the rollback
+// chain (previous_id) and must never disappear. The state guard lives in the
+// SQL statement so the policy has a single source of truth; the boolean return
+// reports whether a row was actually removed.
+func (s *Store) DeleteServerConfigRevision(ctx context.Context, id uuid.UUID) (bool, error) {
+	res, err := s.DB.ExecContext(ctx, `
+		DELETE FROM server_config_revisions WHERE id = $1 AND state = 'draft'`, id)
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return affected > 0, nil
+}
+
+// HasActiveServerConfigApplyForRevision reports whether a queued/running
+// server config apply task still references the revision. Deleting such a
+// revision mid-flight would fail the task, so the API rejects it first.
+func (s *Store) HasActiveServerConfigApplyForRevision(ctx context.Context, id uuid.UUID) (bool, error) {
+	var exists bool
+	err := s.DB.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM operations
+			WHERE type = 'server_config_apply'
+			  AND state IN ('queued', 'running')
+			  AND input->>'revision_id' = $1
+		)`, id.String()).Scan(&exists)
+	return exists, err
+}
+
 // SeedDefaultServerConfig inserts an initial applied server config revision
 // when the table is empty. It is idempotent: once any revision exists the
 // call is a no-op, so restarting the API never creates duplicate versions.

@@ -31,6 +31,7 @@ import {
   createServerRoute,
   importServerRoutes,
   deleteServerRoute,
+  deleteServerConfigRevision,
   discoverNetwork,
   runNetworkDiscover,
   type ApiServerConfigRevision,
@@ -92,6 +93,9 @@ export default function ServiceConfig() {
   const [routeCidr, setRouteCidr] = useState("");
   const [routeBusy, setRouteBusy] = useState(false);
   const [routeDelete, setRouteDelete] = useState<ApiServerRoute | null>(null);
+  // 配置版本历史：草稿版本删除。
+  const [revisionDelete, setRevisionDelete] = useState<ApiServerConfigRevision | null>(null);
+  const [revisionBusy, setRevisionBusy] = useState(false);
   // Discovery card (migrated from the network management page).
   const [probe, setProbe] = useState<ApiHostProbeResult | null>(null);
   const [probeBusy, setProbeBusy] = useState(false);
@@ -378,6 +382,23 @@ export default function ServiceConfig() {
       setError(requestFailureMessage(cause, "路由删除失败"));
     } finally {
       setRouteBusy(false);
+    }
+  };
+
+  const doDeleteRevision = async () => {
+    if (!revisionDelete) return;
+    setRevisionBusy(true);
+    try {
+      await deleteServerConfigRevision(revisionDelete.id);
+      // 被删草稿若正是当前预检生成的版本，预检条随之失效。
+      if (preview?.revision_id === revisionDelete.id) setPreview(null);
+      setRevisionDelete(null);
+      await load();
+      toast({ tone: "ok", title: "草稿版本已删除", desc: "该草稿已从版本历史中移除。" });
+    } catch (cause) {
+      setError(requestFailureMessage(cause, "草稿版本删除失败"));
+    } finally {
+      setRevisionBusy(false);
     }
   };
 
@@ -711,9 +732,19 @@ export default function ServiceConfig() {
               title: "操作",
               render: (r) =>
                 r.state === "draft" ? (
-                  <Button size="sm" onClick={() => setApplyId(r.id)}>
-                    应用此版本
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    <Button size="sm" onClick={() => setApplyId(r.id)}>
+                      应用此版本
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      icon={<Trash2 size={13} />}
+                      aria-label="删除此版本"
+                      title="删除此版本"
+                      onClick={() => setRevisionDelete(r)}
+                    />
+                  </div>
                 ) : (
                   "—"
                 ),
@@ -882,6 +913,24 @@ export default function ServiceConfig() {
         onCancel={() => setRouteDelete(null)}
         onConfirm={() => void doDeleteRoute()}
         busy={routeBusy}
+      />
+      <ConfirmDialog
+        open={revisionDelete !== null}
+        spec={{
+          title: "删除草稿版本",
+          target: revisionDelete ? `v${revisionDelete.version}` : "",
+          impact: [
+            "删除后该草稿版本从版本历史中移除，不可恢复。",
+            "若该版本正被应用任务使用，需等待任务结束后再删除。",
+            "已应用版本用于回滚，不受影响。",
+          ],
+          interruption: "无服务中断。",
+          confirmLabel: "删除",
+          danger: true,
+        }}
+        onCancel={() => setRevisionDelete(null)}
+        onConfirm={() => void doDeleteRevision()}
+        busy={revisionBusy}
       />
       <ConfirmDialog
         open={confirmApply}
