@@ -27,6 +27,7 @@ describe("PublicHelpPage", () => {
     // 证书安全教育问答对匿名访客同样可见。
     expect(screen.getByText("证书泄漏或遗失了怎么办？")).toBeInTheDocument();
     expect(screen.getByText("一张证书可以在多台设备上使用吗？")).toBeInTheDocument();
+    expect(screen.getByText("续期证书后需要重新下载配置吗？")).toBeInTheDocument();
   });
 });
 

@@ -52,6 +52,10 @@ const faqsBase = [
     a: "普通证书即将到期时，可在“我的证书”中提交“申请重签”，审批通过并签发完成后请重新下载配置并导入客户端；临时证书不支持重签，到期后无法连接，请及时在“我的证书”中续期。",
   },
   {
+    q: "续期证书后需要重新下载配置吗？",
+    a: "需要。续期成功后系统会重新签发证书，旧配置文件立即失效，请在“我的证书”中重新下载新配置并导入 VPN 客户端后再连接；续期完成后证书页会自动打开下载弹窗，直接下载即可。VPN 用户名与密码不变，无需重新输入。续期入口仅面向已到期的临时证书，普通证书临近到期请走“申请重签”。",
+  },
+  {
     q: "临时证书和普通证书有什么区别？",
     a: "普通证书有效期较长，新增与重签申请需管理员审批，到期后可申请重签；临时证书免审批自动签发，有效期较短，适合临时使用，不支持重签，到期后无法连接，仅支持续期。",
   },
@@ -129,8 +133,8 @@ export default function HelpContent({ certLimit }: { certLimit?: number }) {
   // download, so navigate directly and let the browser download manager stream
   // it to disk. The endpoint is a public GET: no session or CSRF header needed.
   const downloadPackage = (pkg: ApiClientPackage) => {
-    window.location.href = clientPackageDownloadUrl(pkg.id)
-  }
+    window.location.href = clientPackageDownloadUrl(pkg.id);
+  };
 
   return (
     <>
@@ -167,7 +171,9 @@ export default function HelpContent({ certLimit }: { certLimit?: number }) {
                   </p>
                   <p className="mt-1 text-sm text-ink-2 break-words">{p.description}</p>
                   {p.sha256 && (
-                    <p className="mt-1 break-all font-mono text-xs text-ink-2">SHA-256 · {p.sha256}</p>
+                    <p className="mt-1 break-all font-mono text-xs text-ink-2">
+                      SHA-256 · {p.sha256}
+                    </p>
                   )}
                   {p.kind === "link" && p.external_url && (
                     <p className="mt-1 break-all text-xs text-brand">{p.external_url}</p>
