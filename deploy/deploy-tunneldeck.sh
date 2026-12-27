@@ -156,7 +156,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends postgresql-clie
 COPY tunneldeck-api /app/tunneldeck-api
 RUN chmod +x /app/tunneldeck-api
 COPY migrations /app/migrations
-COPY frontend-static /app/frontend-static
+COPY frontend-static /app/frontend/static
 USER tunneldeck
 EXPOSE 1196
 ENTRYPOINT ["/app/tunneldeck-api"]
