@@ -53,8 +53,8 @@ func TestLegacyTempCertificateMigrationQueueAndCompletionWithDB(t *testing.T) {
 		VALUES($1,$2,$3,'Linux',$3,'temp','active',true,now())`, certID, user.ID, oldCN); err != nil {
 		t.Fatalf("insert legacy certificate: %v", err)
 	}
-	if _, err := st.DB.ExecContext(ctx, `INSERT INTO routing_policy_revisions(id,certificate_id,version,schema_version,mode,route_cidrs,dns_servers,bypass_dhcp,inherited,source,canonical_digest,result)
-		VALUES($1,$2,1,1,'split_tunnel','["172.16.30.0/24"]'::jsonb,'[]'::jsonb,false,false,'temp_cert_config',$3,'applied')`, policyID, certID, "legacy-policy-"+policyID.String()); err != nil {
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO routing_policy_revisions(id,certificate_id,version,schema_version,mode,route_cidrs,dns_servers,inherited,source,canonical_digest,result)
+		VALUES($1,$2,1,1,'split_tunnel','["172.16.30.0/24"]'::jsonb,'[]'::jsonb,false,'temp_cert_config',$3,'applied')`, policyID, certID, "legacy-policy-"+policyID.String()); err != nil {
 		t.Fatalf("insert policy: %v", err)
 	}
 	if _, err := st.DB.ExecContext(ctx, `INSERT INTO certificate_versions(id,certificate_id,common_name,serial,fingerprint,state,not_before,not_after,issued_policy_revision_id,config_ready)

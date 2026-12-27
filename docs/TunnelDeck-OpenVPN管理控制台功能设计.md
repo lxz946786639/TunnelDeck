@@ -173,7 +173,7 @@ graph LR
 | `auth_sessions` | user_id FK、随机 token 哈希唯一、created/idle_expires/absolute_expires/revoked、IP 摘要 | Cookie 原文不落库；用户禁用/改密时撤销 |
 | `certificates` | user_id FK **可空**（NULL=管理员独立证书）、稳定业务 ID、当前 CN 唯一、name、platform、可选 device_description、note、state、active_routing_policy_revision_id FK、last_seen_at、created/disabled/deleted、purged_at | 用户可有多张证书；独立证书仅管理员管理且不占用户额度。设备说明只是备注，不限制证书使用位置。删除时设置 `deleted_at` 并进入回收站；永久删除后保留匿名化墓碑 |
 | `certificate_versions` | certificate_id FK 非空、历史 CN、Easy-RSA serial 唯一、指纹、签发/生效/过期/吊销时间、状态、issued_policy_revision_id FK、operation_id、metadata | 每行对应一次实际 PKI 签发；续期和轮换追加版本、保留历史及稳定业务 ID，不保存私钥或完整配置 |
-| `routing_policy_revisions` | 不可变版本 ID、schema_version、mode（`full_tunnel`/`split_tunnel`）、route_cidrs、dns_servers、dhcp_compatible、source（`server_default`/`admin_custom`/`user_request`）、canonical digest、created_by/at | 每版完整记录有效路由/DNS；`full_tunnel` 不允许混入 split 网段，`split_tunnel` 保存经白名单校验的 CIDR；不保存任意 OpenVPN 指令 |
+| `routing_policy_revisions` | 不可变版本 ID、schema_version、mode（`full_tunnel`/`split_tunnel`）、route_cidrs、dns_servers、source（`server_default`/`admin_custom`/`user_request`）、canonical digest、created_by/at | 每版完整记录有效路由/DNS；`full_tunnel` 不允许混入 split 网段，`split_tunnel` 保存经白名单校验的 CIDR；不保存任意 OpenVPN 指令 |
 | `address_pools` | CIDR 唯一、VPN 服务端地址、动态分配范围、明确保留范围、状态和配置版本 | 单机首期通常一池，保留模型可支持后续地址规划变更 |
 | `ip_allocations` | `inet` 地址、pool_id FK、certificate_id、dynamic/static、reserved/active/released、时间；活动地址部分唯一索引 | 地址必须在确认后的池范围，排除网络、服务端、保留地址；并发分配事务锁 |
 | `vpn_sessions` | 证书 FK 可空（未映射 CN）、OpenVPN connection ID、来源 IP、VPN IP、开始/结束、最后采样时间、字节计数、结束原因、可信度 | session `(server_epoch, connection_id)` 唯一；覆盖服务重启时的 ID 重用 |
@@ -237,7 +237,7 @@ graph LR
 |---|---|
 | 管理员签发 | 管理员选择已有证书或新建独立证书，指定归属用户 → 在提交前集中设置密码方式（手动设置/自动生成）、有效期、可选固定 VPN IP 和路由策略 → 后端规范化并预览有效 CCD、NAT/DNS 覆盖及风险 → 先生成并加密 VPN 密码，再创建 operation 和不可变策略版本 → 代理对 CA 加锁、签发并核验 serial/fingerprint/有效期和 PKI index → 原子写入该 CN 的 CCD 并回读 → 核对 CRL、策略、地址、凭据和证书状态 → 成功才启用 VPN 凭据并开放下载。手动密码由管理员输入，自动生成密码由系统生成；初始密码用 AES-GCM 密文保存，未修改前管理员可在证书列表/详情查看，查看写审计 |
 | 用户申请 | 用户申请时填写密码方式（手动/自动）、申请有效期、可选固定 VPN IP、访问网段、路由模式和 DNS → 手动密码在申请时加密保存，自动密码在签发时生成 → 创建待审 request；用户不能触发签发。管理员审批可修改证书名、平台、有效期、固定 IP、路由模式、访问网段和 DNS；密码方式与密码内容对管理员只读，审批不能修改 → 审批通过后使用审批后的非密码配置创建同一签发流程 |
-| 路由策略 | 列表和详情统一显示“路由策略”。查看抽屉展示当前生效版本、路由模式、可访问网段、DNS、DHCP 兼容、来源和生效时间，并列出策略版本历史；点击“修改路由策略”加载当前策略进入编辑态，预检通过后创建新的不可变版本。签发后修改不覆盖历史，备份旧 CCD、原子替换目标 CN、回读并记录已应用版本。OpenVPN 不会保证向既有连接重新推送路由，界面显示“已应用，重连后生效”，必要时由管理员断开该证书 |
+| 路由策略 | 列表和详情统一显示“路由策略”。查看抽屉展示当前生效版本、路由模式、可访问网段、DNS、来源和生效时间，并列出策略版本历史；点击“修改路由策略”加载当前策略进入编辑态，预检通过后创建新的不可变版本。签发后修改不覆盖历史，备份旧 CCD、原子替换目标 CN、回读并记录已应用版本。OpenVPN 不会保证向既有连接重新推送路由，界面显示“已应用，重连后生效”，必要时由管理员断开该证书 |
 | 证书下载 | 下载资格以「证书能正常连接使用」为准：证书状态为有效/即将到期（即将到期仍属有效，允许下载），且 `config_ready`、VPN 凭据已初始化、策略/CCD 已应用。下载接口按证书和证书归属校验权限并执行上述检查；门户与管理端的列表/详情仅对该类证书显示下载按钮，已过期（先续期/重签）、已吊销（走删除/重签）或停用的证书不提供下载入口。响应设置 `no-store`，审计只记录下载元数据。历史证书只展示 serial、fingerprint、有效期、策略版本和生命周期状态 |
 | 续期 | 续期统一约定仅在证书已过期后进行：续期是到期后的恢复手段，普通证书到期前的延期走重签申请（管理员审批）流程；未过期时返回 `409 CERTIFICATE_STATE_INVALID`。已过期证书的新到期时间 = 当前时间 + 续期天数，后端把目标到期时间换算成 Easy-RSA 实际签发天数，签发后回读真实 `not_after` 写库。续期保留当前 CN、私钥、VPN 密码、固定 IP 和当前路由策略，不重置密码或策略；旧证书不被吊销（Easy-RSA `renew` 仅归档），但因已过期被服务器拒绝，续期成功后须下载新配置并重新导入客户端才能连接。临时证书不支持在续期请求中指定 `validity_days`，过期后在门户通过 `POST /me/certificates/{id}/renew` 按后台当前有效期（小时）和当前开放网段续期，沿用原 CN、私钥、自动生成密码与不可变约束；未过期时返回 `409 TEMP_CERT_NOT_EXPIRED` |
 | 密钥轮换 | 生成新密钥、新 CN/serial 和证书；默认沿用现有 VPN 密码，只有明确选择密码重置时才替换。先用临时/动态地址验证新配置，再进入有审计的切换窗口：停止旧配置下载、断开旧会话、吊销旧 serial 并核验 CRL、将固定地址与当前路由策略从旧 CN 的 CCD 迁移到新 CN、验证新连接。CN 变化时不允许两个 CCD 同时占用同一固定 IP；失败则停在受限状态并按 checkpoint 恢复或人工处理 |
@@ -370,7 +370,7 @@ API 使用 `/api/v1`、JSON、统一分页/错误格式、request ID、服务端
 
 API 不提供任意命令、任意 OpenVPN 指令或任意文件 API。代理 RPC 同样版本化并限制操作枚举，例如 ReadHealth、ReadStatus、IssueCertificate、RenewCertificate、RevokeCertificate、GenerateAndPublishCRL、WriteCcd、ApplyConfigRevision、ApplyManagedNetworkRevision、DisconnectSession、ReadRecentLogs、RunPredefinedDiagnostic。RPC 校验主体、参数 schema、目标对象、超时和幂等键。
 
-证书签发请求中的路由字段仅包括 `mode`（`full_tunnel`/`split_tunnel`）、`route_cidrs`、`dns_servers`、`dhcp_compatible` 及白名单内的全隧道布尔选项；后端解析“继承默认”并物化为不可变版本。管理员签发还包含密码方式、可选手动密码密文、有效期和固定 IP；用户申请另含密码方式、有效期、固定 IP、访问网段和路由模式。`issuance-preview` 返回规范化后的有效路由/DNS、NAT 覆盖告警、CN 与 CCD 预期内容摘要，不返回私钥、密码或初始密码密文。代理 `WriteCcd` 只接受后端生成的规范化版本和固定 IP，不接受前端提交的任意文件文本。
+证书签发请求中的路由字段仅包括 `mode`（`full_tunnel`/`split_tunnel`）、`route_cidrs`、`dns_servers`及白名单内的全隧道布尔选项；后端解析“继承默认”并物化为不可变版本。管理员签发还包含密码方式、可选手动密码密文、有效期和固定 IP；用户申请另含密码方式、有效期、固定 IP、访问网段和路由模式。`issuance-preview` 返回规范化后的有效路由/DNS、NAT 覆盖告警、CN 与 CCD 预期内容摘要，不返回私钥、密码或初始密码密文。代理 `WriteCcd` 只接受后端生成的规范化版本和固定 IP，不接受前端提交的任意文件文本。
 
 ### 11.1 全局策略（系统设置）
 
@@ -424,7 +424,7 @@ API 不提供任意命令、任意 OpenVPN 指令或任意文件 API。代理 RP
 失败时保留任务步骤并执行补偿：撤销本次签发的证书、发布 CRL、关闭 `config_ready`、禁用凭据、标记策略失败；不能删除痕迹后重试，也不能把“证书已生效但凭据失败”报告为成功。证书、CCD、CRL、启用和凭据全部成功后，当前证书才可在列表下载。
 ### 12.3 路由策略变更与重连
 
-管理员在证书列表或详情打开“路由策略”抽屉 → 顶部显示当前生效版本、路由模式、可访问网段、DNS、DHCP 兼容、来源、生效时间和版本历史 → 点击“修改路由策略”默认加载当前策略进入编辑态 → 校验允许网段、VPN 网段冲突、DNS 覆盖及 NAT 可达性 → 展示客户端预期路由差异和影响 → 预检通过后创建新策略版本与 operation → 备份旧 CCD → 目标 CN 原子写入并回读 → 标记新版本已应用。应用失败恢复旧 CCD，数据库仍指向已核验的旧版本。已建立的会话不会因 CCD 文件变化自动获得新路由，界面显示待重连；需要立即切换时由管理员二次确认断开对应证书，重连后通过 management 和测试客户端复核。历史策略、旧 CCD 摘要和操作结果保留用于审计与回滚。
+管理员在证书列表或详情打开“路由策略”抽屉 → 顶部显示当前生效版本、路由模式、可访问网段、DNS、来源、生效时间和版本历史 → 点击“修改路由策略”默认加载当前策略进入编辑态 → 校验允许网段、VPN 网段冲突、DNS 覆盖及 NAT 可达性 → 展示客户端预期路由差异和影响 → 预检通过后创建新策略版本与 operation → 备份旧 CCD → 目标 CN 原子写入并回读 → 标记新版本已应用。应用失败恢复旧 CCD，数据库仍指向已核验的旧版本。已建立的会话不会因 CCD 文件变化自动获得新路由，界面显示待重连；需要立即切换时由管理员二次确认断开对应证书，重连后通过 management 和测试客户端复核。历史策略、旧 CCD 摘要和操作结果保留用于审计与回滚。
 
 ### 12.4 吊销与用户/证书停用
 
@@ -529,7 +529,7 @@ API 不提供任意命令、任意 OpenVPN 指令或任意文件 API。代理 RP
 - **通知中心：**待审批/已处理申请、认证、告警、任务均形成快照并保留历史；已读与已处理独立，按管理员隔离；单条/全部已读、单条删除、清理已处理符合限制；原业务记录被处理后仍可查看历史，源记录不存在时给出提示；重新进入待处理会恢复未读；保留期只清理超期已处理通知，待处理通知始终保留。
 - **PKI：**在 Easy-RSA 3.2.5 专用副本验证无用户独立证书签发、签发时带策略版本、续期保留密钥、密钥轮换使用新密钥、部分步骤失败、重复请求、CRL 签名/时间/吊销 serial 核对、备份恢复及下载封禁。真实生产 CA 不作为测试环境。
 - **IP/CCD：**并行申请同一地址只有一方成功；越界/保留/冲突拒绝；固定 IP 与有效路由/DNS策略原子写入同一目标 CN，回读失败后 IP、策略版本和文件恢复一致；修改一个证书的策略不影响其他 CN；现有 CCD 只读盘点结果不会被误导入为有效分配。
-- **路由策略：**列表和详情显示“路由策略”；查看抽屉展示当前生效版本、模式、网段、DNS、DHCP 兼容、来源和生效时间以及版本历史；修改默认加载当前策略，预检通过后创建不可变版本；既有连接标记为待重连，不伪报即时生效。已有当前策略版本的证书在签发向导第 2 步只读复用该版本，同时提交策略正文时仍以版本内容为准；无版本证书首次签发可配置策略并冻结为首个版本；`failed` / `manual_recovery_required` 版本禁止复用，`pending` 可复用。
+- **路由策略：**列表和详情显示“路由策略”；查看抽屉展示当前生效版本、模式、网段、DNS、来源和生效时间以及版本历史；修改默认加载当前策略，预检通过后创建不可变版本；既有连接标记为待重连，不伪报即时生效。已有当前策略版本的证书在签发向导第 2 步只读复用该版本，同时提交策略正文时仍以版本内容为准；无版本证书首次签发可配置策略并冻结为首个版本；`failed` / `manual_recovery_required` 版本禁止复用，`pending` 可复用。
 - **全流量/指定网段：**结构化策略验证拒绝原始指令、未知字段、split 中的 `0.0.0.0/0`、非法/保留 CIDR、未批准 DNS 和不满足 VPN 冲突规则的条目；全流量与指定网段证书各自获得正确 CCD，服务端基础配置无无条件全局 `redirect-gateway`/业务路由/DNS 干扰；缺失 NAT 覆盖时拒绝或明确告警；策略变更只更新目标 CN，备份/回读/回滚一致，既有连接在断开重连前不伪报为新策略；在目标客户端平台实收验证 IPv4 路由与 DNS，保留 IPv6 行为记录。
 - **连接/流量：**management 输出 fixture 和目标版本验证、计数方向映射、epoch 重置、短会话/轮询漏采、代理/DB 中断重连对账、重复钩子幂等、未知断开时间标注；采样间隔模拟证明速率公式和日周月界线。
 - **断开：**目标证书一个 CID、同 CN 多连接、CID 消失/复用、代理断开、management 超时/错误回复，均能确认影响范围且不伪报成功。

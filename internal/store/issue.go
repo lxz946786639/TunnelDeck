@@ -21,7 +21,6 @@ type IssuePolicyRevisionInput struct {
 	Mode          domain.PolicyMode
 	RouteCIDRs    []string
 	DNSServers    []string
-	BypassDHCP    bool
 	Inherited     bool
 	Source        domain.PolicySource
 	CanonicalID   string
@@ -87,13 +86,13 @@ func broadcastAddr(prefix netip.Prefix) netip.Addr {
 func (s *Store) FindPolicyRevisionByDigest(ctx context.Context, certificateID uuid.UUID, digest string) (domain.PolicyRevision, error) {
 	row := s.DB.QueryRowContext(ctx, `
 		SELECT id, certificate_id, version, schema_version, mode, route_cidrs, dns_servers,
-			bypass_dhcp, inherited, source, canonical_digest, created_by, created_at, applied_at, result
+			inherited, source, canonical_digest, created_by, created_at, applied_at, result
 		FROM routing_policy_revisions WHERE certificate_id = $1 AND canonical_digest = $2`, certificateID, digest)
 	var revision domain.PolicyRevision
 	var routes, dns []byte
 	var mode, source string
 	if err := row.Scan(&revision.ID, &revision.CertificateID, &revision.Version, &revision.SchemaVersion,
-		&mode, &routes, &dns, &revision.BypassDHCP, &revision.Inherited, &source,
+		&mode, &routes, &dns, &revision.Inherited, &source,
 		&revision.CanonicalDigest, &revision.CreatedBy, &revision.CreatedAt, &revision.AppliedAt, &revision.Result); err != nil {
 		return domain.PolicyRevision{}, err
 	}
@@ -120,19 +119,19 @@ func (s *Store) CreatePolicyRevision(ctx context.Context, in IssuePolicyRevision
 	row := s.DB.QueryRowContext(ctx, `
 		INSERT INTO routing_policy_revisions(
 			id, certificate_id, version, schema_version, mode, route_cidrs, dns_servers,
-			bypass_dhcp, inherited, source, canonical_digest, created_by, result)
+			inherited, source, canonical_digest, created_by, result)
 		VALUES ($1, $2,
 			(SELECT COALESCE(MAX(version), 0) + 1 FROM routing_policy_revisions WHERE certificate_id = $2),
-			1, $3, $4, $5, $6, $7, $8, $9, $10, 'pending')
+			1, $3, $4, $5, $6, $7, $8, $9, 'pending')
 		RETURNING id, certificate_id, version, schema_version, mode, route_cidrs, dns_servers,
-			bypass_dhcp, inherited, source, canonical_digest, created_by, created_at, applied_at, result`,
-		id, in.CertificateID, string(in.Mode), routeCIDRs, dnsServers, in.BypassDHCP,
+			inherited, source, canonical_digest, created_by, created_at, applied_at, result`,
+		id, in.CertificateID, string(in.Mode), routeCIDRs, dnsServers,
 		in.Inherited, string(in.Source), in.CanonicalID, in.CreatedBy)
 	var revision domain.PolicyRevision
 	var routes, dns []byte
 	var mode, source string
 	if err := row.Scan(&revision.ID, &revision.CertificateID, &revision.Version, &revision.SchemaVersion,
-		&mode, &routes, &dns, &revision.BypassDHCP, &revision.Inherited, &source,
+		&mode, &routes, &dns, &revision.Inherited, &source,
 		&revision.CanonicalDigest, &revision.CreatedBy, &revision.CreatedAt, &revision.AppliedAt, &revision.Result); err != nil {
 		return domain.PolicyRevision{}, err
 	}
@@ -408,7 +407,7 @@ func (s *Store) ListPolicyRevisions(ctx context.Context, certificateID uuid.UUID
 	}
 	rows, err := s.DB.QueryContext(ctx, `
 		SELECT id, certificate_id, version, schema_version, mode, route_cidrs, dns_servers,
-			bypass_dhcp, inherited, source, canonical_digest, created_by, created_at, applied_at, result
+			inherited, source, canonical_digest, created_by, created_at, applied_at, result
 		FROM routing_policy_revisions WHERE certificate_id = $1
 		ORDER BY version DESC LIMIT $2`, certificateID, limit)
 	if err != nil {
@@ -421,7 +420,7 @@ func (s *Store) ListPolicyRevisions(ctx context.Context, certificateID uuid.UUID
 		var routes, dns []byte
 		var mode, source string
 		if err := rows.Scan(&revision.ID, &revision.CertificateID, &revision.Version, &revision.SchemaVersion,
-			&mode, &routes, &dns, &revision.BypassDHCP, &revision.Inherited, &source,
+			&mode, &routes, &dns, &revision.Inherited, &source,
 			&revision.CanonicalDigest, &revision.CreatedBy, &revision.CreatedAt, &revision.AppliedAt, &revision.Result); err != nil {
 			return nil, err
 		}
@@ -450,13 +449,13 @@ func (s *Store) LatestPolicyRevision(ctx context.Context, certificateID uuid.UUI
 func (s *Store) FindPolicyRevisionByID(ctx context.Context, id uuid.UUID) (domain.PolicyRevision, error) {
 	row := s.DB.QueryRowContext(ctx, `
 		SELECT id, certificate_id, version, schema_version, mode, route_cidrs, dns_servers,
-			bypass_dhcp, inherited, source, canonical_digest, created_by, created_at, applied_at, result
+			inherited, source, canonical_digest, created_by, created_at, applied_at, result
 		FROM routing_policy_revisions WHERE id = $1`, id)
 	var revision domain.PolicyRevision
 	var routes, dns []byte
 	var mode, source string
 	if err := row.Scan(&revision.ID, &revision.CertificateID, &revision.Version, &revision.SchemaVersion,
-		&mode, &routes, &dns, &revision.BypassDHCP, &revision.Inherited, &source,
+		&mode, &routes, &dns, &revision.Inherited, &source,
 		&revision.CanonicalDigest, &revision.CreatedBy, &revision.CreatedAt, &revision.AppliedAt, &revision.Result); err != nil {
 		return domain.PolicyRevision{}, err
 	}

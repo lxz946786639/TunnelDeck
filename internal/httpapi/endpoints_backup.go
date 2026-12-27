@@ -222,7 +222,6 @@ func (s *Server) certificateRequestAction(w http.ResponseWriter, r *http.Request
 					Mode:       revision.Mode,
 					RouteCIDRs: revision.RouteCIDRs,
 					DNSServers: revision.DNSServers,
-					BypassDHCP: revision.BypassDHCP,
 					Inherited:  revision.Inherited,
 					Source:     string(revision.Source),
 				}
@@ -377,7 +376,7 @@ func (s *Server) autoIssueForRequest(ctx context.Context, w http.ResponseWriter,
 	if certificateID != nil {
 		if revision, err := s.Store.LatestPolicyRevision(ctx, *certificateID); err == nil && reusablePolicyRevision(revision.Result) {
 			policyRevisionID = &revision.ID
-			policy = domain.RoutingPolicy{Mode: revision.Mode, RouteCIDRs: revision.RouteCIDRs, DNSServers: revision.DNSServers, BypassDHCP: revision.BypassDHCP, Inherited: revision.Inherited, Source: string(revision.Source)}
+			policy = domain.RoutingPolicy{Mode: revision.Mode, RouteCIDRs: revision.RouteCIDRs, DNSServers: revision.DNSServers, Inherited: revision.Inherited, Source: string(revision.Source)}
 		}
 	}
 	coverage := domain.CompareRequestedRoutes(request.RequestedRouteCIDRs, policy)

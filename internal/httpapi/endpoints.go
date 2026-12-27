@@ -265,9 +265,6 @@ func (s *Server) adjustRoutingPolicy(w http.ResponseWriter, r *http.Request) {
 		RouteCIDRs []string `json:"route_cidrs"`
 
 		DNSServers []string `json:"dns_servers"`
-
-		BypassDHCP bool `json:"bypass_dhcp"`
-
 		Inherited bool `json:"inherited"`
 	}
 
@@ -306,9 +303,6 @@ func (s *Server) adjustRoutingPolicy(w http.ResponseWriter, r *http.Request) {
 		RouteCIDRs: input.RouteCIDRs,
 
 		DNSServers: input.DNSServers,
-
-		BypassDHCP: input.BypassDHCP,
-
 		Inherited: input.Inherited,
 
 		Source: string(domain.PolicySourceAdminCustom),
@@ -338,7 +332,7 @@ func (s *Server) adjustRoutingPolicy(w http.ResponseWriter, r *http.Request) {
 
 			CertificateID: id, Mode: normalized.Mode, RouteCIDRs: normalized.RouteCIDRs,
 
-			DNSServers: normalized.DNSServers, BypassDHCP: normalized.BypassDHCP,
+			DNSServers: normalized.DNSServers,
 
 			Inherited: normalized.Inherited, Source: domain.PolicySourceAdminCustom,
 
@@ -409,9 +403,6 @@ func (s *Server) previewRoutingPolicy(w http.ResponseWriter, r *http.Request) {
 		RouteCIDRs []string `json:"route_cidrs"`
 
 		DNSServers []string `json:"dns_servers"`
-
-		BypassDHCP bool `json:"bypass_dhcp"`
-
 		Inherited bool `json:"inherited"`
 	}
 
@@ -431,7 +422,7 @@ func (s *Server) previewRoutingPolicy(w http.ResponseWriter, r *http.Request) {
 
 		Mode: domain.PolicyMode(input.Mode), RouteCIDRs: input.RouteCIDRs,
 
-		DNSServers: input.DNSServers, BypassDHCP: input.BypassDHCP, Inherited: input.Inherited,
+		DNSServers: input.DNSServers, Inherited: input.Inherited,
 
 		Source: string(domain.PolicySourceAdminCustom),
 	}

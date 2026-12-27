@@ -69,7 +69,6 @@ type RoutingPolicy struct {
 	Mode        PolicyMode `json:"mode"`
 	RouteCIDRs  []string   `json:"route_cidrs"`
 	DNSServers  []string   `json:"dns_servers"`
-	BypassDHCP  bool       `json:"bypass_dhcp"`
 	Inherited   bool       `json:"inherited"`
 	Source      string     `json:"source"`
 	Schema      int        `json:"schema"`
@@ -168,8 +167,7 @@ func (p RoutingPolicy) Normalize(allowedRoutes, allowedDNS []netip.Prefix, vpn n
 		Mode       PolicyMode
 		Routes     []string
 		DNS        []string
-		BypassDHCP bool
-	}{p.Mode, p.RouteCIDRs, p.DNSServers, p.BypassDHCP})
+	}{p.Mode, p.RouteCIDRs, p.DNSServers})
 	digest := sha256.Sum256(canonical)
 	p.CanonicalID = hex.EncodeToString(digest[:])
 	return p, nil
@@ -230,7 +228,6 @@ type CertificatePolicyBrief struct {
 	Mode       PolicyMode   `json:"mode"`
 	RouteCIDRs []string     `json:"route_cidrs"`
 	DNSServers []string     `json:"dns_servers"`
-	BypassDHCP bool         `json:"bypass_dhcp"`
 	Inherited  bool         `json:"inherited"`
 	Source     PolicySource `json:"source"`
 }
@@ -398,7 +395,6 @@ type PolicyRevision struct {
 	Mode            PolicyMode   `json:"mode"`
 	RouteCIDRs      []string     `json:"route_cidrs"`
 	DNSServers      []string     `json:"dns_servers"`
-	BypassDHCP      bool         `json:"bypass_dhcp"`
 	Inherited       bool         `json:"inherited"`
 	Source          PolicySource `json:"source"`
 	CanonicalDigest string       `json:"canonical_digest"`

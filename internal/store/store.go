@@ -322,9 +322,9 @@ func (s *Store) ListCertificateAssets(ctx context.Context, userID *uuid.UUID, li
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
-	query, args := "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.certificate_type, d.state, d.device_description, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.certificate_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM certificates d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificate_versions WHERE certificate_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN certificate_vpn_credentials v ON v.certificate_id = d.id WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT $1", []any{limit}
+	query, args := "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.certificate_type, d.state, d.device_description, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.certificate_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM certificates d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificate_versions WHERE certificate_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN certificate_vpn_credentials v ON v.certificate_id = d.id WHERE d.deleted_at IS NULL ORDER BY d.created_at DESC LIMIT $1", []any{limit}
 	if userID != nil {
-		query = "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.certificate_type, d.state, d.device_description, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.certificate_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM certificates d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificate_versions WHERE certificate_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN certificate_vpn_credentials v ON v.certificate_id = d.id WHERE d.deleted_at IS NULL AND d.user_id = $1 ORDER BY d.created_at DESC LIMIT $2"
+		query = "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.certificate_type, d.state, d.device_description, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.certificate_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM certificates d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificate_versions WHERE certificate_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN certificate_vpn_credentials v ON v.certificate_id = d.id WHERE d.deleted_at IS NULL AND d.user_id = $1 ORDER BY d.created_at DESC LIMIT $2"
 		args = []any{*userID, limit}
 	}
 	return s.listCertificateAssetsQuery(ctx, query, args...)
@@ -334,7 +334,7 @@ func (s *Store) ListCertificateAssetsAfter(ctx context.Context, userID *uuid.UUI
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	query := "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.certificate_type, d.state, d.device_description, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.bypass_dhcp, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.certificate_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM certificates d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificate_versions WHERE certificate_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN certificate_vpn_credentials v ON v.certificate_id = d.id WHERE d.deleted_at IS NULL AND (d.created_at, d.id) < ($1, $2)"
+	query := "SELECT d.id, d.user_id, d.name, d.platform, COALESCE(d.current_cn,''), d.certificate_type, d.state, d.device_description, d.note, d.config_ready, d.last_seen_at, d.created_at, d.active_routing_policy_revision_id, p.mode, p.route_cidrs, p.dns_servers, p.inherited, p.source, c.id, c.serial, c.state, c.not_after, c.config_ready, v.id, v.certificate_id, v.username, v.mode, v.enabled, v.must_reset, v.initial_password_source, v.password_status, v.password_changed_at, v.failed_attempts, v.locked_until, v.last_success_at, v.created_at, v.updated_at FROM certificates d LEFT JOIN LATERAL (SELECT id, serial, state, not_after, config_ready FROM certificate_versions WHERE certificate_id = d.id ORDER BY issued_at DESC, id DESC LIMIT 1) c ON true LEFT JOIN routing_policy_revisions p ON p.id = d.active_routing_policy_revision_id LEFT JOIN certificate_vpn_credentials v ON v.certificate_id = d.id WHERE d.deleted_at IS NULL AND (d.created_at, d.id) < ($1, $2)"
 	args := []any{after, afterID}
 	if userID != nil {
 		query += " AND user_id = $3"
@@ -391,10 +391,9 @@ func scanCertificateAssetWithExtras(rows *sql.Rows) (domain.CertificateAsset, er
 	var polMode sql.NullString
 	var polRoutes []byte
 	var polDNS []byte
-	var polBypassDHCP sql.NullBool
 	var polInherited sql.NullBool
 	var polSource sql.NullString
-	if err := rows.Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.CurrentCN, &d.CertificateType, &state, &d.DeviceDescription, &d.Note, &d.ConfigReady, &d.LastSeenAt, &d.CreatedAt, &d.PolicyRevision, &polMode, &polRoutes, &polDNS, &polBypassDHCP, &polInherited, &polSource,
+	if err := rows.Scan(&d.ID, &d.UserID, &d.Name, &d.Platform, &d.CurrentCN, &d.CertificateType, &state, &d.DeviceDescription, &d.Note, &d.ConfigReady, &d.LastSeenAt, &d.CreatedAt, &d.PolicyRevision, &polMode, &polRoutes, &polDNS, &polInherited, &polSource,
 		&certID, &certSerial, &certState, &certNotAfter, &certConfigReady,
 		&credID, &credCertificateID, &credUsername, &credMode, &credEnabled, &credMustReset, &credInitialSource, &credPasswordStatus, &credPasswordChangedAt, &credFailed, &credLockedUntil, &credLastSuccess, &credCreatedAt, &credUpdatedAt); err != nil {
 		return domain.CertificateAsset{}, err
@@ -415,7 +414,7 @@ func scanCertificateAssetWithExtras(rows *sql.Rows) (domain.CertificateAsset, er
 		d.CertificateVersion = &brief
 	}
 	if polMode.Valid {
-		policy := domain.CertificatePolicyBrief{Mode: domain.PolicyMode(polMode.String), Source: domain.PolicySource(polSource.String), BypassDHCP: polBypassDHCP.Bool, Inherited: polInherited.Bool}
+		policy := domain.CertificatePolicyBrief{Mode: domain.PolicyMode(polMode.String), Source: domain.PolicySource(polSource.String), Inherited: polInherited.Bool}
 		_ = json.Unmarshal(polRoutes, &policy.RouteCIDRs)
 		_ = json.Unmarshal(polDNS, &policy.DNSServers)
 		d.Policy = &policy

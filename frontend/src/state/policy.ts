@@ -12,7 +12,6 @@ export type Policy = {
   routes: string[];
   dns: string[];
   dnsInherited: boolean;
-  dhcp: boolean;
   source: "服务端默认" | "管理员设置";
   by: string;
   at: string;
@@ -25,12 +24,16 @@ export type PolicyDraft = {
   routes: string[];
   dnsMode: "inherit" | "override";
   dns: string[];
-  dhcp: boolean;
 };
-export type Defaults = { mode: PolicyMode; routes: string[]; dns: string[]; allowedRoutes: string[] } | null;
+export type Defaults = {
+  mode: PolicyMode;
+  routes: string[];
+  dns: string[];
+  allowedRoutes: string[];
+} | null;
 export type Resolved = Pick<
   Policy,
-  "mode" | "inherited" | "routes" | "dns" | "dnsInherited" | "dhcp" | "source"
+  "mode" | "inherited" | "routes" | "dns" | "dnsInherited" | "source"
 >;
 export type Check = { name: string; tone: "ok" | "warn" | "bad"; text: string; to?: string };
 
@@ -40,7 +43,10 @@ export type RouteCoverageStatus = "covered" | "partial" | "uncovered" | "invalid
 export type RouteCoverageItem = { cidr: string; status: RouteCoverageStatus };
 export type RouteCoverage = { status: RouteCoverageStatus; items: RouteCoverageItem[] };
 
-export function compareRequestedRoutes(requestedCidrs: string[], policy: Resolved | null): RouteCoverage {
+export function compareRequestedRoutes(
+  requestedCidrs: string[],
+  policy: Resolved | null,
+): RouteCoverage {
   const items: RouteCoverageItem[] = [];
   const requested = (requestedCidrs ?? []).map((v) => v.trim()).filter(Boolean);
   if (!policy) {
@@ -131,7 +137,13 @@ export function parseCidr(value: string) {
   if (!m || start === null || +m[2] > 32 || String(+m[2]) !== m[2]) return null;
   const len = +m[2],
     size = 2 ** (32 - len);
-  return { start, end: start + size, len, aligned: start % size === 0, base: start - (start % size) };
+  return {
+    start,
+    end: start + size,
+    len,
+    aligned: start % size === 0,
+    base: start - (start % size),
+  };
 }
 const canonical = (v: string) => {
   const c = parseCidr(v);
@@ -220,10 +232,7 @@ export const normalize = (list: string[]) => {
 
 /** 由服务端网络默认值与权威路由表推导签发继承快照。route_cidrs 已退役，
  * 默认推送路由来自 server_routes 表（传入的 routeCidrs）。 */
-export function defaultsFrom(
-  defaults: ApiNetworkDefaults | null,
-  routeCidrs?: string[],
-): Defaults {
+export function defaultsFrom(defaults: ApiNetworkDefaults | null, routeCidrs?: string[]): Defaults {
   if (!defaults) return null;
   const routes = routeCidrs ?? [];
   const dnsServers = Array.isArray(defaults.dns_servers) ? defaults.dns_servers : [];
@@ -231,9 +240,12 @@ export function defaultsFrom(
     mode: defaults.mode === "split_tunnel" ? "split_tunnel" : "full_tunnel",
     // split_tunnel 时默认推送网段优先取 default_routes（批准范围的子集），
     // 未配置时回退为全部服务端路由。
-    routes: defaults.mode === "split_tunnel"
-      ? (defaults.default_routes?.length ? [...defaults.default_routes] : [...routes])
-      : [],
+    routes:
+      defaults.mode === "split_tunnel"
+        ? defaults.default_routes?.length
+          ? [...defaults.default_routes]
+          : [...routes]
+        : [],
     dns: [...dnsServers],
     allowedRoutes: defaults.allowed_routes ?? [],
   };
@@ -245,10 +257,10 @@ export function resolve(d: PolicyDraft, defaults: Defaults): Resolved | null {
   return {
     mode,
     inherited: d.mode === "inherit",
-    routes: mode === "full_tunnel" ? [] : normalize(d.mode === "inherit" ? defaults!.routes : d.routes),
+    routes:
+      mode === "full_tunnel" ? [] : normalize(d.mode === "inherit" ? defaults!.routes : d.routes),
     dns: d.dnsMode === "inherit" ? [...defaults!.dns] : [...d.dns],
     dnsInherited: d.dnsMode === "inherit",
-    dhcp: mode === "full_tunnel" && d.dhcp,
     source: d.mode === "inherit" && d.dnsMode === "inherit" ? "服务端默认" : "管理员设置",
   };
 }
@@ -259,16 +271,21 @@ export const draftFrom = (p?: Resolved): PolicyDraft =>
         routes: [...p.routes],
         dnsMode: p.dnsInherited ? "inherit" : "override",
         dns: [...p.dns],
-        dhcp: p.dhcp,
       }
-    : { mode: "inherit", routes: [], dnsMode: "inherit", dns: [], dhcp: false };
-
+    : { mode: "inherit", routes: [], dnsMode: "inherit", dns: [] };
 export const summary = (p?: Resolved | null) =>
-  !p ? "未设置" : p.inherited ? "默认快照" : p.mode === "full_tunnel" ? "全流量" : `指定网段（${p.routes.length} 个）`;
-export const modeText = (p: Resolved) => modeTextOf(p.mode) + (p.inherited ? "（服务端默认快照）" : "");
+  !p
+    ? "未设置"
+    : p.inherited
+      ? "默认快照"
+      : p.mode === "full_tunnel"
+        ? "全流量"
+        : `指定网段（${p.routes.length} 个）`;
+export const modeText = (p: Resolved) =>
+  modeTextOf(p.mode) + (p.inherited ? "（服务端默认快照）" : "");
 export const routeText = (p: Resolved) =>
   p.mode === "full_tunnel"
-    ? "IPv4 默认流量经 VPN；IPv6 行为待按客户端验证" + (p.dhcp ? "；启用 DHCP 路由兼容处理" : "")
+    ? "IPv4 默认流量经 VPN；IPv6 行为待按客户端验证"
     : p.routes.join("、") || "不额外推送业务网段，仅保留 VPN 内网可达";
 export const dnsText = (p: Resolved) =>
   (p.dnsInherited ? "继承默认 · " : "覆盖 · ") + (p.dns.join("、") || "不推送 DNS");
@@ -284,7 +301,6 @@ export function diff(prev: Resolved | undefined, next: Resolved) {
   if (removed.length) out.push("删除路由：" + removed.join("、"));
   if (prev.dns.join() !== next.dns.join() || prev.dnsInherited !== next.dnsInherited)
     out.push(`DNS：${dnsText(prev)} → ${dnsText(next)}`);
-  if (prev.dhcp !== next.dhcp) out.push(`DHCP 路由兼容：${prev.dhcp ? "开" : "关"} → ${next.dhcp ? "开" : "关"}`);
   return out.length ? out : ["与当前版本一致（仍会生成新版本记录）"];
 }
 
@@ -332,9 +348,14 @@ export function precheck(d: PolicyDraft, p: Resolved | null, ctx: Ctx): Check[] 
   });
   if (p && p.dns.length)
     list.push(
-      p.mode === "full_tunnel" || p.dns.every((a) => p.routes.some((r) => containsRoute(r, a + "/32")))
+      p.mode === "full_tunnel" ||
+        p.dns.every((a) => p.routes.some((r) => containsRoute(r, a + "/32")))
         ? { name: "DNS 可达性", tone: "ok", text: "所选 DNS 流量将经 VPN" }
-        : { name: "DNS 可达性", tone: "warn", text: "所选 DNS 不在推送路由内，客户端将经本地网络访问（待验证）" },
+        : {
+            name: "DNS 可达性",
+            tone: "warn",
+            text: "所选 DNS 不在推送路由内，客户端将经本地网络访问（待验证）",
+          },
     );
   return list;
 }
@@ -351,8 +372,13 @@ type Holder = {
 };
 export const applied = (d: Holder) => d.policies?.find((p) => p.version === d.appliedPolicy);
 export const issued = (d: Holder) => d.policies?.find((p) => p.version === d.issuedPolicy);
-export const nextVersion = (d: Holder) => Math.max(0, ...(d.policies ?? []).map((p) => p.version)) + 1;
-export function policyState(d: Holder, sessions: Session[], stale: boolean): { label: string; tone: Tone } {
+export const nextVersion = (d: Holder) =>
+  Math.max(0, ...(d.policies ?? []).map((p) => p.version)) + 1;
+export function policyState(
+  d: Holder,
+  sessions: Session[],
+  stale: boolean,
+): { label: string; tone: Tone } {
   if (d.unissued) return { label: "未签发", tone: "neutral" };
   if (d.configReady === false) return { label: "策略未就绪", tone: "bad" };
   if (d.certStatus === "revoked") return { label: "配置已清理", tone: "neutral" };
@@ -362,7 +388,11 @@ export function policyState(d: Holder, sessions: Session[], stale: boolean): { l
   if (stale && live.length) return { label: "会话状态未知", tone: "unk" };
   if (p.appliedAt && live.some((c) => c.startedAt < p.appliedAt!))
     return { label: "已应用，待重连", tone: "warn" };
-  if (!live.length && p.appliedAt && !sessions.some((c) => c.certificateId === d.id && c.startedAt >= p.appliedAt!))
+  if (
+    !live.length &&
+    p.appliedAt &&
+    !sessions.some((c) => c.certificateId === d.id && c.startedAt >= p.appliedAt!)
+  )
     return { label: "配置已就绪，下次连接生效", tone: "neutral" };
   return { label: "已应用", tone: "ok" };
 }

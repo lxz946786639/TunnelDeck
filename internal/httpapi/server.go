@@ -1026,7 +1026,7 @@ func (s *Server) issuancePreview(w http.ResponseWriter, r *http.Request) {
 		} else {
 			// A frozen revision is authoritative; ignore any policy payload
 			// supplied alongside it so preview matches the orchestrator.
-			policy = domain.RoutingPolicy{Mode: revision.Mode, RouteCIDRs: revision.RouteCIDRs, DNSServers: revision.DNSServers, BypassDHCP: revision.BypassDHCP, Inherited: revision.Inherited, Source: string(revision.Source)}
+			policy = domain.RoutingPolicy{Mode: revision.Mode, RouteCIDRs: revision.RouteCIDRs, DNSServers: revision.DNSServers, Inherited: revision.Inherited, Source: string(revision.Source)}
 		}
 	}
 	if policy.Mode == "" {
