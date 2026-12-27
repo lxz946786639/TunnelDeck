@@ -49,8 +49,10 @@ main.go
 src
 
 # Local repository metadata, prebuilt binaries and review/test output are not
-# consumed by any image build. Keep secrets and machine-local caches out of the
-# Docker daemon context as well as out of the final image.
+# consumed by the main image build context (the --prebuilt deploy path assembles
+# its own minimal context under .build/, so excluding it here does not block it).
+# Keep secrets and machine-local caches out of the Docker daemon context as well
+# as out of the final image.
 .git
 .env
 .build

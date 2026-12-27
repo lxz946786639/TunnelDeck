@@ -127,7 +127,17 @@ build_api() {
     [ -f .build/tunneldeck-api ] || { echo "错误: .build/tunneldeck-api 不存在，请先在本机执行 go build 或去掉 --prebuilt"; exit 1; }
     [ -d frontend/static/assets ] || { echo "错误: frontend/static 不存在，请先执行 pnpm build"; exit 1; }
     echo "== Docker 打包（预编译二进制 + 已构建前端）=="
-    cat > .build/Dockerfile.api.prebuilt <<'EOF'
+    # .dockerignore 排除了 .build（保护镜像内 Go 全量构建的层缓存），因此预编译
+    # 打包不能以部署目录为上下文直接 COPY .build；改为在 .build 下组装一个仅含
+    # 二进制、migrations 与前端产物的最小上下文，用 docker build 单独打包，
+    # 产出的镜像 tag 与 compose 中 image: tunneldeck-api:local 一致。
+    STAGE_DIR=".build/prebuilt-context"
+    rm -rf "$STAGE_DIR"
+    mkdir -p "$STAGE_DIR"
+    cp .build/tunneldeck-api "$STAGE_DIR/tunneldeck-api"
+    cp -r migrations "$STAGE_DIR/migrations"
+    cp -r frontend/static "$STAGE_DIR/frontend-static"
+    cat > "$STAGE_DIR/Dockerfile.api.prebuilt" <<'EOF'
 FROM docker.m.daocloud.io/library/debian:bookworm-slim
 RUN useradd --system --home-dir /var/lib/tunneldeck --create-home --shell /usr/sbin/nologin tunneldeck
 # Host socket group is supplied at build time so no environment-specific gid is hardcoded.
@@ -143,18 +153,16 @@ RUN if [ -n "$DOCKER_GID" ]; then \
 RUN install -d -o tunneldeck -g tunneldeck -m 0700 /var/lib/tunneldeck/client-packages
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client && rm -rf /var/lib/apt/lists/*
-COPY .build/tunneldeck-api /app/tunneldeck-api
+COPY tunneldeck-api /app/tunneldeck-api
 RUN chmod +x /app/tunneldeck-api
 COPY migrations /app/migrations
-COPY frontend/static /app/frontend/static
+COPY frontend-static /app/frontend-static
 USER tunneldeck
 EXPOSE 1196
 ENTRYPOINT ["/app/tunneldeck-api"]
 EOF
-    cp Dockerfile.tunneldeck .build/Dockerfile.tunneldeck.bak
-    cp .build/Dockerfile.api.prebuilt Dockerfile.tunneldeck
-    $COMPOSE build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} tunneldeck-api
-    mv .build/Dockerfile.tunneldeck.bak Dockerfile.tunneldeck
+    docker build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} -t tunneldeck-api:local -f "$STAGE_DIR/Dockerfile.api.prebuilt" "$STAGE_DIR"
+    rm -rf "$STAGE_DIR"
   elif $HOST_GO; then
     # 本地交叉编译 Go 二进制 + 复用 frontend/static，Docker 只做打包，秒级
     command -v go >/dev/null || { echo "错误: 本机未安装 go，无法使用 --host-go"; exit 1; }
