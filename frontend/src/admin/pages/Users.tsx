@@ -343,7 +343,15 @@ export default function Users() {
       <Card>
         <FilterBar>
           <SearchInput className="w-64" placeholder="搜索用户名 / 姓名 / 来源 / 备注" value={q} onChange={setQ} />
-          <Filter label="全部角色" value={role} set={setRole} options={["admin", "user"]} />
+          <Filter
+            label="全部角色"
+            value={role}
+            set={setRole}
+            options={[
+              { value: "admin", label: "管理员" },
+              { value: "user", label: "普通用户" },
+            ]}
+          />
           <Filter
             label="全部状态"
             value={state}

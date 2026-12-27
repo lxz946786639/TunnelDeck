@@ -13,6 +13,7 @@ export default function UserMenu({ compact }: { compact?: boolean }) {
   const [open, setOpen] = useState(false)
   const [pwdOpen, setPwdOpen] = useState(false)
   if (!session) return null
+  const roleLabel = session.role === 'admin' ? '管理员' : '普通用户'
   const item = 'flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-sm text-ink hover:bg-subtle'
   return (
     <div className="relative">
@@ -22,7 +23,7 @@ export default function UserMenu({ compact }: { compact?: boolean }) {
         </span>
         <span className={cx('text-left leading-tight', compact && 'hidden sm:block')}>
           <span className="block text-sm text-ink">{session.displayName}</span>
-          <span className="block text-[11px] text-ink-3">{session.role === 'admin' ? '管理员' : '普通用户'}</span>
+          <span className="block text-[11px] text-ink-3">{roleLabel}</span>
         </span>
         <ChevronDown className={cx('size-3.5 text-ink-3', compact && 'hidden sm:block')} />
       </button>
@@ -32,7 +33,7 @@ export default function UserMenu({ compact }: { compact?: boolean }) {
           <p className="mt-0.5 flex items-center gap-2 text-xs text-ink-3">
             <span className="font-mono">{session.login}</span>
             <Tag tone={session.role === 'admin' ? 'brand' : 'neutral'} noIcon>
-              {session.role}
+              {roleLabel}
             </Tag>
           </p>
         </div>
