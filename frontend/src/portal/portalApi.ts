@@ -40,11 +40,15 @@ export function unavailable(
   },
 ) {
   const temp = certificate.certificate_type === "temp";
-  if (certificate.certStatus === "revoked") return temp ? "临时证书已吊销，请删除后重新申请" : "证书已吊销，请重新申请";
-  if (certificate.certStatus === "disabled") return temp ? "临时证书已停用，请删除后重新申请" : "证书已停用，请重新申请";
+  if (certificate.certStatus === "revoked")
+    return temp ? "临时证书已吊销，请删除后重新申请" : "证书已吊销，请重新申请";
+  if (certificate.certStatus === "disabled")
+    return temp ? "临时证书已停用，请删除后重新申请" : "证书已停用，请重新申请";
   if (certificate.certStatus === "rejected") return "证书申请已被拒绝，该证书不可使用";
-  if (certificate.failed) return temp ? "临时证书签发失败，可删除后重新申请" : "证书状态异常，配置不可用，请联系管理员";
-  if (certificate.certStatus === "issuing" || certificate.issuing) return "证书签发中，请稍后刷新查看";
+  if (certificate.failed)
+    return temp ? "临时证书签发失败，可删除后重新申请" : "证书状态异常，配置不可用，请联系管理员";
+  if (certificate.certStatus === "issuing" || certificate.issuing)
+    return "证书签发中，请稍后刷新查看";
   if (certificate.unissued || certificate.certStatus === "pending") return "尚未完成证书签发";
   if (
     certificate.certStatus === "expired" ||
@@ -75,4 +79,5 @@ export const clientPackageDownloadUrl = (packageId: string) =>
   `${API_BASE}/client-packages/${packageId}/download`;
 
 /** Blob-based download, kept for small payloads. Prefer clientPackageDownloadUrl for installers. */
-export const downloadClientPackage = (packageId: string) => apiBlob(`/client-packages/${packageId}/download`);
+export const downloadClientPackage = (packageId: string) =>
+  apiBlob(`/client-packages/${packageId}/download`);

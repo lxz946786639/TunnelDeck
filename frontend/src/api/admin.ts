@@ -72,7 +72,10 @@ export type VerificationRequestFilters = {
   limit?: number;
 };
 
-export const listVerificationRequests = (filters: VerificationRequestFilters = {}, signal?: AbortSignal) => {
+export const listVerificationRequests = (
+  filters: VerificationRequestFilters = {},
+  signal?: AbortSignal,
+) => {
   const params = new URLSearchParams();
   if (filters.state) params.set("state", filters.state);
   if (filters.username?.trim()) params.set("username", filters.username.trim());
@@ -84,7 +87,11 @@ export const listVerificationRequests = (filters: VerificationRequestFilters = {
     { signal },
   );
 };
-export const reviewVerificationRequest = (id: string, action: "approve" | "reject", reviewNote: string) =>
+export const reviewVerificationRequest = (
+  id: string,
+  action: "approve" | "reject",
+  reviewNote: string,
+) =>
   apiFetch<{ ok: boolean; user: ApiUser; state: "approved" | "rejected"; review_note: string }>(
     `/user-verifications/${id}/${action}`,
     { method: "POST", body: JSON.stringify({ review_note: reviewNote }) },
@@ -97,7 +104,10 @@ export const updateUser = (id: string, input: UpdateUserInput) =>
   apiFetch<{ user: ApiUser }>(`/users/${id}`, { method: "PUT", body: JSON.stringify(input) });
 
 export const disableUser = (id: string) =>
-  apiFetch<{ ok: boolean; state: string; operation_id: string; operation: ApiOperation }>(`/users/${id}/disable`, { method: "POST" });
+  apiFetch<{ ok: boolean; state: string; operation_id: string; operation: ApiOperation }>(
+    `/users/${id}/disable`,
+    { method: "POST" },
+  );
 
 export const restoreUser = (id: string) =>
   apiFetch<{ ok: boolean; state: string }>(`/users/${id}/restore`, { method: "POST" });
@@ -228,8 +238,8 @@ export const listSessionHistory = () =>
   apiFetch<{ items: ApiSession[]; next_cursor?: string }>("/sessions");
 export const trafficSummary = (window = "day") =>
   apiFetch<{ summary: ApiTrafficSummary }>("/traffic/summary?window=" + window);
-export const getAlert = (id: string) =>
-  apiFetch<{ alert: ApiAlert }>("/alerts/" + id);export const listAlerts = (state = "", signal?: AbortSignal) =>
+export const getAlert = (id: string) => apiFetch<{ alert: ApiAlert }>("/alerts/" + id);
+export const listAlerts = (state = "", signal?: AbortSignal) =>
   apiFetch<{ items: ApiAlert[]; next_cursor?: string }>(
     "/alerts" + (state ? "?state=" + state : ""),
     { signal },
@@ -311,10 +321,13 @@ export type ApiTempCertificateSettings = {
 export const getTempCertificateSettings = () =>
   apiFetch<{ settings: ApiTempCertificateSettings }>("/system/temp-certificate-settings");
 export const saveTempCertificateSettings = (settings: ApiTempCertificateSettings) =>
-  apiFetch<{ ok: boolean; settings: ApiTempCertificateSettings }>("/system/temp-certificate-settings", {
-    method: "PUT",
-    body: JSON.stringify(settings),
-  });
+  apiFetch<{ ok: boolean; settings: ApiTempCertificateSettings }>(
+    "/system/temp-certificate-settings",
+    {
+      method: "PUT",
+      body: JSON.stringify(settings),
+    },
+  );
 
 export const saveSystemSettings = (settings: ApiSystemSettings) =>
   apiFetch<{ ok: boolean; settings: ApiSystemSettings }>("/system/settings", {
@@ -359,7 +372,11 @@ export const getEndpointMonitor = (signal?: AbortSignal) =>
     "/client-endpoint/monitor",
     { signal },
   );
-export const saveEndpointMonitor = (enabled: boolean, intervalSeconds: number, windowDays: number) =>
+export const saveEndpointMonitor = (
+  enabled: boolean,
+  intervalSeconds: number,
+  windowDays: number,
+) =>
   apiFetch<{ ok: boolean; settings: ApiEndpointMonitorSettings }>("/client-endpoint/monitor", {
     method: "PUT",
     body: JSON.stringify({ enabled, interval_seconds: intervalSeconds, window_days: windowDays }),
@@ -464,7 +481,9 @@ export const updateClientPackage = (
   });
 
 export const listCertificateRequests = () =>
-  apiFetch<{ items: ApiCertificateRequest[]; next_cursor?: string }>("/certificate-requests?limit=100");
+  apiFetch<{ items: ApiCertificateRequest[]; next_cursor?: string }>(
+    "/certificate-requests?limit=100",
+  );
 export const reviewCertificateRequest = (
   id: string,
   action: "approve" | "reject",
@@ -504,10 +523,17 @@ export const trafficSeries = (window = "day") =>
   apiFetch<{ window: string; items: ApiTrafficPoint[]; unit: string }>(
     "/traffic/series?window=" + window,
   );
-export const trafficRanks = (window = "day", groupBy: "certificate" | "user" = "certificate", limit = 5) =>
-  apiFetch<{ window: string; group_by: "certificate" | "user"; items: ApiTrafficRank[]; next_cursor?: string }>(
-    "/traffic/ranks?" + new URLSearchParams({ window, group_by: groupBy, limit: String(limit) }),
-  );
+export const trafficRanks = (
+  window = "day",
+  groupBy: "certificate" | "user" = "certificate",
+  limit = 5,
+) =>
+  apiFetch<{
+    window: string;
+    group_by: "certificate" | "user";
+    items: ApiTrafficRank[];
+    next_cursor?: string;
+  }>("/traffic/ranks?" + new URLSearchParams({ window, group_by: groupBy, limit: String(limit) }));
 
 export const listLogs = (source = "openvpn", limit = 200, after = "") => {
   const query = new URLSearchParams({ source, limit: String(limit) });
@@ -564,7 +590,9 @@ export const listServerConfigRevisions = () =>
   apiFetch<{ items: ApiServerConfigRevision[]; next_cursor?: string }>("/server/config/revisions");
 // 删除草稿配置版本；仅 draft 状态可删，已应用版本用于回滚不可删除。
 export const deleteServerConfigRevision = (revisionId: string) =>
-  apiFetch<{ ok: boolean; id: string }>(`/server/config/revisions/${revisionId}`, { method: "DELETE" });
+  apiFetch<{ ok: boolean; id: string }>(`/server/config/revisions/${revisionId}`, {
+    method: "DELETE",
+  });
 export const getServerConfigDefaults = () =>
   apiFetch<{ values: Record<string, unknown> }>("/server/config/defaults");
 export const previewServerConfig = (values: Record<string, unknown>) =>

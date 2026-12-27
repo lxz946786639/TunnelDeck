@@ -38,7 +38,10 @@ const emptyPage: ApiNotificationPage = {
   counts: { all: 0, certificate_request: 0, user_verification: 0, alert: 0, operation: 0 },
 };
 
-const kindMeta: Record<NotificationKind, { label: string; icon: typeof Bell; tone: "brand" | "warn" | "bad" }> = {
+const kindMeta: Record<
+  NotificationKind,
+  { label: string; icon: typeof Bell; tone: "brand" | "warn" | "bad" }
+> = {
   certificate_request: { label: "签发申请", icon: MonitorSmartphone, tone: "brand" },
   user_verification: { label: "认证申请", icon: BadgeCheck, tone: "brand" },
   alert: { label: "告警", icon: Bell, tone: "warn" },
@@ -62,7 +65,8 @@ export default function Notifications() {
   const { navigate } = useRouter();
   const { openRemoteOp } = useOps();
   const toast = useToast();
-  const { unreadCount, version, refresh, markRead, markAllRead, remove, clearResolved } = useNotifications();
+  const { unreadCount, version, refresh, markRead, markAllRead, remove, clearResolved } =
+    useNotifications();
   const [typeFilter, setTypeFilter] = useState<"all" | NotificationKind>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "resolved">("all");
   const [pageSize, setPageSize] = useState<PageSize>(20);
@@ -171,7 +175,11 @@ export default function Notifications() {
             onChange={(value) => changeType(value as "all" | NotificationKind)}
             tabs={[
               { key: "all", label: "全部", count: page.counts.all },
-              { key: "certificate_request", label: "签发申请", count: page.counts.certificate_request },
+              {
+                key: "certificate_request",
+                label: "签发申请",
+                count: page.counts.certificate_request,
+              },
               { key: "user_verification", label: "认证申请", count: page.counts.user_verification },
               { key: "alert", label: "告警", count: page.counts.alert },
               { key: "operation", label: "任务", count: page.counts.operation },
@@ -184,7 +192,9 @@ export default function Notifications() {
             <Select
               aria-label="通知状态"
               value={statusFilter}
-              onChange={(event) => changeStatus(event.target.value as "all" | "active" | "resolved")}
+              onChange={(event) =>
+                changeStatus(event.target.value as "all" | "active" | "resolved")
+              }
               className="w-32"
             >
               <option value="all">全部状态</option>
@@ -208,7 +218,10 @@ export default function Notifications() {
           </div>
           <div className="flex items-center gap-2 text-xs text-ink-3">
             <span>
-              当前未读 <strong className={cx("font-semibold", unreadCount > 0 ? "text-bad" : "text-ink-2")}>{unreadCount}</strong>
+              当前未读{" "}
+              <strong className={cx("font-semibold", unreadCount > 0 ? "text-bad" : "text-ink-2")}>
+                {unreadCount}
+              </strong>
             </span>
             <Button
               size="sm"
@@ -228,27 +241,46 @@ export default function Notifications() {
                 <th className="hidden w-[132px] px-4 py-2 font-medium md:table-cell">类型</th>
                 <th className="px-3 py-2 font-medium sm:px-4">通知内容</th>
                 <th className="hidden w-[116px] px-3 py-2 font-medium sm:table-cell">状态</th>
-                <th className="w-[112px] px-2 py-2 text-right font-medium sm:w-[168px] sm:px-4">时间</th>
+                <th className="w-[112px] px-2 py-2 text-right font-medium sm:w-[168px] sm:px-4">
+                  时间
+                </th>
                 <th className="w-12 px-2 py-2 text-right font-medium sm:w-14 sm:px-4">操作</th>
               </tr>
             </thead>
-            <tbody aria-busy={loading && page.items.length === 0}>{error ? (
+            <tbody aria-busy={loading && page.items.length === 0}>
+              {error ? (
                 <tr>
                   <td colSpan={5} className="px-4 py-8">
-                    <ErrorState title="通知读取失败" desc={error} compact onRetry={() => void refresh()} />
+                    <ErrorState
+                      title="通知读取失败"
+                      desc={error}
+                      compact
+                      onRetry={() => void refresh()}
+                    />
                   </td>
                 </tr>
               ) : loading && page.items.length === 0 ? (
                 Array.from({ length: 5 }).map((_, index) => (
-                  <tr key={`skeleton-${index}`} className="h-[54px] border-b border-line last:border-0">
-                    <td className="hidden px-4 py-3 md:table-cell"><Skeleton className="h-3 w-16" /></td>
+                  <tr
+                    key={`skeleton-${index}`}
+                    className="h-[54px] border-b border-line last:border-0"
+                  >
+                    <td className="hidden px-4 py-3 md:table-cell">
+                      <Skeleton className="h-3 w-16" />
+                    </td>
                     <td className="px-3 py-3 sm:px-4">
                       <Skeleton className="h-3.5 w-2/5" />
                       <Skeleton className="mt-2 h-3 w-3/4" />
                     </td>
-                    <td className="hidden px-3 py-3 sm:table-cell"><Skeleton className="h-5 w-14 rounded-full" /></td>
-                    <td className="px-2 py-3 sm:px-4"><Skeleton className="ml-auto h-3 w-20" /></td>
-                    <td className="px-2 py-3 sm:px-4"><Skeleton className="ml-auto size-4" /></td>
+                    <td className="hidden px-3 py-3 sm:table-cell">
+                      <Skeleton className="h-5 w-14 rounded-full" />
+                    </td>
+                    <td className="px-2 py-3 sm:px-4">
+                      <Skeleton className="ml-auto h-3 w-20" />
+                    </td>
+                    <td className="px-2 py-3 sm:px-4">
+                      <Skeleton className="ml-auto size-4" />
+                    </td>
                   </tr>
                 ))
               ) : page.items.length === 0 ? (
@@ -261,7 +293,8 @@ export default function Notifications() {
                     />
                   </td>
                 </tr>
-              ) : (                page.items.map((item) => {
+              ) : (
+                page.items.map((item) => {
                   const kind = notificationKind(item.type);
                   const meta = kindMeta[kind];
                   const stateMeta = notificationStateMeta(item);
@@ -272,7 +305,9 @@ export default function Notifications() {
                     "创建：" + fmtDateTime(item.created_at, true),
                     item.resolved_at ? "处理：" + fmtDateTime(item.resolved_at, true) : "",
                     item.read_at ? "已读：" + fmtDateTime(item.read_at, true) : "",
-                  ].filter(Boolean).join(" · ");
+                  ]
+                    .filter(Boolean)
+                    .join(" · ");
                   return (
                     <tr
                       key={item.id}
@@ -299,24 +334,44 @@ export default function Notifications() {
                       </td>
                       <td className="px-3 py-2.5 sm:px-4">
                         <div className="flex min-w-0 items-center gap-1.5">
-                          {unread && <span className="size-1.5 shrink-0 rounded-full bg-bad" aria-label="未读" />}
-                          <span title={item.title} className={cx("truncate text-[13px] leading-5", unread ? "font-semibold text-ink" : "text-ink-2")}>
+                          {unread && (
+                            <span
+                              className="size-1.5 shrink-0 rounded-full bg-bad"
+                              aria-label="未读"
+                            />
+                          )}
+                          <span
+                            title={item.title}
+                            className={cx(
+                              "truncate text-[13px] leading-5",
+                              unread ? "font-semibold text-ink" : "text-ink-2",
+                            )}
+                          >
                             {item.title}
                           </span>
                         </div>
-                        <div className="mt-0.5 truncate text-xs text-ink-3" title={item.summary}>{item.summary}</div>
+                        <div className="mt-0.5 truncate text-xs text-ink-3" title={item.summary}>
+                          {item.summary}
+                        </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 md:hidden">
                           <span className="inline-flex items-center gap-1 text-[11px] text-ink-3">
                             <Icon className="size-3" />
                             {meta.label}
                           </span>
-                          <Tag className="sm:hidden" tone={stateMeta.tone} noIcon>{stateMeta.label}</Tag>
+                          <Tag className="sm:hidden" tone={stateMeta.tone} noIcon>
+                            {stateMeta.label}
+                          </Tag>
                         </div>
                       </td>
                       <td className="hidden px-3 py-3 sm:table-cell">
-                        <Tag tone={stateMeta.tone} noIcon>{stateMeta.label}</Tag>
+                        <Tag tone={stateMeta.tone} noIcon>
+                          {stateMeta.label}
+                        </Tag>
                       </td>
-                      <td className="px-2 py-3 text-right text-[11px] leading-5 text-ink-3 sm:px-4 sm:text-xs" title={timeTitle}>
+                      <td
+                        className="px-2 py-3 text-right text-[11px] leading-5 text-ink-3 sm:px-4 sm:text-xs"
+                        title={timeTitle}
+                      >
                         {fmtDateTime(item.activity_at, true)}
                       </td>
                       <td className="px-2 py-3 text-right sm:px-4">
@@ -338,12 +393,15 @@ export default function Notifications() {
                     </tr>
                   );
                 })
-              )}</tbody>
+              )}
+            </tbody>
           </table>
         </div>
         {page.total > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3 text-xs text-ink-3">
-            <span>共 {page.total} 条，当前第 {rangeStart}–{rangeEnd} 条</span>
+            <span>
+              共 {page.total} 条，当前第 {rangeStart}–{rangeEnd} 条
+            </span>
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1">
                 <button
@@ -355,9 +413,11 @@ export default function Notifications() {
                   <ChevronLeft className="size-3.5" />
                   上一页
                 </button>
-                {pages.map((pageNumber, index) => (
+                {pages.map((pageNumber, index) =>
                   pageNumber === "ellipsis" ? (
-                    <span key={`ellipsis-${index}`} className="px-1 text-ink-3">…</span>
+                    <span key={`ellipsis-${index}`} className="px-1 text-ink-3">
+                      …
+                    </span>
                   ) : (
                     <button
                       key={pageNumber}
@@ -373,8 +433,8 @@ export default function Notifications() {
                     >
                       {pageNumber}
                     </button>
-                  )
-                ))}
+                  ),
+                )}
                 <button
                   type="button"
                   disabled={loading || rangeEnd >= page.total}
@@ -392,7 +452,9 @@ export default function Notifications() {
                 className="w-[96px]"
               >
                 {PAGE_SIZES.map((size) => (
-                  <option key={size} value={size}>{size} 条/页</option>
+                  <option key={size} value={size}>
+                    {size} 条/页
+                  </option>
                 ))}
               </Select>
             </div>
@@ -403,16 +465,20 @@ export default function Notifications() {
       <ConfirmDialog
         open={!!deleteTarget}
         busy={busy}
-        spec={deleteTarget ? {
-          title: "删除通知",
-          target: deleteTarget.title,
-          impact: [
-            "仅从当前管理员的通知中心隐藏这条已处理通知",
-            "不会删除原始申请、告警或任务数据，也不影响其他管理员",
-          ],
-          confirmLabel: "删除通知",
-          danger: true,
-        } : null}
+        spec={
+          deleteTarget
+            ? {
+                title: "删除通知",
+                target: deleteTarget.title,
+                impact: [
+                  "仅从当前管理员的通知中心隐藏这条已处理通知",
+                  "不会删除原始申请、告警或任务数据，也不影响其他管理员",
+                ],
+                confirmLabel: "删除通知",
+                danger: true,
+              }
+            : null
+        }
         onCancel={() => setDeleteTarget(null)}
         onConfirm={() => void doDelete()}
       />

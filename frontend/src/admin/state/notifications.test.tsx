@@ -73,7 +73,9 @@ describe("NotificationsProvider", () => {
     class FakeEventSource {
       private listeners = new Map<string, ((event: MessageEvent) => void)[]>();
       readyState = 1;
-      constructor() { source = this; }
+      constructor() {
+        source = this;
+      }
       addEventListener(name: string, handler: (event: MessageEvent) => void) {
         this.listeners.set(name, [...(this.listeners.get(name) ?? []), handler]);
       }
@@ -82,7 +84,9 @@ describe("NotificationsProvider", () => {
           handler(new MessageEvent(name, { data: JSON.stringify(payload) }));
         }
       }
-      close() { this.readyState = 2; }
+      close() {
+        this.readyState = 2;
+      }
     }
     vi.stubGlobal("EventSource", FakeEventSource);
     const fetchMock = vi.fn(async () => jsonResponse({ items: [], unread_count: 0 }));
@@ -113,5 +117,4 @@ describe("NotificationsProvider", () => {
     expect(onChanged).toHaveBeenCalledOnce();
     expect(fetchMock).toHaveBeenCalledOnce();
   });
-
 });

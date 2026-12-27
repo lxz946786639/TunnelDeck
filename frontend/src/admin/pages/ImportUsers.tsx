@@ -25,7 +25,11 @@ export default function ImportUsers({ close, reset }: { close: () => void; reset
   const [items, nextItems] = useState<ImportPreviewItem[]>([]);
   const [summary, setSummary] = useState("");
   const [busy, start] = useState(false);
-  const [result, setResult] = useState<{ imported: number; skipped: number; errors: { row: number; error: string }[] } | null>(null);
+  const [result, setResult] = useState<{
+    imported: number;
+    skipped: number;
+    errors: { row: number; error: string }[];
+  } | null>(null);
   const { refresh } = useInventory();
 
   const load = (text: string) => {
@@ -67,8 +71,7 @@ export default function ImportUsers({ close, reset }: { close: () => void; reset
       days,
     };
   });
-  const csvText = () =>
-    [data[0], ...data.slice(1)].map((cols) => cols.join(",")).join("\n");
+  const csvText = () => [data[0], ...data.slice(1)].map((cols) => cols.join(",")).join("\n");
 
   async function doPreview() {
     start(true);
@@ -78,7 +81,7 @@ export default function ImportUsers({ close, reset }: { close: () => void; reset
       nextItems(res.items);
       next("preview");
     } catch (e) {
-      error((e instanceof ApiClientError ? e.message : String(e)));
+      error(e instanceof ApiClientError ? e.message : String(e));
     } finally {
       start(false);
     }
@@ -97,7 +100,7 @@ export default function ImportUsers({ close, reset }: { close: () => void; reset
       next("result");
       reset();
     } catch (e) {
-      error((e instanceof ApiClientError ? e.message : String(e)));
+      error(e instanceof ApiClientError ? e.message : String(e));
     } finally {
       start(false);
     }
@@ -144,7 +147,11 @@ export default function ImportUsers({ close, reset }: { close: () => void; reset
               <Button onClick={() => next("map")} disabled={busy}>
                 返回映射
               </Button>
-              <Button variant="primary" disabled={busy || !items.some((x) => x.valid)} onClick={() => void doSubmit()}>
+              <Button
+                variant="primary"
+                disabled={busy || !items.some((x) => x.valid)}
+                onClick={() => void doSubmit()}
+              >
                 {busy ? "导入中…" : `确认导入 ${items.filter((x) => x.valid).length} 行`}
               </Button>
             </>

@@ -30,7 +30,11 @@ export default function AvailabilityCard() {
   if (!data?.enabled) return null;
   return (
     <Card className="mb-4">
-      <EndpointMonitorPanel stats={data.stats} windowDays={data.window_days} refreshIn={refreshIn} />
+      <EndpointMonitorPanel
+        stats={data.stats}
+        windowDays={data.window_days}
+        refreshIn={refreshIn}
+      />
     </Card>
   );
 }

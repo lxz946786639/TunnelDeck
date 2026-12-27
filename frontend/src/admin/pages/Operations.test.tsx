@@ -45,9 +45,11 @@ beforeEach(() => {
     virtual_address: "10.9.8.0 255.255.255.0",
     checked_at: new Date().toISOString(),
   });
-  mocks.runDiagnostic.mockReset().mockImplementation((check: string) =>
-    Promise.resolve({ check, status: "ok", details: { database: "ready" } }),
-  );
+  mocks.runDiagnostic
+    .mockReset()
+    .mockImplementation((check: string) =>
+      Promise.resolve({ check, status: "ok", details: { database: "ready" } }),
+    );
 });
 
 describe("Operations navigation", () => {

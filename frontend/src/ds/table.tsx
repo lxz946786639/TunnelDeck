@@ -88,7 +88,7 @@ export function DataTable<T>({
           ) : effState === "error" ? (
             <ErrorState compact onRetry={onRetry} />
           ) : effState === "empty" ? (
-            empty ?? <EmptyState compact title="没有符合条件的记录" desc="调整筛选条件后重试" />
+            (empty ?? <EmptyState compact title="没有符合条件的记录" desc="调整筛选条件后重试" />)
           ) : (
             <ul className="divide-y divide-line">
               {view.map((r) => {

@@ -9,7 +9,6 @@ export default function ChangePasswordPage() {
   const toast = useToast();
   return (
     <AuthFrame
-
       tools={<span />}
 
       title="首次登录，请修改密码"

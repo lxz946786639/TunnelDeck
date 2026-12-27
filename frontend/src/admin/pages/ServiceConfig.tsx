@@ -59,18 +59,107 @@ type ServiceField = {
 };
 
 const serviceFields: ServiceField[] = [
-  { key: "protocol", label: "监听协议", kind: "select", options: ["udp", "tcp"], restart: true, impact: "修改后已签发客户端的 .ovpn 配置将失效，需重新下载", critical: true, requiresReissue: true },
-  { key: "port", label: "监听端口", kind: "number", hint: "容器内部端口固定为 1194；宿主机映射由部署配置管理", readOnly: true },
-  { key: "cipher", label: "加密套件", kind: "select", options: ["AES-256-GCM", "AES-128-GCM"], restart: true, impact: "修改后客户端与服务端加密套件不匹配，握手将失败", critical: true, requiresReissue: true },
-  { key: "topology", label: "拓扑", kind: "select", options: ["subnet"], readOnly: true, impact: "系统固定为 subnet，确保固定 IP、CCD 和客户端配置保持一致" },
-  { key: "server", label: "虚拟地址网段", kind: "text", hint: "格式：网段/掩码，如 10.9.0.0/255.255.255.0 或 10.9.0.0/24；掩码长度 /16-/30", restart: true, impact: "修改后地址池同步迁移，网段外的固定 IP 将被回收，宿主机 NAT 按新网段重建；客户端重连即生效，.ovpn 无需重新下载", critical: true },
-  { key: "keepalive", label: "Keepalive（如 10 60）", kind: "text", hint: "间隔与超时（秒）", restart: true, impact: "仅影响服务端心跳检测，不影响客户端连接" },
-  { key: "persist_key", label: "持久化本地端口", kind: "bool", restart: true, impact: "仅影响服务端进程行为，不影响客户端" },
-  { key: "max_clients", label: "客户端上限", kind: "number", hint: "≥1", restart: true, impact: "限制并发连接数，不影响已有客户端", defaultValue: "253" },
-  { key: "log", label: "日志级别", kind: "select", options: ["level0", "level3", "level5"], restart: true, impact: "应用配置时会自动受控重启 OpenVPN" },
-  { key: "status", label: "状态版本", kind: "select", options: ["1", "3"], restart: true, impact: "应用配置时会自动受控重启 OpenVPN" },
-  { key: "client_to_client", label: "客户端互访", kind: "bool", hint: "client-to-client", restart: true, defaultValue: "true", impact: "开启后客户端之间可直接通过隧道 IP 互访；应用时受控重启生效，客户端 .ovpn 无需重新下载" },
-  { key: "duplicate_cn", label: "重复 CN", kind: "bool", readOnly: true, impact: "系统固定关闭，避免同名证书造成身份混淆" },
+  {
+    key: "protocol",
+    label: "监听协议",
+    kind: "select",
+    options: ["udp", "tcp"],
+    restart: true,
+    impact: "修改后已签发客户端的 .ovpn 配置将失效，需重新下载",
+    critical: true,
+    requiresReissue: true,
+  },
+  {
+    key: "port",
+    label: "监听端口",
+    kind: "number",
+    hint: "容器内部端口固定为 1194；宿主机映射由部署配置管理",
+    readOnly: true,
+  },
+  {
+    key: "cipher",
+    label: "加密套件",
+    kind: "select",
+    options: ["AES-256-GCM", "AES-128-GCM"],
+    restart: true,
+    impact: "修改后客户端与服务端加密套件不匹配，握手将失败",
+    critical: true,
+    requiresReissue: true,
+  },
+  {
+    key: "topology",
+    label: "拓扑",
+    kind: "select",
+    options: ["subnet"],
+    readOnly: true,
+    impact: "系统固定为 subnet，确保固定 IP、CCD 和客户端配置保持一致",
+  },
+  {
+    key: "server",
+    label: "虚拟地址网段",
+    kind: "text",
+    hint: "格式：网段/掩码，如 10.9.0.0/255.255.255.0 或 10.9.0.0/24；掩码长度 /16-/30",
+    restart: true,
+    impact:
+      "修改后地址池同步迁移，网段外的固定 IP 将被回收，宿主机 NAT 按新网段重建；客户端重连即生效，.ovpn 无需重新下载",
+    critical: true,
+  },
+  {
+    key: "keepalive",
+    label: "Keepalive（如 10 60）",
+    kind: "text",
+    hint: "间隔与超时（秒）",
+    restart: true,
+    impact: "仅影响服务端心跳检测，不影响客户端连接",
+  },
+  {
+    key: "persist_key",
+    label: "持久化本地端口",
+    kind: "bool",
+    restart: true,
+    impact: "仅影响服务端进程行为，不影响客户端",
+  },
+  {
+    key: "max_clients",
+    label: "客户端上限",
+    kind: "number",
+    hint: "≥1",
+    restart: true,
+    impact: "限制并发连接数，不影响已有客户端",
+    defaultValue: "253",
+  },
+  {
+    key: "log",
+    label: "日志级别",
+    kind: "select",
+    options: ["level0", "level3", "level5"],
+    restart: true,
+    impact: "应用配置时会自动受控重启 OpenVPN",
+  },
+  {
+    key: "status",
+    label: "状态版本",
+    kind: "select",
+    options: ["1", "3"],
+    restart: true,
+    impact: "应用配置时会自动受控重启 OpenVPN",
+  },
+  {
+    key: "client_to_client",
+    label: "客户端互访",
+    kind: "bool",
+    hint: "client-to-client",
+    restart: true,
+    defaultValue: "true",
+    impact: "开启后客户端之间可直接通过隧道 IP 互访；应用时受控重启生效，客户端 .ovpn 无需重新下载",
+  },
+  {
+    key: "duplicate_cn",
+    label: "重复 CN",
+    kind: "bool",
+    readOnly: true,
+    impact: "系统固定关闭，避免同名证书造成身份混淆",
+  },
 ];
 
 // describeTaskResult renders a human-readable summary of an apply/rollback
@@ -113,7 +202,10 @@ export default function ServiceConfig() {
   const [error, setError] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [preview, setPreview] = useState<{ revision_id: string; values: Record<string, unknown> } | null>(null);
+  const [preview, setPreview] = useState<{
+    revision_id: string;
+    values: Record<string, unknown>;
+  } | null>(null);
   const previewRef = useRef<HTMLDivElement | null>(null);
   const [applyId, setApplyId] = useState("");
   const [confirmApply, setConfirmApply] = useState(false);
@@ -199,7 +291,8 @@ export default function ServiceConfig() {
     }
     return map;
   }, [probe, routes]);
-  const analyzeDiscovered = (cidr: string) => discoveryMap.get(cidr) ?? { exists: false, overlap: false };
+  const analyzeDiscovered = (cidr: string) =>
+    discoveryMap.get(cidr) ?? { exists: false, overlap: false };
   const overlapWarn = (probe?.routes ?? []).some((cidr) => {
     const a = analyzeDiscovered(cidr);
     return a.overlap && !a.exists;
@@ -218,7 +311,7 @@ export default function ServiceConfig() {
     if (!discoverOpen || seededRef.current || !probe) return;
     seededRef.current = true;
     const next = new Set((probe.routes ?? []).filter((cidr) => !analyze(cidr).exists));
-      setSelectedImport(next);
+    setSelectedImport(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [discoverOpen, probe]);
   useEffect(() => {
@@ -367,7 +460,12 @@ export default function ServiceConfig() {
     setError("");
     setPreview(null);
     try {
-      const typed = toTyped({ ...fieldDefaults(), ...currentValues, ...(defaults ?? {}), ...draft });
+      const typed = toTyped({
+        ...fieldDefaults(),
+        ...currentValues,
+        ...(defaults ?? {}),
+        ...draft,
+      });
       const result = await previewServerConfig(typed);
       setPreview({ revision_id: result.revision_id, values: typed });
     } catch (cause) {
@@ -462,7 +560,11 @@ export default function ServiceConfig() {
       await deleteServerRoute(routeDelete.id);
       setRouteDelete(null);
       await loadRoutes();
-      toast({ tone: "ok", title: "路由已删除", desc: "已签发证书不受影响，后续签发不再推送该网段。" });
+      toast({
+        tone: "ok",
+        title: "路由已删除",
+        desc: "已签发证书不受影响，后续签发不再推送该网段。",
+      });
     } catch (cause) {
       setError(requestFailureMessage(cause, "路由删除失败"));
     } finally {
@@ -571,33 +673,38 @@ export default function ServiceConfig() {
           {describeTaskResult(taskLabel, taskOutcome)}
         </Banner>
       )}
-      {taskOutcome &&
-        TERMINAL.includes(taskOutcome.state) &&
-        taskOutcome.state !== "succeeded" && (
-          <Banner tone="bad" title={`${taskLabel}未成功（${taskOutcome.state}）`}>
-            {taskOutcome.error_message || "任务未成功完成，请到任务中心查看详情。"}
-          </Banner>
-        )}
+      {taskOutcome && TERMINAL.includes(taskOutcome.state) && taskOutcome.state !== "succeeded" && (
+        <Banner tone="bad" title={`${taskLabel}未成功（${taskOutcome.state}）`}>
+          {taskOutcome.error_message || "任务未成功完成，请到任务中心查看详情。"}
+        </Banner>
+      )}
       <Card>
         <CardHeader
           title="服务信息"
           desc="OpenVPN 服务实时状态"
           extra={
-            <Button size="sm" icon={<RotateCcw size={14} />} loading={statusBusy} onClick={() => void loadStatus()}>
+            <Button
+              size="sm"
+              icon={<RotateCcw size={14} />}
+              loading={statusBusy}
+              onClick={() => void loadStatus()}
+            >
               刷新
             </Button>
           }
         />
         <div className="px-4 py-4">
-          {statusError && <Banner tone="bad" className="mb-3">{statusError}</Banner>}
+          {statusError && (
+            <Banner tone="bad" className="mb-3">
+              {statusError}
+            </Banner>
+          )}
           {status ? (
             <DescList
               items={[
                 {
                   label: "服务状态",
-                  value: (
-                    status.online ? <OnlineBadge /> : <Tag tone="bad">离线</Tag>
-                  ),
+                  value: status.online ? <OnlineBadge /> : <Tag tone="bad">离线</Tag>,
                 },
                 { label: "服务 PID", value: status.pid != null ? String(status.pid) : "—" },
                 { label: "设备名称", value: status.device ?? "—" },
@@ -642,7 +749,12 @@ export default function ServiceConfig() {
           empty="路由表为空，可手动新增或点击右上角自动发现导入。"
           pageSize={8}
           columns={[
-            { key: "network", title: "网络", sortValue: (r) => r.network, render: (r) => r.network },
+            {
+              key: "network",
+              title: "网络",
+              sortValue: (r) => r.network,
+              render: (r) => r.network,
+            },
             { key: "mask", title: "掩码", render: (r) => r.mask },
             {
               key: "cidr",
@@ -719,8 +831,12 @@ export default function ServiceConfig() {
                 />
               )}
               {(f.impact || f.hint) && (
-                <p className={`mt-1 truncate text-xs ${f.critical ? "text-bad" : "text-ink-3"}`} title={[f.impact, f.hint].filter(Boolean).join("；")}>
-                  {f.critical && "⚠️ "}{[f.impact, f.hint].filter(Boolean).join("；")}
+                <p
+                  className={`mt-1 truncate text-xs ${f.critical ? "text-bad" : "text-ink-3"}`}
+                  title={[f.impact, f.hint].filter(Boolean).join("；")}
+                >
+                  {f.critical && "⚠️ "}
+                  {[f.impact, f.hint].filter(Boolean).join("；")}
                 </p>
               )}
             </Field>
@@ -754,14 +870,17 @@ export default function ServiceConfig() {
                   const field = serviceFields.find((f) => f.key === k);
                   return Boolean(field?.critical && field?.requiresReissue);
                 }) && (
-                  <p className="mt-2 text-sm">
-                    应用后需要重新签发或下载客户端配置才能恢复连接。
-                  </p>
+                  <p className="mt-2 text-sm">应用后需要重新签发或下载客户端配置才能恢复连接。</p>
                 )}
               </Banner>
             )}
             <div className="mt-3 flex gap-2">
-              <Button variant="primary" size="sm" loading={busy} onClick={() => setConfirmApply(true)}>
+              <Button
+                variant="primary"
+                size="sm"
+                loading={busy}
+                onClick={() => setConfirmApply(true)}
+              >
                 确认应用
               </Button>
               <Button size="sm" onClick={() => setPreview(null)}>
@@ -778,9 +897,18 @@ export default function ServiceConfig() {
         saveIcon={<Server size={14} />}
         onSave={() => void doPreview()}
         savedHint="当前为已应用的服务配置。"
-        dirtyHint={changedKeys.length > 0 ? `已修改 ${changedKeys.length} 项：${changedLabels.join("、")}。预检通过后确认应用。` : "当前为已应用的服务配置。"}
+        dirtyHint={
+          changedKeys.length > 0
+            ? `已修改 ${changedKeys.length} 项：${changedLabels.join("、")}。预检通过后确认应用。`
+            : "当前为已应用的服务配置。"
+        }
         extra={
-          <Button size="sm" icon={<Undo2 size={14} />} disabled={changedKeys.length === 0 && restoredDefaults === null} onClick={() => setConfirmRestore(true)}>
+          <Button
+            size="sm"
+            icon={<Undo2 size={14} />}
+            disabled={changedKeys.length === 0 && restoredDefaults === null}
+            onClick={() => setConfirmRestore(true)}
+          >
             恢复默认值
           </Button>
         }
@@ -822,7 +950,9 @@ export default function ServiceConfig() {
               key: "state",
               title: "状态",
               render: (r) => (
-                <Tag tone={r.state === "applied" ? "ok" : r.state === "draft" ? "brand" : "neutral"}>
+                <Tag
+                  tone={r.state === "applied" ? "ok" : r.state === "draft" ? "brand" : "neutral"}
+                >
                   {r.state === "applied" ? "已应用" : r.state === "draft" ? "草稿" : r.state}
                 </Tag>
               ),
@@ -879,7 +1009,9 @@ export default function ServiceConfig() {
             ) : (
               detailLines.map((line, index) => (
                 <div key={index} className="flex gap-3">
-                  <span className="w-8 shrink-0 select-none text-right text-ink-3">{index + 1}</span>
+                  <span className="w-8 shrink-0 select-none text-right text-ink-3">
+                    {index + 1}
+                  </span>
                   <span className="whitespace-pre-wrap break-all">{line}</span>
                 </div>
               ))
@@ -895,7 +1027,12 @@ export default function ServiceConfig() {
         footer={
           <>
             <Button onClick={() => setRouteModal(false)}>取消</Button>
-            <Button variant="primary" loading={routeBusy} disabled={!routeCidr.trim()} onClick={() => void doCreateRoute()}>
+            <Button
+              variant="primary"
+              loading={routeBusy}
+              disabled={!routeCidr.trim()}
+              onClick={() => void doCreateRoute()}
+            >
               添加
             </Button>
           </>
@@ -932,7 +1069,9 @@ export default function ServiceConfig() {
       >
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="text-xs text-ink-2">在宿主机上运行一次性采集容器（自动创建、自动删除）。</div>
+            <div className="text-xs text-ink-2">
+              在宿主机上运行一次性采集容器（自动创建、自动删除）。
+            </div>
             <Button
               size="sm"
               variant="primary"
@@ -956,10 +1095,14 @@ export default function ServiceConfig() {
                   {probe.fresh ? "采集结果新鲜" : "采集结果较旧"}
                 </Tag>
                 {probe.collected_at && <span>采集时间：{fmtDateTime(probe.collected_at)}</span>}
-                <span>路由 {probe.routes.length} 条 · DNS {probe.dns.length} 个</span>
+                <span>
+                  路由 {probe.routes.length} 条 · DNS {probe.dns.length} 个
+                </span>
               </div>
               {overlapWarn && (
-                <Banner tone="warn">部分发现网段与现有路由重叠，导入后新签发证书将同时推送两条路由。</Banner>
+                <Banner tone="warn">
+                  部分发现网段与现有路由重叠，导入后新签发证书将同时推送两条路由。
+                </Banner>
               )}
               <div>
                 <div className="mb-1 text-xs font-medium text-ink-2">发现的路由（CIDR）</div>
@@ -1134,7 +1277,6 @@ function bitsOfMask(mask: string): number {
   return bits;
 }
 
-
 // parseCidr splits a dotted-quad CIDR into a normalized network address and
 // prefix length. Host bits are masked off so 172.16.30.5/24 normalizes to
 // 172.16.30.0/24. Returns null for malformed input.
@@ -1155,7 +1297,10 @@ function parseCidr(cidr: string): { network: string; bits: number } | null {
 
 // overlapsCidr reports whether two CIDRs share any address: one contains the
 // other or their networks intersect under the smaller prefix length.
-function overlapsCidr(a: { network: string; bits: number }, b: { network: string; bits: number }): boolean {
+function overlapsCidr(
+  a: { network: string; bits: number },
+  b: { network: string; bits: number },
+): boolean {
   const pa = parseCidr(`${a.network}/${a.bits}`);
   const pb = parseCidr(`${b.network}/${b.bits}`);
   if (!pa || !pb) return false;
@@ -1165,5 +1310,5 @@ function overlapsCidr(a: { network: string; bits: number }, b: { network: string
     const octets = network.split(".").map((part) => Number(part));
     return ((octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]) >>> 0;
   };
-  return ((toValue(pa.network) & mask) >>> 0) === ((toValue(pb.network) & mask) >>> 0);
+  return (toValue(pa.network) & mask) >>> 0 === (toValue(pb.network) & mask) >>> 0;
 }

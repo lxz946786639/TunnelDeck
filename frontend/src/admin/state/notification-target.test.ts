@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { notificationKind, notificationKindLabels, notificationTarget } from "./notification-target";
+import {
+  notificationKind,
+  notificationKindLabels,
+  notificationTarget,
+} from "./notification-target";
 
 describe("notification target mapping", () => {
   it("maps pending verification notifications to the review page", () => {

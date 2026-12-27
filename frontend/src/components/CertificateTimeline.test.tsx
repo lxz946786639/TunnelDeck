@@ -57,8 +57,20 @@ const base: ApiCertificateTimeline = {
       created_at: "2026-01-01T08:05:00Z",
       updated_at: "2026-01-01T08:10:00Z",
       steps: [
-        { index: 0, name: "生成证书", state: "succeeded", started_at: "2026-01-01T08:05:00Z", finished_at: "2026-01-01T08:06:00Z" },
-        { index: 1, name: "写入配置", state: "succeeded", started_at: "2026-01-01T08:06:00Z", finished_at: "2026-01-01T08:07:00Z" },
+        {
+          index: 0,
+          name: "生成证书",
+          state: "succeeded",
+          started_at: "2026-01-01T08:05:00Z",
+          finished_at: "2026-01-01T08:06:00Z",
+        },
+        {
+          index: 1,
+          name: "写入配置",
+          state: "succeeded",
+          started_at: "2026-01-01T08:06:00Z",
+          finished_at: "2026-01-01T08:07:00Z",
+        },
       ],
     },
   ],

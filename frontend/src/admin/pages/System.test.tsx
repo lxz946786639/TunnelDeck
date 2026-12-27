@@ -53,7 +53,9 @@ describe("System policies", () => {
   beforeEach(() => {
     window.history.replaceState(null, "", window.location.pathname);
     mocks.getSystemSettings.mockReset().mockResolvedValue({ settings: { ...baseSettings } });
-    mocks.saveSystemSettings.mockReset().mockResolvedValue({ ok: true, settings: { ...baseSettings } });
+    mocks.saveSystemSettings
+      .mockReset()
+      .mockResolvedValue({ ok: true, settings: { ...baseSettings } });
   });
 
   it("renders the traffic alert card with backend defaults", async () => {
@@ -80,7 +82,9 @@ describe("System policies", () => {
     const [multiplier] = trafficInputs();
     fireEvent.change(multiplier, { target: { value: "0.5" } });
     fireEvent.click(screen.getByRole("button", { name: /保存/ }));
-    await waitFor(() => expect(screen.getByText("异常流量基线倍数必须在 1–1000 之间")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByText("异常流量基线倍数必须在 1–1000 之间")).toBeInTheDocument(),
+    );
     expect(mocks.saveSystemSettings).not.toHaveBeenCalled();
   });
 
@@ -96,7 +100,9 @@ describe("System policies", () => {
     fireEvent.change(floor, { target: { value: "20" } });
     fireEvent.change(cap, { target: { value: "10" } });
     fireEvent.click(screen.getByRole("button", { name: /保存/ }));
-    await waitFor(() => expect(screen.getByText("异常流量告警上限不能低于下限")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByText("异常流量告警上限不能低于下限")).toBeInTheDocument(),
+    );
     expect(mocks.saveSystemSettings).not.toHaveBeenCalled();
 
     fireEvent.change(cap, { target: { value: "50" } });

@@ -114,7 +114,10 @@ function buildTimeline(data: ApiCertificateTimeline | null): TimelineItem[] {
       at: request.created_at,
       title: kind + "申请提交",
       detail:
-        "证书名 " + request.certificate_name + " · 平台 " + request.platform +
+        "证书名 " +
+        request.certificate_name +
+        " · 平台 " +
+        request.platform +
         (request.reason ? " · 理由 " + request.reason : ""),
       note: request.review_note ? "审批信息：" + request.review_note : undefined,
     });
@@ -124,7 +127,11 @@ function buildTimeline(data: ApiCertificateTimeline | null): TimelineItem[] {
         key: "review-" + request.id,
         at: request.reviewed_at,
         title: request.state === "rejected" ? "申请被拒绝" : "申请通过",
-        tag: <Tag tone={request.state === "rejected" ? "unk" : "ok"}>{request.state === "rejected" ? "已拒绝" : "已通过"}</Tag>,
+        tag: (
+          <Tag tone={request.state === "rejected" ? "unk" : "ok"}>
+            {request.state === "rejected" ? "已拒绝" : "已通过"}
+          </Tag>
+        ),
         note: request.review_note ? "审批信息：" + request.review_note : undefined,
         detail: state === "completed" ? "签发完成" : undefined,
       });
@@ -137,7 +144,9 @@ function buildTimeline(data: ApiCertificateTimeline | null): TimelineItem[] {
       key: "version-" + version.id,
       at: version.issued_at,
       title: purpose ? "证书" + purpose + "完成" : "证书签发完成",
-      detail: (version.common_name ? "CN " + version.common_name : "") + (version.not_after ? " · 到期 " + fmtDateTime(version.not_after) : ""),
+      detail:
+        (version.common_name ? "CN " + version.common_name : "") +
+        (version.not_after ? " · 到期 " + fmtDateTime(version.not_after) : ""),
     });
     if (version.revoked_at) {
       items.push({
@@ -155,7 +164,10 @@ function buildTimeline(data: ApiCertificateTimeline | null): TimelineItem[] {
       at: audit.created_at,
       title: auditActionLabel(audit.action),
       actor: audit.actor || undefined,
-      detail: audit.result && audit.result !== "succeeded" && audit.result !== "accepted" ? "结果：" + audit.result : undefined,
+      detail:
+        audit.result && audit.result !== "succeeded" && audit.result !== "accepted"
+          ? "结果：" + audit.result
+          : undefined,
     });
   }
   for (const op of data.operations) {
@@ -164,7 +176,11 @@ function buildTimeline(data: ApiCertificateTimeline | null): TimelineItem[] {
       key: "op-" + op.id,
       at: op.created_at,
       title: operationLabels[op.type] ?? "证书任务",
-      tag: meta ? <OpStatusTag status={op.state as keyof typeof opStatusMeta} /> : <Tag>{op.state}</Tag>,
+      tag: meta ? (
+        <OpStatusTag status={op.state as keyof typeof opStatusMeta} />
+      ) : (
+        <Tag>{op.state}</Tag>
+      ),
       steps: (op.steps ?? []).map((step) => ({
         name: step.name,
         status: stepStatus(step.state),
@@ -193,7 +209,17 @@ export function CertificateTimeline({
   if (loading) return <LoadingBlock rows={4} />;
   if (error)
     return (
-      <Banner tone="warn" title="时间线读取失败" action={onRetry ? <button className="text-xs text-brand hover:underline" onClick={onRetry}>重试</button> : undefined}>
+      <Banner
+        tone="warn"
+        title="时间线读取失败"
+        action={
+          onRetry ? (
+            <button className="text-xs text-brand hover:underline" onClick={onRetry}>
+              重试
+            </button>
+          ) : undefined
+        }
+      >
         {error}
       </Banner>
     );
@@ -203,7 +229,9 @@ export function CertificateTimeline({
     <ol className="relative">
       {timeline.map((item, i) => (
         <li key={item.key} className="relative flex gap-3 pb-5 last:pb-0">
-          {i < timeline.length - 1 && <span className="absolute left-[7.5px] top-5 bottom-0 w-px bg-line" aria-hidden />}
+          {i < timeline.length - 1 && (
+            <span className="absolute left-[7.5px] top-5 bottom-0 w-px bg-line" aria-hidden />
+          )}
           <span className="relative z-10 mt-1 size-[15px] shrink-0 rounded-full border-2 border-brand bg-surface" />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">

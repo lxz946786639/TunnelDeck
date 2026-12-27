@@ -26,7 +26,11 @@ import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import type { ApiClientPackage } from "../../api/types";
 
 const platforms = ["Windows", "macOS", "Linux", "Android", "iOS", "iOS / Android"];
-const stateLabels: Record<string, string> = { draft: "草稿", published: "已发布", withdrawn: "已撤回" };
+const stateLabels: Record<string, string> = {
+  draft: "草稿",
+  published: "已发布",
+  withdrawn: "已撤回",
+};
 const badge = (c: ApiClientPackage) => (
   <Tag tone={c.state === "published" ? "ok" : c.state === "draft" ? "brand" : "neutral"}>
     {stateLabels[c.state] ?? c.state}
@@ -34,10 +38,7 @@ const badge = (c: ApiClientPackage) => (
 );
 const label = (c: ApiClientPackage) => c.platform + " · " + c.version;
 
-type DialogState =
-  | { mode: "package" }
-  | { mode: "link" }
-  | null;
+type DialogState = { mode: "package" } | { mode: "link" } | null;
 
 export default function Clients() {
   const [rows, setRows] = useState<ApiClientPackage[]>([]);
@@ -105,7 +106,8 @@ export default function Clients() {
   };
 
   const submitPackage = async () => {
-    if (!file || !name.trim() || !version.trim()) return setFormError("请选择安装包并填写名称与版本。");
+    if (!file || !name.trim() || !version.trim())
+      return setFormError("请选择安装包并填写名称与版本。");
     setBusy(true);
     setFormError("");
     try {
@@ -234,7 +236,11 @@ export default function Clients() {
               <Button icon={<Upload size={15} />} onClick={() => setDialog({ mode: "package" })}>
                 上传安装包
               </Button>
-              <Button variant="primary" icon={<Link2 size={15} />} onClick={() => setDialog({ mode: "link" })}>
+              <Button
+                variant="primary"
+                icon={<Link2 size={15} />}
+                onClick={() => setDialog({ mode: "link" })}
+              >
                 添加外链
               </Button>
             </div>
@@ -343,7 +349,11 @@ export default function Clients() {
                   </Button>
                 )}
                 {detail.state === "published" && (
-                  <Button variant="danger-outline" loading={busy} onClick={() => doWithdraw(detail)}>
+                  <Button
+                    variant="danger-outline"
+                    loading={busy}
+                    onClick={() => doWithdraw(detail)}
+                  >
                     撤回
                   </Button>
                 )}
@@ -356,46 +366,73 @@ export default function Clients() {
             {editing && (
               <div className="space-y-4">
                 <Field label="名称" required>
-                  <Input value={editName} onChange={(e) => setEditName(e.target.value)} maxLength={60} />
+                  <Input
+                    value={editName}
+                    onChange={(e) => setEditName(e.target.value)}
+                    maxLength={60}
+                  />
                 </Field>
                 <Field label="版本" required hint="例如 3.9.1.5153">
-                  <Input value={editVersion} onChange={(e) => setEditVersion(e.target.value)} maxLength={32} />
+                  <Input
+                    value={editVersion}
+                    onChange={(e) => setEditVersion(e.target.value)}
+                    maxLength={32}
+                  />
                 </Field>
                 <Field label="说明（可选）">
-                  <Textarea value={editDescription} onChange={(e) => setEditDescription(e.target.value)} rows={2} maxLength={200} />
+                  <Textarea
+                    value={editDescription}
+                    onChange={(e) => setEditDescription(e.target.value)}
+                    rows={2}
+                    maxLength={200}
+                  />
                 </Field>
                 {detail.kind === "link" && (
                   <Field label="HTTPS 外链" required>
-                    <Input value={editUrl} onChange={(e) => setEditUrl(e.target.value)} placeholder="https://…" />
+                    <Input
+                      value={editUrl}
+                      onChange={(e) => setEditUrl(e.target.value)}
+                      placeholder="https://…"
+                    />
                   </Field>
                 )}
               </div>
             )}
             {!editing && (
-            <DescList
-              cols={1}
-              items={[
-                { label: "名称", value: detail.name },
-                { label: "平台", value: detail.platform },
-                { label: "版本", value: detail.version },
-                { label: "类型", value: detail.kind === "link" ? "外部链接" : "安装包" },
-                { label: "状态", value: stateLabels[detail.state] ?? detail.state },
-                { label: "SHA-256", value: detail.sha256 || "—" },
-                { label: "说明", value: detail.description || "—" },
-                { label: "创建时间", value: fmtDateTime(detail.created_at, true) },
-                { label: "发布时间", value: detail.published_at ? fmtDateTime(detail.published_at, true) : "—" },
-                detail.kind === "link" && detail.external_url
-                  ? {
-                      label: "外部链接",
-                      value: (
-                        <a className="break-all text-brand" href={detail.external_url} target="_blank" rel="noreferrer">
-                          {detail.external_url}
-                        </a>
-                      ),
-                    }
-                  : null,
-              ].filter(Boolean) as { label: string; value: React.ReactNode }[]}
-            />
+              <DescList
+                cols={1}
+                items={
+                  [
+                    { label: "名称", value: detail.name },
+                    { label: "平台", value: detail.platform },
+                    { label: "版本", value: detail.version },
+                    { label: "类型", value: detail.kind === "link" ? "外部链接" : "安装包" },
+                    { label: "状态", value: stateLabels[detail.state] ?? detail.state },
+                    { label: "SHA-256", value: detail.sha256 || "—" },
+                    { label: "说明", value: detail.description || "—" },
+                    { label: "创建时间", value: fmtDateTime(detail.created_at, true) },
+                    {
+                      label: "发布时间",
+                      value: detail.published_at ? fmtDateTime(detail.published_at, true) : "—",
+                    },
+                    detail.kind === "link" && detail.external_url
+                      ? {
+                          label: "外部链接",
+                          value: (
+                            <a
+                              className="break-all text-brand"
+                              href={detail.external_url}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {detail.external_url}
+                            </a>
+                          ),
+                        }
+                      : null,
+                  ].filter(Boolean) as { label: string; value: React.ReactNode }[]
+                }
+              />
             )}
           </div>
         </Drawer>
@@ -443,7 +480,12 @@ export default function Clients() {
             <Input type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
           </Field>
           <Field label="说明（可选）">
-            <Textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} maxLength={200} />
+            <Textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              rows={2}
+              maxLength={200}
+            />
           </Field>
         </div>
       </Modal>
@@ -484,13 +526,26 @@ export default function Clients() {
             <Input value={linkName} onChange={(e) => setLinkName(e.target.value)} maxLength={60} />
           </Field>
           <Field label="版本" required>
-            <Input value={linkVersion} onChange={(e) => setLinkVersion(e.target.value)} maxLength={32} />
+            <Input
+              value={linkVersion}
+              onChange={(e) => setLinkVersion(e.target.value)}
+              maxLength={32}
+            />
           </Field>
           <Field label="HTTPS 外链" required>
-            <Input value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} placeholder="https://…" />
+            <Input
+              value={linkUrl}
+              onChange={(e) => setLinkUrl(e.target.value)}
+              placeholder="https://…"
+            />
           </Field>
           <Field label="说明（可选）">
-            <Textarea value={linkDescription} onChange={(e) => setLinkDescription(e.target.value)} rows={2} maxLength={200} />
+            <Textarea
+              value={linkDescription}
+              onChange={(e) => setLinkDescription(e.target.value)}
+              rows={2}
+              maxLength={200}
+            />
           </Field>
         </div>
       </Modal>

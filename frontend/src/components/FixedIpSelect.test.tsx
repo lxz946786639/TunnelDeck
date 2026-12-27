@@ -38,7 +38,9 @@ describe("FixedIpSelect", () => {
     );
     const select = (await screen.findByRole("combobox")) as HTMLSelectElement;
     await waitFor(() => expect(select.disabled).toBe(false));
-    const marked = Array.from(select.querySelectorAll("option")).find((option) => option.value === "10.8.0.9");
+    const marked = Array.from(select.querySelectorAll("option")).find(
+      (option) => option.value === "10.8.0.9",
+    );
     expect(marked?.textContent).toContain("申请值");
     expect(select.value).toBe("10.8.0.9");
   });

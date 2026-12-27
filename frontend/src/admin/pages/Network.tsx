@@ -46,10 +46,21 @@ const blankDefaults = (): ApiNetworkDefaults => ({
 const DEFAULT_NAT_CHAIN = "TunnelDeck";
 const NAT_CHAIN_PATTERN = /^[A-Za-z0-9_-]{1,28}$/;
 const RESERVED_NAT_CHAINS = new Set([
-  "PREROUTING", "INPUT", "FORWARD", "OUTPUT", "POSTROUTING",
-  "DOCKER", "DOCKER-USER", "DOCKER-ISOLATION-STAGE-1", "DOCKER-ISOLATION-STAGE-2",
-  "DOCKER-BRIDGE", "DOCKER-INTERNAL", "DOCKER-FORWARD",
-  "DOCKER-HA-PREROUTING", "DOCKER-HA-INPUT", "DOCKER-HA-OUTPUT",
+  "PREROUTING",
+  "INPUT",
+  "FORWARD",
+  "OUTPUT",
+  "POSTROUTING",
+  "DOCKER",
+  "DOCKER-USER",
+  "DOCKER-ISOLATION-STAGE-1",
+  "DOCKER-ISOLATION-STAGE-2",
+  "DOCKER-BRIDGE",
+  "DOCKER-INTERNAL",
+  "DOCKER-FORWARD",
+  "DOCKER-HA-PREROUTING",
+  "DOCKER-HA-INPUT",
+  "DOCKER-HA-OUTPUT",
 ]);
 
 function natChainError(value: string): string {
@@ -81,10 +92,9 @@ function normalizeDefaults(value: unknown): ApiNetworkDefaults {
     allowed_dns: stringList(raw.allowed_dns),
     nat_enabled: typeof raw.nat_enabled === "boolean" ? raw.nat_enabled : base.nat_enabled,
     nat_chain:
-      typeof raw.nat_chain === "string" && raw.nat_chain.trim()
-        ? raw.nat_chain
-        : base.nat_chain,
-    forward_enabled: typeof raw.forward_enabled === "boolean" ? raw.forward_enabled : base.forward_enabled,
+      typeof raw.nat_chain === "string" && raw.nat_chain.trim() ? raw.nat_chain : base.nat_chain,
+    forward_enabled:
+      typeof raw.forward_enabled === "boolean" ? raw.forward_enabled : base.forward_enabled,
     updated_at: typeof raw.updated_at === "string" ? raw.updated_at : undefined,
   };
 }
@@ -124,11 +134,16 @@ function ApplyStatusView({ state }: { state: ApplyState }) {
   );
 }
 
-
 export default function Network() {
   const { refresh, ops = [] } = useOps();
-  const { refreshDefaults, defaultsError, serverRoutes, serverRoutesLoading, serverRoutesError, refreshServerRoutes } =
-    useConfig();
+  const {
+    refreshDefaults,
+    defaultsError,
+    serverRoutes,
+    serverRoutesLoading,
+    serverRoutesError,
+    refreshServerRoutes,
+  } = useConfig();
   const toast = useToast();
   const [defaults, setDefaults] = useState<ApiNetworkDefaults>(blankDefaults());
   const [savedDefaults, setSavedDefaults] = useState<ApiNetworkDefaults>(blankDefaults());
@@ -198,9 +213,10 @@ export default function Network() {
         // 默认推送网段只保留批准范围内且仍在路由表中的项；full_tunnel 不下发。
         default_routes:
           defaults.mode === "split_tunnel"
-            ? defaults.default_routes.filter((cidr) =>
-                defaults.allowed_routes.includes(cidr) &&
-                serverRoutes.some((route) => route.cidr === cidr),
+            ? defaults.default_routes.filter(
+                (cidr) =>
+                  defaults.allowed_routes.includes(cidr) &&
+                  serverRoutes.some((route) => route.cidr === cidr),
               )
             : [],
       };
@@ -394,11 +410,15 @@ export default function Network() {
           />
           <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
             <div className="flex min-w-0 flex-col gap-4">
-              <Field label="默认路由模式" hint="全流量模式会下发 redirect-gateway，指定网段模式只推送下方业务网段">
+              <Field
+                label="默认路由模式"
+                hint="全流量模式会下发 redirect-gateway，指定网段模式只推送下方业务网段"
+              >
                 <Select
                   value={defaults.mode}
                   onChange={(e) => {
-                    const nextMode = e.target.value === "split_tunnel" ? "split_tunnel" : "full_tunnel";
+                    const nextMode =
+                      e.target.value === "split_tunnel" ? "split_tunnel" : "full_tunnel";
                     setDefaults({
                       ...defaults,
                       mode: nextMode,
@@ -463,41 +483,47 @@ export default function Network() {
                     ) : serverRoutesError ? (
                       <div className="flex flex-wrap items-center gap-2 text-sm text-bad">
                         <span>{serverRoutesError}</span>
-                        <Button size="sm" variant="ghost" onClick={() => void refreshServerRoutes()}>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => void refreshServerRoutes()}
+                        >
                           重试
                         </Button>
                       </div>
-                    ) : (() => {
-                      const candidates = serverRoutes.filter((route) =>
-                        defaults.allowed_routes.includes(route.cidr),
-                      );
-                      if (candidates.length === 0) {
-                        return (
-                          <div className="text-sm text-ink-2">
-                            批准范围为空，请先勾选批准路由范围后再选择默认推送网段。
-                          </div>
+                    ) : (
+                      (() => {
+                        const candidates = serverRoutes.filter((route) =>
+                          defaults.allowed_routes.includes(route.cidr),
                         );
-                      }
-                      return candidates.map((route) => {
-                        const cidr = route.cidr;
-                        const checked = defaults.default_routes.includes(cidr);
-                        return (
-                          <Checkbox
-                            key={route.id}
-                            checked={checked}
-                            onChange={(v) =>
-                              setDefaults({
-                                ...defaults,
-                                default_routes: checked
-                                  ? defaults.default_routes.filter((item) => item !== cidr)
-                                  : [...defaults.default_routes, cidr],
-                              })
-                            }
-                            label={<span className="font-mono text-sm">{cidr}</span>}
-                          />
-                        );
-                      });
-                    })()}
+                        if (candidates.length === 0) {
+                          return (
+                            <div className="text-sm text-ink-2">
+                              批准范围为空，请先勾选批准路由范围后再选择默认推送网段。
+                            </div>
+                          );
+                        }
+                        return candidates.map((route) => {
+                          const cidr = route.cidr;
+                          const checked = defaults.default_routes.includes(cidr);
+                          return (
+                            <Checkbox
+                              key={route.id}
+                              checked={checked}
+                              onChange={(v) =>
+                                setDefaults({
+                                  ...defaults,
+                                  default_routes: checked
+                                    ? defaults.default_routes.filter((item) => item !== cidr)
+                                    : [...defaults.default_routes, cidr],
+                                })
+                              }
+                              label={<span className="font-mono text-sm">{cidr}</span>}
+                            />
+                          );
+                        });
+                      })()
+                    )}
                   </div>
                 </Field>
               )}
@@ -508,7 +534,9 @@ export default function Network() {
                   aria-label="默认 DNS（每行一个）"
                   className="min-h-16 w-full rounded-md border border-line-strong bg-surface px-2.5 py-2 font-mono text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
                   value={defaults.dns_servers.join("\n")}
-                  onChange={(e) => setDefaults({ ...defaults, dns_servers: cidrList(e.target.value) })}
+                  onChange={(e) =>
+                    setDefaults({ ...defaults, dns_servers: cidrList(e.target.value) })
+                  }
                 />
                 <div className="mt-1">
                   <Button
@@ -522,11 +550,16 @@ export default function Network() {
                   {dnsError && <p className="mt-1 text-xs text-bad">{dnsError}</p>}
                 </div>
               </Field>
-              <Field label="批准 DNS 范围（每行一个）" hint="留空表示不限制；配置后严格校验 DNS 是否在此范围内">
+              <Field
+                label="批准 DNS 范围（每行一个）"
+                hint="留空表示不限制；配置后严格校验 DNS 是否在此范围内"
+              >
                 <textarea
                   className="min-h-16 w-full rounded-md border border-line-strong bg-surface px-2.5 py-2 font-mono text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
                   value={defaults.allowed_dns.join("\n")}
-                  onChange={(e) => setDefaults({ ...defaults, allowed_dns: cidrList(e.target.value) })}
+                  onChange={(e) =>
+                    setDefaults({ ...defaults, allowed_dns: cidrList(e.target.value) })
+                  }
                 />
               </Field>
             </div>
@@ -540,13 +573,27 @@ export default function Network() {
             desc="期望配置与实际生效状态的对照"
             extra={
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" icon={<Radar size={14} />} disabled={natBusy} onClick={() => void doProbeNat()}>
+                <Button
+                  size="sm"
+                  icon={<Radar size={14} />}
+                  disabled={natBusy}
+                  onClick={() => void doProbeNat()}
+                >
                   {natBusy ? "检测中…" : "检测实际状态"}
                 </Button>
-                <Button size="sm" icon={<NetworkIcon size={14} />} disabled={natBusy} onClick={() => setNatApplyOpen(true)}>
+                <Button
+                  size="sm"
+                  icon={<NetworkIcon size={14} />}
+                  disabled={natBusy}
+                  onClick={() => setNatApplyOpen(true)}
+                >
                   应用到宿主机
                 </Button>
-                <Button size="sm" icon={<NetworkIcon size={14} />} onClick={() => setApplyOpen(true)}>
+                <Button
+                  size="sm"
+                  icon={<NetworkIcon size={14} />}
+                  onClick={() => setApplyOpen(true)}
+                >
                   应用到证书
                 </Button>
               </div>
@@ -592,10 +639,7 @@ export default function Network() {
                 label="启用内核转发"
               />
             </div>
-            <Field
-              label="NAT 规则链"
-              error={natChainIssue || null}
-            >
+            <Field label="NAT 规则链" error={natChainIssue || null}>
               <Input
                 value={defaults.nat_chain}
                 onChange={(e) => setDefaults({ ...defaults, nat_chain: e.target.value })}
@@ -629,7 +673,12 @@ export default function Network() {
                 },
                 {
                   label: "实际转发",
-                  value: nat && !nat.actual.stale ? (nat.actual.forward_enabled ? "启用" : "未启用") : "未知",
+                  value:
+                    nat && !nat.actual.stale
+                      ? nat.actual.forward_enabled
+                        ? "启用"
+                        : "未启用"
+                      : "未知",
                 },
                 {
                   label: "宿主应用状态",
@@ -646,7 +695,8 @@ export default function Network() {
               ]}
             />
             <Banner tone="neutral" className="mt-4">
-              “应用到宿主机”会按当前默认值配置宿主机 iptables NAT 链（TunnelDeck 链跳转 + 按目的网段 MASQUERADE），并开启内核转发；“应用到证书”仅下发证书 CCD，不改宿主机防火墙。
+              “应用到宿主机”会按当前默认值配置宿主机 iptables NAT 链（TunnelDeck 链跳转 + 按目的网段
+              MASQUERADE），并开启内核转发；“应用到证书”仅下发证书 CCD，不改宿主机防火墙。
             </Banner>
           </div>
         </Card>
@@ -657,7 +707,11 @@ export default function Network() {
             extra={
               nat && (
                 <Tag tone={healthTone === "ok" ? "ok" : healthTone === "bad" ? "bad" : "unk"}>
-                  {healthTone === "ok" ? "NAT 已生效" : healthTone === "bad" ? "NAT 配置异常" : "NAT 状态未知"}
+                  {healthTone === "ok"
+                    ? "NAT 已生效"
+                    : healthTone === "bad"
+                      ? "NAT 配置异常"
+                      : "NAT 状态未知"}
                 </Tag>
               )
             }
@@ -674,14 +728,17 @@ export default function Network() {
                   {
                     label: "使用率",
                     value:
-                      Math.round(pool.usage_ratio * 100) + "%" +
+                      Math.round(pool.usage_ratio * 100) +
+                      "%" +
                       (pool.usage_ratio > 0.85 ? "（偏高，请扩容）" : ""),
                   },
                 ]}
               />
             </div>
           ) : (
-            <div className="px-4 py-4 text-sm text-ink-2">地址池信息不可用（未初始化或读取失败）。</div>
+            <div className="px-4 py-4 text-sm text-ink-2">
+              地址池信息不可用（未初始化或读取失败）。
+            </div>
           )}
         </Card>
       </div>
@@ -701,10 +758,7 @@ export default function Network() {
         spec={{
           title: "应用网络默认值",
           target: "所有已签发证书（空列表 = 全部）",
-          impact: [
-            "为证书重写 CCD 路由/DNS 推送。",
-            "在线证书在下次连接后生效。",
-          ],
+          impact: ["为证书重写 CCD 路由/DNS 推送。", "在线证书在下次连接后生效。"],
           interruption: "任务执行期间证书配置短暂不可用。",
           confirmLabel: "创建应用任务",
         }}

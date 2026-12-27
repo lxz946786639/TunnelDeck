@@ -33,7 +33,13 @@ type MonitorFixture = {
 
 const disabledMonitor: MonitorFixture = {
   settings: { enabled: false, interval_seconds: 60, window_days: 7 },
-  stats: { total_checks: 0, ok_checks: 0, availability_percent: null, last_check: null, recent: [] },
+  stats: {
+    total_checks: 0,
+    ok_checks: 0,
+    availability_percent: null,
+    last_check: null,
+    recent: [],
+  },
 };
 
 type SetupOverrides = {
@@ -98,7 +104,11 @@ describe("ClientEndpoint page", () => {
   it("shows saved endpoint as the effective address", async () => {
     setup({
       endpointResult: {
-        endpoint: { remote_host: "203.0.113.7", remote_port: 1195, updated_at: "2026-12-26T14:00:00Z" },
+        endpoint: {
+          remote_host: "203.0.113.7",
+          remote_port: 1195,
+          updated_at: "2026-12-26T14:00:00Z",
+        },
         configured: true,
         effective: { remote_host: "203.0.113.7", remote_port: 1195, source: "saved" },
       },
@@ -146,7 +156,9 @@ describe("ClientEndpoint page", () => {
 
   it("explains that monitoring is disabled before any data exists", async () => {
     setup();
-    expect(await screen.findByText("可用性监控未启用，开启后这里将显示可用性百分比与探测记录。")).toBeInTheDocument();
+    expect(
+      await screen.findByText("可用性监控未启用，开启后这里将显示可用性百分比与探测记录。"),
+    ).toBeInTheDocument();
   });
 
   it("renders availability stats when monitoring produced checks", async () => {
@@ -196,9 +208,7 @@ describe("ClientEndpoint page", () => {
     await screen.findByText("可用性监控未启用，开启后这里将显示可用性百分比与探测记录。");
     fireEvent.click(screen.getByRole("button", { name: "监控设置" }));
     fireEvent.click(screen.getByRole("checkbox"));
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "保存监控设置" })).toBeEnabled(),
-    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "保存监控设置" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     // 重新打开应回到已保存的设置：开关未勾选、保存按钮禁用。

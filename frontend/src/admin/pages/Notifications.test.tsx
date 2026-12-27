@@ -62,7 +62,16 @@ function renderPage() {
 }
 
 beforeEach(() => {
-  for (const mock of [mocks.list, mocks.refresh, mocks.markRead, mocks.markAllRead, mocks.remove, mocks.clearResolved, mocks.navigate, mocks.openRemoteOp]) {
+  for (const mock of [
+    mocks.list,
+    mocks.refresh,
+    mocks.markRead,
+    mocks.markAllRead,
+    mocks.remove,
+    mocks.clearResolved,
+    mocks.navigate,
+    mocks.openRemoteOp,
+  ]) {
     mock.mockReset();
   }
   mocks.values.unreadCount = 2;
@@ -90,22 +99,28 @@ describe("Notifications layout and interactions", () => {
     expect(screen.queryByRole("tab", { name: "待处理" })).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("通知状态"), { target: { value: "active" } });
-    await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ type: "all", status: "active", limit: 20, offset: 0 }),
-      expect.any(AbortSignal),
-    ));
+    await waitFor(() =>
+      expect(mocks.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: "all", status: "active", limit: 20, offset: 0 }),
+        expect.any(AbortSignal),
+      ),
+    );
 
     fireEvent.click(screen.getByRole("tab", { name: /告警/ }));
-    await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ type: "alert", status: "active", limit: 20, offset: 0 }),
-      expect.any(AbortSignal),
-    ));
+    await waitFor(() =>
+      expect(mocks.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: "alert", status: "active", limit: 20, offset: 0 }),
+        expect.any(AbortSignal),
+      ),
+    );
 
     fireEvent.change(screen.getByLabelText("每页显示条数"), { target: { value: "50" } });
-    await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ type: "alert", status: "active", limit: 50, offset: 0 }),
-      expect.any(AbortSignal),
-    ));
+    await waitFor(() =>
+      expect(mocks.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: "alert", status: "active", limit: 50, offset: 0 }),
+        expect.any(AbortSignal),
+      ),
+    );
   });
 
   it("opens rows, marks read, opens task drawer and confirms deletes", async () => {
@@ -158,20 +173,26 @@ describe("Notifications layout and interactions", () => {
     await screen.findByText("签发申请 · alice");
 
     fireEvent.click(screen.getByRole("button", { name: "2" }));
-    await waitFor(() => expect(mocks.list).toHaveBeenCalledWith(
-      expect.objectContaining({ offset: 20 }),
-      expect.any(AbortSignal),
-    ));
-    await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ offset: 0, limit: 20 }),
-      expect.any(AbortSignal),
-    ));
+    await waitFor(() =>
+      expect(mocks.list).toHaveBeenCalledWith(
+        expect.objectContaining({ offset: 20 }),
+        expect.any(AbortSignal),
+      ),
+    );
+    await waitFor(() =>
+      expect(mocks.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ offset: 0, limit: 20 }),
+        expect.any(AbortSignal),
+      ),
+    );
 
     fireEvent.change(screen.getByLabelText("每页显示条数"), { target: { value: "50" } });
-    await waitFor(() => expect(mocks.list).toHaveBeenLastCalledWith(
-      expect.objectContaining({ offset: 0, limit: 50 }),
-      expect.any(AbortSignal),
-    ));
+    await waitFor(() =>
+      expect(mocks.list).toHaveBeenLastCalledWith(
+        expect.objectContaining({ offset: 0, limit: 50 }),
+        expect.any(AbortSignal),
+      ),
+    );
   });
 
   it("renders the empty and error states inside the list card", async () => {

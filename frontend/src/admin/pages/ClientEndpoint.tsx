@@ -165,7 +165,11 @@ export default function ClientEndpointPage() {
       const result = await testClientEndpoint();
       setTestResult({ ok: result.ok, latency_ms: result.latency_ms, error: result.error });
     } catch (cause) {
-      setTestResult({ ok: false, latency_ms: 0, error: requestFailureMessage(cause, "连通性测试失败") });
+      setTestResult({
+        ok: false,
+        latency_ms: 0,
+        error: requestFailureMessage(cause, "连通性测试失败"),
+      });
     } finally {
       setTesting(false);
     }
@@ -179,7 +183,9 @@ export default function ClientEndpointPage() {
       toast({
         tone: "ok",
         title: "可用性监控设置已保存",
-        desc: monitorEnabled ? "监控将在下一个探测周期开始记录。" : "监控已停止，历史记录保留在统计窗口内。",
+        desc: monitorEnabled
+          ? "监控将在下一个探测周期开始记录。"
+          : "监控已停止，历史记录保留在统计窗口内。",
       });
       await loadMonitor();
       setMonitorModalOpen(false);
@@ -299,15 +305,13 @@ export default function ClientEndpointPage() {
         ) : endpoint ? (
           <div className="border-t border-line px-4 py-3 text-sm text-ink-2">
             当前生效：
-            {displayHost(endpoint.remote_host)}
-            :{endpoint.remote_port}
+            {displayHost(endpoint.remote_host)}:{endpoint.remote_port}
             {endpoint.updated_at ? `（更新于 ${fmtDateTime(endpoint.updated_at)}）` : ""}
           </div>
         ) : autoDefault ? (
           <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-3 text-sm text-ink-2">
             当前生效：
-            {displayHost(autoDefault.remote_host)}
-            :{autoDefault.remote_port}
+            {displayHost(autoDefault.remote_host)}:{autoDefault.remote_port}
             <Tag tone="warn" noIcon>
               默认值，未保存
             </Tag>
@@ -379,9 +383,7 @@ export default function ClientEndpointPage() {
         footer={
           <>
             <span className="mr-auto self-center text-xs text-ink-2">
-              {monitorChanged
-                ? "有未保存的更改，保存后在下一个探测周期生效。"
-                : monitorSavedHint}
+              {monitorChanged ? "有未保存的更改，保存后在下一个探测周期生效。" : monitorSavedHint}
             </span>
             <Button disabled={!monitorChanged || monitorSaving} onClick={resetMonitorDraft}>
               重置

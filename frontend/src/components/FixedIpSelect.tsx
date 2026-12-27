@@ -53,7 +53,9 @@ export default function FixedIpSelect({
     return (
       <div className="flex items-center gap-2">
         <span className="text-sm text-bad">{error || "地址池信息不可用"}</span>
-        <Button variant="secondary" onClick={() => void load()}>重试</Button>
+        <Button variant="secondary" onClick={() => void load()}>
+          重试
+        </Button>
       </div>
     );
   }
@@ -69,10 +71,14 @@ export default function FixedIpSelect({
     <Select value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">动态分配（自动分配可用 IP）</option>
       {options.map((ip) => (
-        <option key={ip} value={ip}>{ip}</option>
+        <option key={ip} value={ip}>
+          {ip}
+        </option>
       ))}
       {extras.map((extra) => (
-        <option key={extra.ip} value={extra.ip}>{extra.ip}（{extra.label}）</option>
+        <option key={extra.ip} value={extra.ip}>
+          {extra.ip}（{extra.label}）
+        </option>
       ))}
     </Select>
   );

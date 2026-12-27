@@ -47,7 +47,9 @@ export function sessionRow(
 }
 
 export const identity = (c: VpnRow) =>
-  [c.id, c.client, c.epoch, c.startedAt, c.cn, c.certificateId, c.userId, c.sourceAddr, c.vpn].join("|");
+  [c.id, c.client, c.epoch, c.startedAt, c.cn, c.certificateId, c.userId, c.sourceAddr, c.vpn].join(
+    "|",
+  );
 
 // 会话结束原因码 → 中文描述。数据库与 API 保留稳定的机器标识符，
 // 仅展示层中文化；未收录的原因码原样返回，保证前向兼容。
@@ -72,11 +74,7 @@ export function scope(data: VpnRow[], row: VpnRow) {
 
 export const matches = (rows: VpnRow[], targets: VpnRow[]) =>
   targets.length > 0 &&
-  scope(rows, targets[0])
-    .map(identity)
-    .sort()
-    .join(",") ===
-    targets.map(identity).sort().join(",");
+  scope(rows, targets[0]).map(identity).sort().join(",") === targets.map(identity).sort().join(",");
 
 export function endRows(rows: VpnRow[], ids: string[], at: string, reason: string) {
   return rows.map((c) => (!c.endedAt && ids.includes(c.id) ? { ...c, endedAt: at, reason } : c));

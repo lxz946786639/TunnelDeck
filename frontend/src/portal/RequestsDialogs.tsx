@@ -15,7 +15,10 @@ import { usePortal, type PortalRequest } from "./store";
 import { useSystemSettings } from "../state/systemSettings";
 
 /** 申请展示状态：服务端推导（与凭据揭示解耦），此处只做中文映射。 */
-const displayMeta: Record<string, { label: string; tone: "brand" | "warn" | "ok" | "bad" | "neutral"; spinning?: boolean }> = {
+const displayMeta: Record<
+  string,
+  { label: string; tone: "brand" | "warn" | "ok" | "bad" | "neutral"; spinning?: boolean }
+> = {
   pending: { label: "待审核", tone: "brand" },
   approved: { label: "已批准", tone: "neutral" },
   issuing: { label: "签发中", tone: "brand", spinning: true },
@@ -115,7 +118,10 @@ function buildTimeline(audits: ApiAuditEvent[], operations: ApiOperation[]): Tim
       at: audit.created_at,
       title: auditActionLabel(audit.action),
       actor: audit.actor || undefined,
-      detail: audit.result && audit.result !== "succeeded" && audit.result !== "accepted" ? "结果：" + audit.result : undefined,
+      detail:
+        audit.result && audit.result !== "succeeded" && audit.result !== "accepted"
+          ? "结果：" + audit.result
+          : undefined,
     });
   }
   for (const op of operations) {
@@ -123,8 +129,17 @@ function buildTimeline(audits: ApiAuditEvent[], operations: ApiOperation[]): Tim
     items.push({
       key: "op-" + op.id,
       at: op.created_at,
-      title: op.type === "certificate_issue" ? "证书签发任务" : op.type === "certificate_migrate_temp" ? "临时证书命名迁移" : "签发任务",
-      tag: meta ? <OpStatusTag status={op.state as keyof typeof opStatusMeta} /> : <Tag>{op.state}</Tag>,
+      title:
+        op.type === "certificate_issue"
+          ? "证书签发任务"
+          : op.type === "certificate_migrate_temp"
+            ? "临时证书命名迁移"
+            : "签发任务",
+      tag: meta ? (
+        <OpStatusTag status={op.state as keyof typeof opStatusMeta} />
+      ) : (
+        <Tag>{op.state}</Tag>
+      ),
       steps: (op.steps ?? []).map((step) => ({
         name: step.name,
         status: stepStatus(step.state),
@@ -141,7 +156,9 @@ function buildTimeline(audits: ApiAuditEvent[], operations: ApiOperation[]): Tim
 function RequestTimeline({ request }: { request: PortalRequest }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [data, setData] = useState<{ audits: ApiAuditEvent[]; operations: ApiOperation[] } | null>(null);
+  const [data, setData] = useState<{ audits: ApiAuditEvent[]; operations: ApiOperation[] } | null>(
+    null,
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -177,7 +194,9 @@ function RequestTimeline({ request }: { request: PortalRequest }) {
     <ol className="relative">
       {timeline.map((item, i) => (
         <li key={item.key} className="relative flex gap-3 pb-5 last:pb-0">
-          {i < timeline.length - 1 && <span className="absolute left-[7.5px] top-5 bottom-0 w-px bg-line" aria-hidden />}
+          {i < timeline.length - 1 && (
+            <span className="absolute left-[7.5px] top-5 bottom-0 w-px bg-line" aria-hidden />
+          )}
           <span className="relative z-10 mt-1 size-[15px] shrink-0 rounded-full border-2 border-brand bg-surface" />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -212,12 +231,37 @@ function RequestDetail({ request }: { request: PortalRequest }) {
             { label: "类型", value: requestKindLabel(request.kind) },
             { label: "平台", value: request.platform },
             { label: "申请理由", value: request.reason || "—" },
-            { label: "有效期", value: request.kind === "quick_temp" ? `${settings.temp_cert_validity_hours ?? 24} 小时` : request.validityDays + " 天" },
+            {
+              label: "有效期",
+              value:
+                request.kind === "quick_temp"
+                  ? `${settings.temp_cert_validity_hours ?? 24} 小时`
+                  : request.validityDays + " 天",
+            },
             { label: "固定 IP", value: request.fixedIp || "动态分配" },
-            { label: "申请网段", value: request.requestedRoutes?.length ? request.requestedRoutes.join("、") : "—" },
-            { label: "密码方式", value: request.kind === "quick_temp" ? "系统自动生成（不可修改）" : request.vpnCredentialMode === "manual" ? "手动设置" : "自动生成" },
+            {
+              label: "申请网段",
+              value: request.requestedRoutes?.length ? request.requestedRoutes.join("、") : "—",
+            },
+            {
+              label: "密码方式",
+              value:
+                request.kind === "quick_temp"
+                  ? "系统自动生成（不可修改）"
+                  : request.vpnCredentialMode === "manual"
+                    ? "手动设置"
+                    : "自动生成",
+            },
             { label: "提交时间", value: fmtDateTime(request.createdAt) },
-            { label: "审核时间", value: request.status === "pending" ? "待审核" : request.reviewedAt ? fmtDateTime(request.reviewedAt) : "—" },
+            {
+              label: "审核时间",
+              value:
+                request.status === "pending"
+                  ? "待审核"
+                  : request.reviewedAt
+                    ? fmtDateTime(request.reviewedAt)
+                    : "—",
+            },
             {
               label: "当前状态",
               value: (
@@ -252,7 +296,9 @@ export function MyRequestsDialog({
 }) {
   const { requests, stale, error, refresh } = usePortal();
   const settings = useSystemSettings();
-  const scoped = certificateId ? requests.filter((r) => r.certificateId === certificateId) : requests;
+  const scoped = certificateId
+    ? requests.filter((r) => r.certificateId === certificateId)
+    : requests;
   const [openId, setOpenId] = useState<string | null>(null);
   // 证书详情入口且恰有一条相关申请时，跳过列表直接显示处理记录。
   const [autoId, setAutoId] = useState<string | null>(null);
@@ -294,12 +340,19 @@ export function MyRequestsDialog({
             compact
             icon={<ClipboardList className="size-5" />}
             title="暂无申请"
-            desc={certificateId ? "该证书暂无相关申请记录。" : "申请新增证书、重签或续期证书，提交后可在这里跟踪处理进度。"}
+            desc={
+              certificateId
+                ? "该证书暂无相关申请记录。"
+                : "申请新增证书、重签或续期证书，提交后可在这里跟踪处理进度。"
+            }
           />
         ) : (
           <ul className="space-y-3">
             {scoped.map((r) => {
-              const meta = displayMeta[r.displayState] ?? { label: r.displayState, tone: "neutral" as const };
+              const meta = displayMeta[r.displayState] ?? {
+                label: r.displayState,
+                tone: "neutral" as const,
+              };
               return (
                 <li key={r.id}>
                   <Card className="p-4">
@@ -312,8 +365,16 @@ export function MyRequestsDialog({
                           {r.platform} · 提交于 {fmtDateTime(r.createdAt)}
                         </p>
                         <p className="mt-1 text-xs text-ink-2">
-                          有效期 {r.kind === "quick_temp" ? `${settings.temp_cert_validity_hours ?? 24} 小时` : `${r.validityDays} 天`} · 固定 IP {r.fixedIp || "动态"} · 密码
-                          {r.kind === "quick_temp" ? "系统自动生成" : r.vpnCredentialMode === "manual" ? "手动设置" : "自动生成"}
+                          有效期{" "}
+                          {r.kind === "quick_temp"
+                            ? `${settings.temp_cert_validity_hours ?? 24} 小时`
+                            : `${r.validityDays} 天`}{" "}
+                          · 固定 IP {r.fixedIp || "动态"} · 密码
+                          {r.kind === "quick_temp"
+                            ? "系统自动生成"
+                            : r.vpnCredentialMode === "manual"
+                              ? "手动设置"
+                              : "自动生成"}
                         </p>
                         <p className="mt-1 text-xs text-ink-2">{requestDisplayHint(r)}</p>
                         {r.displayState !== "pending" && (
@@ -323,10 +384,21 @@ export function MyRequestsDialog({
                         )}
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-2">
-                        <Tag tone={meta.tone} icon={meta.spinning ? <LoaderCircle className="size-3.5 animate-spin" /> : undefined}>
+                        <Tag
+                          tone={meta.tone}
+                          icon={
+                            meta.spinning ? (
+                              <LoaderCircle className="size-3.5 animate-spin" />
+                            ) : undefined
+                          }
+                        >
                           {meta.label}
                         </Tag>
-                        <Button size="sm" icon={<FileText className="size-3.5" />} onClick={() => setOpenId(r.id)}>
+                        <Button
+                          size="sm"
+                          icon={<FileText className="size-3.5" />}
+                          onClick={() => setOpenId(r.id)}
+                        >
                           查看处理记录
                         </Button>
                       </div>

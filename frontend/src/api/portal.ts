@@ -47,7 +47,9 @@ export const submitVerification = (realName: string) =>
 export const myTraffic = (window = "day", signal?: AbortSignal) =>
   apiFetch<{ summary: ApiTrafficSummary }>("/me/traffic?window=" + window, { signal });
 export const myCertificateRequests = (signal?: AbortSignal) =>
-  apiFetch<{ items: ApiCertificateRequest[]; next_cursor?: string }>("/me/certificate-requests", { signal });
+  apiFetch<{ items: ApiCertificateRequest[]; next_cursor?: string }>("/me/certificate-requests", {
+    signal,
+  });
 
 // 申请详情 + 处理记录：安全字段子集、审计轨迹与签发任务时间线。
 export type ApiCertificateRequestDetail = {
@@ -80,13 +82,19 @@ export const submitCertificateRequest = (input: SubmitCertificateRequestInput) =
     body: JSON.stringify(input),
   });
 export const quickCertificateRequest = () =>
-  apiFetch<{ request_id: string; certificate_id: string; operation_id: string }>("/me/quick-certificate-requests", {
-    method: "POST",
-  });
+  apiFetch<{ request_id: string; certificate_id: string; operation_id: string }>(
+    "/me/quick-certificate-requests",
+    {
+      method: "POST",
+    },
+  );
 export const renewMyCertificateAsset = (certificateId: string) =>
-  apiFetch<{ operation_id: string; replayed?: boolean }>(`/me/certificates/${certificateId}/renew`, {
-    method: "POST",
-  });
+  apiFetch<{ operation_id: string; replayed?: boolean }>(
+    `/me/certificates/${certificateId}/renew`,
+    {
+      method: "POST",
+    },
+  );
 /** 查看当前用户名下证书的任务进度（用于续期后自动刷新状态）。 */
 export const myCertificateOperation = (operationId: string, signal?: AbortSignal) =>
   apiFetch<{ operation: ApiOperation }>("/operations/" + operationId, { signal });
@@ -115,14 +123,20 @@ export const myCertificateAssetCertificates = (certificateId: string) =>
   apiFetch<{ items: ApiCertificateAssetCertificate[]; next_cursor?: string }>(
     "/me/certificates/" + certificateId + "/certificates",
   );
-export const renameMyCertificateAsset = (certificateId: string, name: string, deviceDescription: string) =>
+export const renameMyCertificateAsset = (
+  certificateId: string,
+  name: string,
+  deviceDescription: string,
+) =>
   apiFetch<{ ok: boolean }>(`/me/certificates/${certificateId}/rename`, {
     method: "POST",
     body: JSON.stringify({ name, device_description: deviceDescription }),
   });
 
 export const deleteMyCertificateAsset = (certificateId: string) =>
-  apiFetch<{ operation_id: string }>(`/me/certificates/${certificateId}/delete`, { method: "POST" });
+  apiFetch<{ operation_id: string }>(`/me/certificates/${certificateId}/delete`, {
+    method: "POST",
+  });
 
 export const myCertificateVpnCredential = (certificateId: string) =>
   apiFetch<{ credential: ApiVpnCredential }>(`/me/certificates/${certificateId}/vpn-credential`);

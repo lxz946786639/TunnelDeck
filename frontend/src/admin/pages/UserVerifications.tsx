@@ -82,7 +82,11 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
     if (!silent) setLoading(true);
     setError("");
     listVerificationRequests(
-      { state: linkedRequest && handledLinkedRequest.current !== linkedRequest ? "" : status, username: debouncedUsername, real_name: debouncedRealName },
+      {
+        state: linkedRequest && handledLinkedRequest.current !== linkedRequest ? "" : status,
+        username: debouncedUsername,
+        real_name: debouncedRealName,
+      },
       controller.signal,
     )
       .then((result) => {
@@ -133,7 +137,8 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
   const noteLength = Array.from(normalizedNote).length;
   const noteTooLong = noteLength > MAX_REVIEW_NOTE_LENGTH;
   const rejectNoteMissing = decision === "reject" && normalizedNote === "";
-  const canSubmitReview = !!reviewTarget && decision !== "" && !noteTooLong && !rejectNoteMissing && !busy;
+  const canSubmitReview =
+    !!reviewTarget && decision !== "" && !noteTooLong && !rejectNoteMissing && !busy;
 
   const perform = async () => {
     if (!reviewTarget || busy) return;
@@ -168,18 +173,38 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
 
   const displayItems = useMemo(() => {
     if (!linkedRequest) return items;
-    return [...items].sort((a, b) => Number(b.id === linkedRequest) - Number(a.id === linkedRequest));
+    return [...items].sort(
+      (a, b) => Number(b.id === linkedRequest) - Number(a.id === linkedRequest),
+    );
   }, [items, linkedRequest]);
 
   return (
     <>
       <Card>
-        {error && <div className="p-4 pb-0"><Banner tone="bad">{error}</Banner></div>}
-        {linkedMissing && <div className="p-4 pb-0"><Banner tone="warn">对应认证申请记录不存在或已被清理，仅保留通知历史。</Banner></div>}
+        {error && (
+          <div className="p-4 pb-0">
+            <Banner tone="bad">{error}</Banner>
+          </div>
+        )}
+        {linkedMissing && (
+          <div className="p-4 pb-0">
+            <Banner tone="warn">对应认证申请记录不存在或已被清理，仅保留通知历史。</Banner>
+          </div>
+        )}
         <div className="p-4">
           <FilterBar>
-            <SearchInput className="w-44" placeholder="用户名" value={username} onChange={setUsername} />
-            <SearchInput className="w-44" placeholder="真实姓名" value={realName} onChange={setRealName} />
+            <SearchInput
+              className="w-44"
+              placeholder="用户名"
+              value={username}
+              onChange={setUsername}
+            />
+            <SearchInput
+              className="w-44"
+              placeholder="真实姓名"
+              value={realName}
+              onChange={setRealName}
+            />
             <label className="flex items-center gap-2 text-sm text-ink-2">
               申请状态
               <select
@@ -208,7 +233,7 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
           <DataTable
             rows={displayItems}
             rowKey={(row) => row.id}
-            rowClassName={(row) => row.id === linkedRequest ? "bg-brand-soft/40" : undefined}
+            rowClassName={(row) => (row.id === linkedRequest ? "bg-brand-soft/40" : undefined)}
             state={loading ? "loading" : "ready"}
             pageSize={10}
             empty={<EmptyState title="暂无认证申请" desc="用户提交实名认证申请后会显示在这里" />}
@@ -230,7 +255,11 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
                 title: "状态",
                 render: (row) => {
                   const meta = statusMeta[row.state] ?? { label: row.state, tone: "warn" as const };
-                  return <Tag tone={meta.tone} noIcon>{meta.label}</Tag>;
+                  return (
+                    <Tag tone={meta.tone} noIcon>
+                      {meta.label}
+                    </Tag>
+                  );
                 },
               },
               {
@@ -245,14 +274,27 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
                     "—"
                   ),
               },
-              { key: "created_at", title: "提交时间", render: (row) => fmtDateTime(row.created_at) },
-              { key: "reviewed_at", title: "审批时间", render: (row) => (row.reviewed_at ? fmtDateTime(row.reviewed_at) : "—") },
+              {
+                key: "created_at",
+                title: "提交时间",
+                render: (row) => fmtDateTime(row.created_at),
+              },
+              {
+                key: "reviewed_at",
+                title: "审批时间",
+                render: (row) => (row.reviewed_at ? fmtDateTime(row.reviewed_at) : "—"),
+              },
               {
                 key: "actions",
                 title: "操作",
                 render: (row) =>
                   row.state === "pending" ? (
-                    <Button size="sm" variant="primary" icon={<ClipboardCheck size={13} />} onClick={() => openReview(row)}>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      icon={<ClipboardCheck size={13} />}
+                      onClick={() => openReview(row)}
+                    >
                       审批
                     </Button>
                   ) : (
@@ -271,14 +313,20 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
         onClose={closeReview}
         footer={
           <>
-            <Button disabled={busy} onClick={closeReview}>取消</Button>
+            <Button disabled={busy} onClick={closeReview}>
+              取消
+            </Button>
             <Button
               variant={decision === "reject" ? "danger-outline" : "primary"}
               loading={busy}
               disabled={!canSubmitReview}
               onClick={() => void perform()}
             >
-              {decision === "approve" ? "确认通过" : decision === "reject" ? "确认拒绝" : "请选择审批决定"}
+              {decision === "approve"
+                ? "确认通过"
+                : decision === "reject"
+                  ? "确认拒绝"
+                  : "请选择审批决定"}
             </Button>
           </>
         }
@@ -292,9 +340,22 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
                 { label: "显示姓名", value: reviewTarget.display_name || "—" },
                 { label: "账号来源", value: accountSourceLabel(reviewTarget.source || "manual") },
                 { label: "角色", value: reviewTarget.role === "admin" ? "管理员" : "普通用户" },
-                { label: "账号类型", value: reviewTarget.account_type === "temp" ? "临时账号" : "长期账号" },
-                { label: "账号状态", value: accountStateLabels[reviewTarget.account_state] ?? (reviewTarget.account_state || "—") },
-                { label: "账号有效期", value: reviewTarget.valid_until ? fmtDateTime(reviewTarget.valid_until, true) : "长期有效" },
+                {
+                  label: "账号类型",
+                  value: reviewTarget.account_type === "temp" ? "临时账号" : "长期账号",
+                },
+                {
+                  label: "账号状态",
+                  value:
+                    accountStateLabels[reviewTarget.account_state] ??
+                    (reviewTarget.account_state || "—"),
+                },
+                {
+                  label: "账号有效期",
+                  value: reviewTarget.valid_until
+                    ? fmtDateTime(reviewTarget.valid_until, true)
+                    : "长期有效",
+                },
                 { label: "提交时间", value: fmtDateTime(reviewTarget.created_at, true) },
                 { label: "申请真实姓名", value: reviewTarget.real_name || "—" },
               ]}
@@ -338,10 +399,14 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
               </div>
             </Field>
             {decision === "approve" && (
-              <Banner tone="info">通过后账号将转为已认证的长期用户，清除有效期限制并取消账号到期告警。</Banner>
+              <Banner tone="info">
+                通过后账号将转为已认证的长期用户，清除有效期限制并取消账号到期告警。
+              </Banner>
             )}
             {decision === "reject" && (
-              <Banner tone="warn">拒绝后账号仍为未认证的临时用户，审批意见将在门户申请端展示，用户可修改后重新申请。</Banner>
+              <Banner tone="warn">
+                拒绝后账号仍为未认证的临时用户，审批意见将在门户申请端展示，用户可修改后重新申请。
+              </Banner>
             )}
             <Field
               label="审批意见"
@@ -351,20 +416,32 @@ export default function UserVerifications({ refreshKey = 0, onChanged }: UserVer
                   ? "拒绝时必须填写，最多 500 个字符，将展示在门户申请端"
                   : "可选，最多 500 个字符；填写后会在门户申请端展示"
               }
-              error={rejectNoteMissing ? "拒绝认证申请时必须填写审批意见" : noteTooLong ? "审批意见不能超过 500 个字符" : null}
+              error={
+                rejectNoteMissing
+                  ? "拒绝认证申请时必须填写审批意见"
+                  : noteTooLong
+                    ? "审批意见不能超过 500 个字符"
+                    : null
+              }
             >
               <Textarea
                 value={reviewNote}
                 maxLength={MAX_REVIEW_NOTE_LENGTH}
                 rows={4}
                 disabled={busy}
-                placeholder={decision === "reject" ? "请说明拒绝原因，例如：真实姓名与证件信息不一致" : "可填写审批备注，例如：身份信息核对一致"}
+                placeholder={
+                  decision === "reject"
+                    ? "请说明拒绝原因，例如：真实姓名与证件信息不一致"
+                    : "可填写审批备注，例如：身份信息核对一致"
+                }
                 onChange={(event) => {
                   setReviewNote(event.target.value);
                   setReviewError("");
                 }}
               />
-              <p className="mt-1 text-right text-[11px] text-ink-3">{noteLength}/{MAX_REVIEW_NOTE_LENGTH}</p>
+              <p className="mt-1 text-right text-[11px] text-ink-3">
+                {noteLength}/{MAX_REVIEW_NOTE_LENGTH}
+              </p>
             </Field>
             {reviewError && <Banner tone="bad">{reviewError}</Banner>}
           </div>

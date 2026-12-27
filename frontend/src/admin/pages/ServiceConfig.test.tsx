@@ -129,7 +129,9 @@ function setup(
     ok: true,
     id: "33333333-3333-3333-3333-333333333333",
   });
-  mocks.previewServerConfig.mockResolvedValue({ revision_id: "33333333-3333-3333-3333-333333333333" });
+  mocks.previewServerConfig.mockResolvedValue({
+    revision_id: "33333333-3333-3333-3333-333333333333",
+  });
   mocks.applyServerConfig.mockResolvedValue({ operation_id: "op-1" });
   mocks.rollbackServerConfig.mockResolvedValue({ operation_id: "op-2" });
   mocks.getServerConfigDefaults.mockResolvedValue({ values: {} });
@@ -206,7 +208,9 @@ describe("ServiceConfig page", () => {
   it("uses field labels in the changed summary instead of raw keys", async () => {
     setup();
     expect(await screen.findByText("服务参数")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("虚拟地址网段"), { target: { value: "10.9.0.0/255.255.255.0" } });
+    fireEvent.change(screen.getByLabelText("虚拟地址网段"), {
+      target: { value: "10.9.0.0/255.255.255.0" },
+    });
     // 卡片内的修改摘要使用中文标签，不出现内部 key "server"。
     expect(screen.getByText("已修改 1 项：虚拟地址网段")).toBeInTheDocument();
     expect(screen.queryByText(/已修改 1 项：server/)).not.toBeInTheDocument();
@@ -215,7 +219,9 @@ describe("ServiceConfig page", () => {
   it("warns about a subnet change without the reissue notice", async () => {
     setup();
     expect(await screen.findByText("服务参数")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("虚拟地址网段"), { target: { value: "10.9.0.0/255.255.255.0" } });
+    fireEvent.change(screen.getByLabelText("虚拟地址网段"), {
+      target: { value: "10.9.0.0/255.255.255.0" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "预检并生成版本" }));
     expect(await screen.findByText("包含影响客户端连接的关键参数")).toBeInTheDocument();
     // 网段变更的 .ovpn 不需要重发：逐字段影响说明在，"重新签发"结语不在。
@@ -280,7 +286,9 @@ describe("ServiceConfig page", () => {
     fireEvent.click(within(confirmDialog).getByRole("checkbox"));
     fireEvent.click(within(confirmDialog).getByRole("button", { name: "删除" }));
     await waitFor(() =>
-      expect(mocks.deleteServerConfigRevision).toHaveBeenCalledWith("33333333-3333-3333-3333-333333333333"),
+      expect(mocks.deleteServerConfigRevision).toHaveBeenCalledWith(
+        "33333333-3333-3333-3333-333333333333",
+      ),
     );
     // 删除成功后列表应重新加载。
     await waitFor(() => expect(mocks.listServerConfigRevisions).toHaveBeenCalledTimes(2));
@@ -300,7 +308,9 @@ describe("ServiceConfig page", () => {
     fireEvent.click(within(confirmDialog).getByRole("checkbox"));
     fireEvent.click(within(confirmDialog).getByRole("button", { name: "删除" }));
     await waitFor(() =>
-      expect(mocks.deleteServerConfigRevision).toHaveBeenCalledWith("33333333-3333-3333-3333-333333333333"),
+      expect(mocks.deleteServerConfigRevision).toHaveBeenCalledWith(
+        "33333333-3333-3333-3333-333333333333",
+      ),
     );
     // 被删的正是当前预检版本时，预检条应失效。
     await waitFor(() =>
@@ -329,7 +339,9 @@ describe("ServiceConfig page", () => {
     fireEvent.change(screen.getByLabelText("监听协议"), { target: { value: "udp" } });
     fireEvent.click(screen.getByRole("button", { name: "预检并生成版本" }));
     expect(await screen.findByText(/新版本已登记/)).toBeInTheDocument();
-    expect(mocks.previewServerConfig).toHaveBeenCalledWith(expect.objectContaining({ protocol: "udp", topology: "subnet" }));
+    expect(mocks.previewServerConfig).toHaveBeenCalledWith(
+      expect.objectContaining({ protocol: "udp", topology: "subnet" }),
+    );
 
     fireEvent.change(screen.getByLabelText("监听协议"), { target: { value: "tcp" } });
     expect(screen.queryByText(/新版本已登记/)).not.toBeInTheDocument();
@@ -350,7 +362,7 @@ describe("ServiceConfig page", () => {
     expect((await screen.findAllByText("自动发现宿主机路由 / DNS")).length).toBeGreaterThan(0);
     expect(await screen.findByText("检测网络路由")).toBeInTheDocument();
     const checkbox = await screen.findByRole("checkbox");
-        await waitFor(() => expect(checkbox).toBeChecked());
+    await waitFor(() => expect(checkbox).toBeChecked());
     fireEvent.click(screen.getByRole("button", { name: /导入选中路由/ }));
     await waitFor(() => expect(mocks.importServerRoutes).toHaveBeenCalledWith(["172.16.30.0/24"]));
     await waitFor(() => expect(mocks.listServerRoutes).toHaveBeenCalledTimes(2));

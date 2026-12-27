@@ -24,7 +24,12 @@ vi.mock("../../api/admin", () => ({
   runDiagnostic: vi.fn(),
 }));
 vi.mock("../ConfigStore", () => ({
-  useConfig: () => ({ alerts: mocks.alerts, alertsLoading: false, alertsError: "", refreshAlerts: vi.fn() }),
+  useConfig: () => ({
+    alerts: mocks.alerts,
+    alertsLoading: false,
+    alertsError: "",
+    refreshAlerts: vi.fn(),
+  }),
 }));
 vi.mock("../Inventory", () => ({
   useInventory: () => ({
@@ -79,9 +84,9 @@ describe("Dashboard traffic and summary cards", () => {
     mocks.alerts = [];
     mocks.ops = [];
     mocks.openOp.mockReset();
-    mocks.trafficSummary.mockReset().mockImplementation(() =>
-      jsonOk({ summary: { bytes_in: 0, bytes_out: 0, sessions: 0 } }),
-    );
+    mocks.trafficSummary
+      .mockReset()
+      .mockImplementation(() => jsonOk({ summary: { bytes_in: 0, bytes_out: 0, sessions: 0 } }));
     mocks.trafficSeries.mockReset().mockImplementation(() => jsonOk({ items: [] }));
     mocks.trafficRanks.mockReset().mockImplementation(() => jsonOk({ items: [] }));
     mocks.listOperations.mockReset().mockImplementation(() => jsonOk({ items: [] }));

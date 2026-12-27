@@ -19,7 +19,13 @@ import {
   submitCertificateRequest,
   type SubmitCertificateRequestInput,
 } from "../api/portal";
-import type { ApiCertificateAsset, ApiCertificateAssetCertificate, ApiCertificateRequest, ApiSession, ApiTrafficSummary } from "../api/types";
+import type {
+  ApiCertificateAsset,
+  ApiCertificateAssetCertificate,
+  ApiCertificateRequest,
+  ApiSession,
+  ApiTrafficSummary,
+} from "../api/types";
 import type { Session } from "../state/session";
 import { isAbortError, LatestRequest, startVisiblePolling } from "../lib/requests";
 
@@ -126,7 +132,9 @@ const KNOWN_CERT_STATUSES = [
  * is authoritative: a certificate that already has a certificate is never "issuing"
  * and a revoked certificate always wins over certificate flags.
  */
-export function normalizePortalCertificateAsset(certificate: ApiCertificateAsset): PortalCertificateAsset {
+export function normalizePortalCertificateAsset(
+  certificate: ApiCertificateAsset,
+): PortalCertificateAsset {
   // The list endpoint carries only the latest certificate projection (id,
   // serial, state, not_after, config_ready). Full history is loaded on demand
   // for the detail view; list rows stay authoritative via portal_status.
@@ -134,7 +142,10 @@ export function normalizePortalCertificateAsset(certificate: ApiCertificateAsset
   const server = certificate.portal_status;
   let certStatus: PortalCertificateAsset["certStatus"];
   let issuing = false;
-  if (server && KNOWN_CERT_STATUSES.includes(server.cert_status as PortalCertificateAsset["certStatus"])) {
+  if (
+    server &&
+    KNOWN_CERT_STATUSES.includes(server.cert_status as PortalCertificateAsset["certStatus"])
+  ) {
     certStatus = server.cert_status as PortalCertificateAsset["certStatus"];
     issuing = !!server.issuing;
   } else if (cert) {
@@ -214,7 +225,12 @@ type PersonalData = {
       reason: string;
     },
   ) => Promise<void>;
-  quickRequest: () => Promise<{ request_id: string; certificate_id: string; operation_id: string; request: PortalRequest }>;
+  quickRequest: () => Promise<{
+    request_id: string;
+    certificate_id: string;
+    operation_id: string;
+    request: PortalRequest;
+  }>;
   revealRequestPassword: (id: string) => Promise<void>;
   markCredentialSaved: (requestId: string) => void;
   changeCertificateAssetVpnPassword: (
@@ -225,7 +241,10 @@ type PersonalData = {
   ) => Promise<void>;
 };
 
-function mapPortalRequest(item: ApiCertificateRequest, userId: string = item.user_id): PortalRequest {
+function mapPortalRequest(
+  item: ApiCertificateRequest,
+  userId: string = item.user_id,
+): PortalRequest {
   return {
     id: item.id,
     userId,
@@ -280,7 +299,9 @@ function usePersonalData(session: Session): PersonalData {
     }
     if (!request.isLatest()) return;
     const [certificateResult, sessionResult, requestResult, trafficResult] = results;
-    setCertificateAssets(certificateResult.items.map((certificate) => normalizePortalCertificateAsset(certificate)));
+    setCertificateAssets(
+      certificateResult.items.map((certificate) => normalizePortalCertificateAsset(certificate)),
+    );
     setSessions(
       sessionResult.items.map((item: ApiSession) => ({
         id: item.id,
@@ -338,7 +359,9 @@ function usePersonalData(session: Session): PersonalData {
   const quickRequest: PersonalData["quickRequest"] = async () => {
     const res = await quickCertificateRequest();
     await refresh();
-    const created = (await myCertificateRequests()).items.find((item) => item.id === res.request_id);
+    const created = (await myCertificateRequests()).items.find(
+      (item) => item.id === res.request_id,
+    );
     if (!created) throw new Error("临时证书申请记录读取失败，请刷新后重试");
     return {
       ...res,

@@ -57,7 +57,8 @@ export function NotificationsProvider({
     const versionAtStart = streamVersion.current;
     try {
       const result = await listNotifications({ limit: 20, priority: true }, current.signal);
-      if (!mounted.current || !current.isLatest() || streamVersion.current !== versionAtStart) return;
+      if (!mounted.current || !current.isLatest() || streamVersion.current !== versionAtStart)
+        return;
       applySnapshot(result.items, result.unread_count);
       businessSnapshot.current = notificationBusinessKey(result.items);
       setError("");
@@ -108,17 +109,19 @@ export function NotificationsProvider({
     const currentItem = items.find((item) => item.id === id);
     if (currentItem?.read_at) return;
     streamVersion.current++;
-    setItems((current) => current.map((item) =>
-      item.id === id && !item.read_at ? { ...item, read_at: new Date().toISOString() } : item,
-    ));
+    setItems((current) =>
+      current.map((item) =>
+        item.id === id && !item.read_at ? { ...item, read_at: new Date().toISOString() } : item,
+      ),
+    );
     setUnreadCount((current) => Math.max(0, current - 1));
     try {
       await markNotificationsRead(id);
       setVersion((value) => value + 1);
     } catch (cause) {
-      setItems((current) => current.map((item) =>
-        item.id === id ? { ...item, read_at: currentItem?.read_at } : item,
-      ));
+      setItems((current) =>
+        current.map((item) => (item.id === id ? { ...item, read_at: currentItem?.read_at } : item)),
+      );
       setUnreadCount((current) => current + 1);
       toast({ tone: "bad", title: "标记已读失败", desc: requestFailureMessage(cause) });
     }
@@ -128,9 +131,9 @@ export function NotificationsProvider({
     const previous = items;
     const previousUnread = unreadCount;
     streamVersion.current++;
-    setItems((current) => current.map((item) =>
-      item.read_at ? item : { ...item, read_at: new Date().toISOString() },
-    ));
+    setItems((current) =>
+      current.map((item) => (item.read_at ? item : { ...item, read_at: new Date().toISOString() })),
+    );
     setUnreadCount(0);
     try {
       await markNotificationsRead();
@@ -160,7 +163,12 @@ export function NotificationsProvider({
     streamVersion.current++;
     try {
       const result = await deleteResolvedNotifications();
-      toast({ tone: "ok", title: "已清理历史通知", desc: result.deleted > 0 ? `已删除 ${result.deleted} 条已处理通知` : "没有可清理的已处理通知" });
+      toast({
+        tone: "ok",
+        title: "已清理历史通知",
+        desc:
+          result.deleted > 0 ? `已删除 ${result.deleted} 条已处理通知` : "没有可清理的已处理通知",
+      });
       await refresh();
     } catch (cause) {
       toast({ tone: "bad", title: "清理已处理通知失败", desc: requestFailureMessage(cause) });
@@ -169,7 +177,20 @@ export function NotificationsProvider({
   };
 
   return (
-    <Ctx.Provider value={{ items, unreadCount, loading, error, version, refresh, markRead, markAllRead, remove, clearResolved }}>
+    <Ctx.Provider
+      value={{
+        items,
+        unreadCount,
+        loading,
+        error,
+        version,
+        refresh,
+        markRead,
+        markAllRead,
+        remove,
+        clearResolved,
+      }}
+    >
       {children}
     </Ctx.Provider>
   );

@@ -89,7 +89,10 @@ describe("Portal Overview temporary certificate banner", () => {
     ];
     render(<Overview />);
     expect(screen.getByText("临时证书过期后无法连接，请及时关注并续期。")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "去续期" })).toHaveAttribute("href", "#/portal/certificates/c-temp-expired");
+    expect(screen.getByRole("link", { name: "去续期" })).toHaveAttribute(
+      "href",
+      "#/portal/certificates/c-temp-expired",
+    );
     expect(screen.queryByText("申请重签")).not.toBeInTheDocument();
   });
 });

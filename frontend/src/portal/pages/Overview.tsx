@@ -59,7 +59,8 @@ export default function Overview() {
             : requests.find(
                 (r) => r.certificateId === d.id && r.kind === "reissue" && r.status === "pending",
               );
-          const expired = d.certStatus === "expired" || (!!d.notAfter && Date.parse(d.notAfter) <= Date.now());
+          const expired =
+            d.certStatus === "expired" || (!!d.notAfter && Date.parse(d.notAfter) <= Date.now());
           return (
             <Banner
               key={d.id}
@@ -99,17 +100,17 @@ export default function Overview() {
             </div>
           </div>
         ) : error ? (
-          <ErrorState
-            compact
-            title="无法获取连接状态"
-            onRetry={() => void personal.refresh()}
-          />
+          <ErrorState compact title="无法获取连接状态" onRetry={() => void personal.refresh()} />
         ) : (
           <div className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center">
             <span
               className={
                 "flex size-12 shrink-0 items-center justify-center rounded-full " +
-                (stale ? "bg-unk-soft text-unk" : live ? "bg-ok-soft text-ok" : "bg-unk-soft text-ink-3")
+                (stale
+                  ? "bg-unk-soft text-unk"
+                  : live
+                    ? "bg-ok-soft text-ok"
+                    : "bg-unk-soft text-ink-3")
               }
             >
               {live && !stale ? <Wifi className="size-6" /> : <WifiOff className="size-6" />}
@@ -148,12 +149,20 @@ export default function Overview() {
       {!loading && !error && (
         <Card className="mb-4 grid grid-cols-2 gap-y-5 py-5 sm:grid-cols-4">
           {[
-            ["VPN 可用性", !usable.length ? "暂无可用证书" : stale ? "未知" : "可用", "/portal/certificates"],
+            [
+              "VPN 可用性",
+              !usable.length ? "暂无可用证书" : stale ? "未知" : "可用",
+              "/portal/certificates",
+            ],
             ["在线证书", stale ? "未知" : online + " 台", "/portal/certificates"],
             ["证书名额（含预占）", `${active.length + reserved} / 3`, "/portal/certificates"],
             ["待处理申请", pending.length + " 项", "/portal/certificates"],
           ].map(([label, value, to]) => (
-            <Link key={label} to={to} className="border-line px-4 even:border-l hover:text-brand sm:not-first:border-l">
+            <Link
+              key={label}
+              to={to}
+              className="border-line px-4 even:border-l hover:text-brand sm:not-first:border-l"
+            >
               <p className="text-xs text-ink-3">{label}</p>
               <p className="mt-1 text-lg font-semibold">{value}</p>
             </Link>
@@ -217,7 +226,10 @@ export default function Overview() {
                 <li key={d.id} className="flex items-center gap-3 px-4 py-2.5">
                   <PlatformIcon p={d.platform} className="size-4 shrink-0 text-ink-3" />
                   <div className="min-w-0 flex-1">
-                    <Link className="block truncate text-sm text-brand" to={"/portal/certificates/" + d.id}>
+                    <Link
+                      className="block truncate text-sm text-brand"
+                      to={"/portal/certificates/" + d.id}
+                    >
                       {d.name}
                     </Link>
                     <p className="truncate text-xs text-ink-3">{expiryText(d)}</p>
@@ -245,7 +257,9 @@ export default function Overview() {
                 <p className="text-xs text-ink-3">上行（发送）</p>
                 <p className="mt-1 text-xl font-semibold">{<Bytes value={monthOut} />}</p>
               </div>
-              <p className="col-span-2 text-xs text-ink-3">共 {recent.length} 次连接 · 悬停数值查看精确字节数</p>
+              <p className="col-span-2 text-xs text-ink-3">
+                共 {recent.length} 次连接 · 悬停数值查看精确字节数
+              </p>
             </div>
           )}
         </Card>
@@ -255,7 +269,10 @@ export default function Overview() {
         <CardHeader
           title="最近连接"
           extra={
-            <Link to="/portal/history" className="inline-flex items-center gap-1 text-sm text-brand hover:underline">
+            <Link
+              to="/portal/history"
+              className="inline-flex items-center gap-1 text-sm text-brand hover:underline"
+            >
               全部记录 <ArrowRight className="size-3.5" />
             </Link>
           }
@@ -271,7 +288,10 @@ export default function Overview() {
             {conns.slice(0, 3).map((c) => {
               const d = certificates.find((x) => x.id === c.certificateId);
               return (
-                <li key={c.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 text-sm">
+                <li
+                  key={c.id}
+                  className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4 py-2.5 text-sm"
+                >
                   <span className="w-28 truncate">{d?.name}</span>
                   <span className="text-ink-2">{fmtDateTime(c.startedAt)}</span>
                   {c.endedAt ? (

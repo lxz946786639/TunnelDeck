@@ -21,6 +21,10 @@ class StubEventSource {
   }
 }
 
-Object.defineProperty(globalThis, "EventSource", { writable: true, configurable: true, value: StubEventSource });
+Object.defineProperty(globalThis, "EventSource", {
+  writable: true,
+  configurable: true,
+  value: StubEventSource,
+});
 Object.defineProperty(window, "scrollTo", { writable: true, value: vi.fn() });
 afterEach(() => cleanup());

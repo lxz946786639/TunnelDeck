@@ -70,7 +70,11 @@ vi.mock("../../state/ops", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../state/ops")>();
   return {
     ...actual,
-    useOps: () => ({ openOp: mocks.openOp, upsertOperation: mocks.upsertOperation, setCenterOpen: vi.fn() }),
+    useOps: () => ({
+      openOp: mocks.openOp,
+      upsertOperation: mocks.upsertOperation,
+      setCenterOpen: vi.fn(),
+    }),
     useRefreshOnOpsComplete: vi.fn(),
   };
 });

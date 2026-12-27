@@ -1,5 +1,15 @@
 import { useEffect, useState } from "react";
-import { BadgeCheck, KeyRound, LogOut, MonitorSmartphone, Save, Send, ShieldAlert, ShieldCheck, UserX } from "lucide-react";
+import {
+  BadgeCheck,
+  KeyRound,
+  LogOut,
+  MonitorSmartphone,
+  Save,
+  Send,
+  ShieldAlert,
+  ShieldCheck,
+  UserX,
+} from "lucide-react";
 import { Button, Card, CardHeader, DescList, Field, Input, PageHeader } from "../../ds/primitives";
 import { Banner, LoadingBlock } from "../../ds/feedback";
 import { Modal } from "../../ds/overlay";
@@ -34,7 +44,8 @@ const certificateSafetyRules = [
     title: "泄漏或遗失",
     desc: (
       <>
-        请及时申请重签，或联系管理员吊销处理；吊销后旧证书与凭据即刻失效。<Contact />
+        请及时申请重签，或联系管理员吊销处理；吊销后旧证书与凭据即刻失效。
+        <Contact />
       </>
     ),
   },
@@ -130,7 +141,8 @@ export default function Security() {
       : verification?.state === "rejected"
         ? "未通过，可重新申请"
         : "未认证";
-  const canSubmitVerification = canApply && verificationChecked && verification?.state !== "pending";
+  const canSubmitVerification =
+    canApply && verificationChecked && verification?.state !== "pending";
 
   return (
     <>
@@ -153,7 +165,13 @@ export default function Security() {
                 />
               </Field>
               <div className="flex flex-wrap gap-2">
-                <Button variant="primary" icon={<Save size={15} />} disabled={!dirty} loading={saving} onClick={() => void saveName()}>
+                <Button
+                  variant="primary"
+                  icon={<Save size={15} />}
+                  disabled={!dirty}
+                  loading={saving}
+                  onClick={() => void saveName()}
+                >
                   保存姓名
                 </Button>
                 {canApply && (
@@ -228,7 +246,12 @@ export default function Security() {
           <>
             <Button onClick={() => setAuthOpen(false)}>关闭</Button>
             {canSubmitVerification && (
-              <Button variant="primary" icon={<Send size={15} />} loading={submitting} onClick={() => void applyVerification()}>
+              <Button
+                variant="primary"
+                icon={<Send size={15} />}
+                loading={submitting}
+                onClick={() => void applyVerification()}
+              >
                 提交认证申请
               </Button>
             )}
@@ -245,17 +268,25 @@ export default function Security() {
                 items={[
                   { label: "认证状态", value: verificationLabel },
                   { label: "真实姓名", value: me.realName || "未填写" },
-                  { label: "申请说明", value: "仅注册的未认证临时用户可发起认证，管理员审批通过后转为已认证的长期用户。" },
+                  {
+                    label: "申请说明",
+                    value:
+                      "仅注册的未认证临时用户可发起认证，管理员审批通过后转为已认证的长期用户。",
+                  },
                 ]}
               />
               {verification?.state === "pending" && (
-                <Banner tone="info">认证申请待管理员审批，申请姓名：{verification.real_name}。</Banner>
+                <Banner tone="info">
+                  认证申请待管理员审批，申请姓名：{verification.real_name}。
+                </Banner>
               )}
               {verification?.state === "rejected" && (
                 <Banner tone="warn">
                   <p>上一次认证申请未通过，可核对真实姓名后重新提交。</p>
                   {verification.review_note && (
-                    <p className="mt-1.5 border-t border-warn-line pt-1.5">审批意见：{verification.review_note}</p>
+                    <p className="mt-1.5 border-t border-warn-line pt-1.5">
+                      审批意见：{verification.review_note}
+                    </p>
                   )}
                 </Banner>
               )}

@@ -366,9 +366,11 @@ export function OpsProvider({ children }: { children: ReactNode }) {
       const result = await getOperation(id);
       const op = fromApiOperation(result.operation);
       known.current.set(op.id, op);
-      setOps((current) => current.some((item) => item.id === op.id)
-        ? current.map((item) => item.id === op.id ? op : item)
-        : [op, ...current]);
+      setOps((current) =>
+        current.some((item) => item.id === op.id)
+          ? current.map((item) => (item.id === op.id ? op : item))
+          : [op, ...current],
+      );
       setOpenedId(id);
       return true;
     } catch {

@@ -27,7 +27,11 @@ function checkBarState(check: ApiEndpointCheck): CheckBarState {
   return "ok";
 }
 
-const checkBarClass: Record<CheckBarState, string> = { ok: "bg-ok", slow: "bg-warn", fail: "bg-bad" };
+const checkBarClass: Record<CheckBarState, string> = {
+  ok: "bg-ok",
+  slow: "bg-warn",
+  fail: "bg-bad",
+};
 
 // 条高=健康度（参考图样式）：正常条按延迟在 55%–100% 间线性映射（越快越高），
 // 延迟偏高固定 42%，失败为 16% 小方块；全部底部对齐，形成基线之上的轮廓。
@@ -50,7 +54,13 @@ function percentTone(percent: number): "text-ok" | "text-warn" | "text-bad" {
  * 在 PAST 端以红色矮条补齐，记录多于槽位数时仅显示最近的若干条。
  * checks 为旧→新顺序。
  */
-function EndpointCheckStrip({ checks, refreshIn }: { checks: ApiEndpointCheck[]; refreshIn: number }) {
+function EndpointCheckStrip({
+  checks,
+  refreshIn,
+}: {
+  checks: ApiEndpointCheck[];
+  refreshIn: number;
+}) {
   const barsRef = useRef<HTMLDivElement>(null);
   const [slots, setSlots] = useState(STRIP_SLOTS_FALLBACK);
 
@@ -130,7 +140,11 @@ function EndpointCheckStrip({ checks, refreshIn }: { checks: ApiEndpointCheck[];
  * 管理端「客户端接入」页与门户首页可用性卡片共用；不带卡片边框与内边距以外的
  * 容器装饰（调用方自行包裹 Card）。stats 为空或无记录时显示等待文案。
  */
-export function EndpointMonitorPanel({ stats, windowDays, refreshIn }: {
+export function EndpointMonitorPanel({
+  stats,
+  windowDays,
+  refreshIn,
+}: {
   stats: ApiEndpointMonitorStats | null;
   windowDays: number;
   refreshIn: number;
@@ -178,9 +192,7 @@ export function EndpointMonitorPanel({ stats, windowDays, refreshIn }: {
           )}
         </div>
       </div>
-      {stripChecks.length > 0 && (
-        <EndpointCheckStrip checks={stripChecks} refreshIn={refreshIn} />
-      )}
+      {stripChecks.length > 0 && <EndpointCheckStrip checks={stripChecks} refreshIn={refreshIn} />}
     </div>
   );
 }

@@ -9,7 +9,17 @@ import {
   UserRound,
   UserRoundSearch,
 } from "lucide-react";
-import { Button, Card, CardHeader, DescList, Field, Input, PageHeader, SearchInput, Tabs } from "../../ds/primitives";
+import {
+  Button,
+  Card,
+  CardHeader,
+  DescList,
+  Field,
+  Input,
+  PageHeader,
+  SearchInput,
+  Tabs,
+} from "../../ds/primitives";
 import { Banner, EmptyState, LoadingBlock } from "../../ds/feedback";
 import { ConfirmDialog, Drawer } from "../../ds/overlay";
 import { DataTable, FilterBar, type Column } from "../../ds/table";
@@ -33,7 +43,9 @@ const confidence = (c: VpnRow) => (c.inferred ? "推断" : c.confidence || "实�
 const source = (c: VpnRow) => (c.source ? c.source : "采集");
 const ipNumber = (addr: string) => {
   const m = /^(\d+)\.(\d+)\.(\d+)\.(\d+)/.exec(addr || "");
-  return m ? Number(m[1]) * 2 ** 24 + Number(m[2]) * 2 ** 16 + Number(m[3]) * 2 ** 8 + Number(m[4]) : 0;
+  return m
+    ? Number(m[1]) * 2 ** 24 + Number(m[2]) * 2 ** 16 + Number(m[3]) * 2 ** 8 + Number(m[4])
+    : 0;
 };
 const asRate = (value?: number) => (value === undefined ? "—" : value + "/s");
 function Pair({ up, down, rate = false }: { up?: number; down?: number; rate?: boolean }) {
@@ -80,7 +92,14 @@ export default function Connections() {
     try {
       const [liveResult, historyResult] = await Promise.all([listSessions(), listSessionHistory()]);
       const all = [...liveResult.items, ...historyResult.items];
-      setRows(all.map((item: ApiSession) => sessionRow(item, certificates.find((d) => d.id === item.certificate_id))));
+      setRows(
+        all.map((item: ApiSession) =>
+          sessionRow(
+            item,
+            certificates.find((d) => d.id === item.certificate_id),
+          ),
+        ),
+      );
       setError("");
     } catch (cause) {
       setError(requestFailureMessage(cause, "会话读取失败"));
@@ -118,7 +137,8 @@ export default function Connections() {
   function asset(c: VpnRow) {
     return certificates.find((d) => d.id === c.certificateId)?.name ?? unknown;
   }
-  const label = (c: VpnRow) => `${owner(c)} · ${asset(c)}${c.certificateId ? " / " + c.certificateId : ""}`;
+  const label = (c: VpnRow) =>
+    `${owner(c)} · ${asset(c)}${c.certificateId ? " / " + c.certificateId : ""}`;
   const list = realtime ? live : history;
   const session = list.find((c) => c.id === detail);
   const invalid = !!from && !!to && from > to;
@@ -139,7 +159,8 @@ export default function Connections() {
   const certificateOptions = (() => {
     const seen = new Map<string, string>();
     for (const c of list) {
-      if (c.certificateId && !seen.has(c.certificateId)) seen.set(c.certificateId, certificateLabel(c));
+      if (c.certificateId && !seen.has(c.certificateId))
+        seen.set(c.certificateId, certificateLabel(c));
     }
     return [...seen.entries()];
   })();
@@ -370,7 +391,10 @@ export default function Connections() {
       <div className="space-y-4">
         {error && (
           <Banner tone="bad" title="会话读取失败">
-            {error} · <button className="underline" onClick={() => void load()}>重试</button>
+            {error} ·{" "}
+            <button className="underline" onClick={() => void load()}>
+              重试
+            </button>
           </Banner>
         )}
         {stale && (
@@ -491,7 +515,9 @@ export default function Connections() {
                 ? "在线时长截至最后采样。未映射会话不计入用户、证书数，不能断开。"
                 : "“推断”表示通过快照对账估算结束时间。" +
                   (settings.connection_retention_days > 0
-                    ? "连接记录在 " + settings.connection_retention_days + " 天后自动清理，可在系统管理 → 全局策略调整。"
+                    ? "连接记录在 " +
+                      settings.connection_retention_days +
+                      " 天后自动清理，可在系统管理 → 全局策略调整。"
                     : "连接记录自动清理已禁用，可在系统管理 → 全局策略调整。")}
             </p>
           </>
@@ -525,7 +551,10 @@ export default function Connections() {
                 {
                   label: "证书 / ID",
                   value: session.certificateId ? (
-                    <Link className="text-brand" to={"/admin/certificates?id=" + session.certificateId}>
+                    <Link
+                      className="text-brand"
+                      to={"/admin/certificates?id=" + session.certificateId}
+                    >
                       {certificateLabel(session)}
                     </Link>
                   ) : (

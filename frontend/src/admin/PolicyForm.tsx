@@ -80,7 +80,16 @@ export function PolicyEditor({
                 name="policy-mode"
                 className="mt-0.5 accent-brand"
                 checked={draft.mode === m.key}
-                onChange={() => set({ mode: m.key, ...(m.key === "inherit" ? { routes: [], dhcp: false } : draft.mode === "inherit" ? { routes: defaults?.routes ?? [], dhcp: false } : {}) })}
+                onChange={() =>
+                  set({
+                    mode: m.key,
+                    ...(m.key === "inherit"
+                      ? { routes: [] }
+                      : draft.mode === "inherit"
+                        ? { routes: defaults?.routes ?? [] }
+                        : {}),
+                  })
+                }
               />
               <span>
                 <span className="block font-medium">{m.title}</span>
@@ -94,22 +103,12 @@ export function PolicyEditor({
         <div className="rounded-md border border-line bg-subtle px-3 py-2 text-sm">
           当前服务端默认：
           {defaults
-            ? modeTextOf(defaults.mode) + "；路由 " + (defaults.routes.join("、") || "无") + "；DNS " + (defaults.dns.join("、") || "无")
+            ? modeTextOf(defaults.mode) +
+              "；路由 " +
+              (defaults.routes.join("、") || "无") +
+              "；DNS " +
+              (defaults.dns.join("、") || "无")
             : "尚未配置，请先在网络管理中保存默认值"}
-        </div>
-      )}
-      {draft.mode !== "inherit" && resolvedMode === "full_tunnel" && (
-        <div className="flex items-center justify-between gap-3 rounded-md border border-line px-3 py-2">
-          <div>
-            <p className="text-sm font-medium">DHCP 路由兼容</p>
-            <p className="text-xs text-ink-2">为依赖 DHCP 的客户端附加路由处理；仅在转发全部流量时可用。</p>
-          </div>
-          <Checkbox
-            checked={draft.dhcp}
-            disabled={resolvedMode !== "full_tunnel"}
-            onChange={(v) => set({ dhcp: v })}
-            label={draft.dhcp ? "已启用" : "未启用"}
-          />
         </div>
       )}
       {draft.mode !== "inherit" && resolvedMode === "split_tunnel" && (
@@ -261,21 +260,26 @@ export function Prechecks({ checks }: { checks: Check[] }) {
   );
 }
 
-const policyPending = (revision: ApiPolicyRevision) => !revision.applied_at && revision.result !== "failed";
+const policyPending = (revision: ApiPolicyRevision) =>
+  !revision.applied_at && revision.result !== "failed";
 
 /** 策略事实摘要（只读）。 */
 export function PolicyFacts({ resolved }: { resolved: Resolved | null }) {
   if (!resolved)
     return (
-      <Banner tone="warn">服务端默认值尚未配置，无法解析继承策略。请先在网络管理中保存默认值。</Banner>
+      <Banner tone="warn">
+        服务端默认值尚未配置，无法解析继承策略。请先在网络管理中保存默认值。
+      </Banner>
     );
   return (
     <DescList
       items={[
-        { label: "模式", value: modeTextOf(resolved.mode) + (resolved.inherited ? "（继承）" : "") },
+        {
+          label: "模式",
+          value: modeTextOf(resolved.mode) + (resolved.inherited ? "（继承）" : ""),
+        },
         { label: "路由", value: routeText(resolved) },
         { label: "DNS", value: dnsText(resolved) },
-        { label: "DHCP 兼容", value: resolved.dhcp ? "启用" : "未启用" },
         { label: "来源", value: resolved.source },
       ]}
     />
@@ -298,7 +302,14 @@ type PolicyAdjustProps = {
 };
 
 /** 证书策略调整弹窗：预览 → 确认 → 提交真实 apply 任务。 */
-export function PolicyAdjust({ certificateId, certificateName, current, revisions = [], onClose, onApplied }: PolicyAdjustProps) {
+export function PolicyAdjust({
+  certificateId,
+  certificateName,
+  current,
+  revisions = [],
+  onClose,
+  onApplied,
+}: PolicyAdjustProps) {
   const config = useConfig();
   const ops = useOps();
   const defaults = config?.defaults ?? null;
@@ -311,7 +322,6 @@ export function PolicyAdjust({ certificateId, certificateName, current, revision
           routes: [...current.route_cidrs],
           dnsMode: current.inherited ? "inherit" : "override",
           dns: [...current.dns_servers],
-          dhcp: current.bypass_dhcp,
         }
       : draftFrom(),
   );
@@ -334,13 +344,11 @@ export function PolicyAdjust({ certificateId, certificateName, current, revision
       mode: resolved?.mode,
       routes: normalize(resolved?.routes ?? []),
       dns: resolved?.dns ?? [],
-      dhcp: resolved?.dhcp ?? false,
     }) !==
       JSON.stringify({
         mode: current.mode,
         routes: normalize(current.route_cidrs),
         dns: current.dns_servers,
-        dhcp: current.bypass_dhcp,
       });
 
   const doPreview = async () => {
@@ -351,7 +359,6 @@ export function PolicyAdjust({ certificateId, certificateName, current, revision
         mode: resolved?.mode ?? "full_tunnel",
         route_cidrs: resolved?.mode === "full_tunnel" ? [] : normalize(resolved?.routes ?? []),
         dns_servers: resolved?.dns ?? [],
-        bypass_dhcp: resolved?.dhcp ?? false,
         inherited: resolved?.inherited ?? false,
       });
       setPreview(result);
@@ -370,7 +377,6 @@ export function PolicyAdjust({ certificateId, certificateName, current, revision
         mode: resolved?.mode ?? "full_tunnel",
         route_cidrs: resolved?.mode === "full_tunnel" ? [] : normalize(resolved?.routes ?? []),
         dns_servers: resolved?.dns ?? [],
-        bypass_dhcp: resolved?.dhcp ?? false,
         inherited: resolved?.inherited ?? false,
       });
       await refresh();
@@ -383,15 +389,23 @@ export function PolicyAdjust({ certificateId, certificateName, current, revision
     }
   };
 
-  const diffs = resolved ? policyDiff(current ? {
-    mode: current.mode as PolicyMode,
-    inherited: current.inherited,
-    routes: current.route_cidrs,
-    dns: current.dns_servers,
-    dnsInherited: current.inherited,
-    dhcp: current.bypass_dhcp,
-    source: (current.source === "admin_custom" ? "管理员设置" : "服务端默认") as "服务端默认" | "管理员设置",
-  } : undefined, resolved) : [];
+  const diffs = resolved
+    ? policyDiff(
+        current
+          ? {
+              mode: current.mode as PolicyMode,
+              inherited: current.inherited,
+              routes: current.route_cidrs,
+              dns: current.dns_servers,
+              dnsInherited: current.inherited,
+              source: (current.source === "admin_custom" ? "管理员设置" : "服务端默认") as
+                | "服务端默认"
+                | "管理员设置",
+            }
+          : undefined,
+        resolved,
+      )
+    : [];
 
   const currentResolved: Resolved | null = current
     ? {
@@ -400,7 +414,6 @@ export function PolicyAdjust({ certificateId, certificateName, current, revision
         routes: current.route_cidrs,
         dns: current.dns_servers,
         dnsInherited: current.inherited,
-        dhcp: current.bypass_dhcp,
         source: current.source === "admin_custom" ? "管理员设置" : "服务端默认",
       }
     : null;
@@ -420,7 +433,11 @@ export function PolicyAdjust({ certificateId, certificateName, current, revision
               <Button
                 variant="primary"
                 loading={busy}
-                disabled={!resolved || blockers.length > 0 || (!changed && !(current && policyPending(current)))}
+                disabled={
+                  !resolved ||
+                  blockers.length > 0 ||
+                  (!changed && !(current && policyPending(current)))
+                }
                 onClick={() => void doPreview()}
               >
                 预检
@@ -442,15 +459,13 @@ export function PolicyAdjust({ certificateId, certificateName, current, revision
       {!editing ? (
         <div className="space-y-5">
           <div className="rounded-md border border-line bg-subtle px-3 py-2 text-sm">
-            <p className="font-medium">
-              当前策略版本：{current ? "v" + current.version : "无"}
-            </p>
+            <p className="font-medium">当前策略版本：{current ? "v" + current.version : "无"}</p>
             <p className="mt-1 text-xs text-ink-3">
               {current
-        ? policyPending(current)
-          ? "已冻结，待证书签发后生效 · " + fmtDateTime(current.created_at)
-          : "已应用 · " + fmtDateTime(current.applied_at ?? current.created_at)
-        : "该证书尚未生成路由策略版本"}
+                ? policyPending(current)
+                  ? "已冻结，待证书签发后生效 · " + fmtDateTime(current.created_at)
+                  : "已应用 · " + fmtDateTime(current.applied_at ?? current.created_at)
+                : "该证书尚未生成路由策略版本"}
             </p>
           </div>
           <div>
@@ -491,9 +506,7 @@ export function PolicyAdjust({ certificateId, certificateName, current, revision
                   {
                     label: "规范化策略",
                     value: (
-                      <span className="font-mono text-xs">
-                        {JSON.stringify(preview.policy)}
-                      </span>
+                      <span className="font-mono text-xs">{JSON.stringify(preview.policy)}</span>
                     ),
                   },
                 ]}
@@ -508,7 +521,8 @@ export function PolicyAdjust({ certificateId, certificateName, current, revision
           {!preview && !confirming && <Prechecks checks={checks} />}
           {confirming && (
             <Banner tone="warn" title="确认应用策略">
-              将为证书「{certificateName}」创建策略应用任务。若证书当前在线，新配置在下次连接后生效。
+              将为证书「{certificateName}
+              」创建策略应用任务。若证书当前在线，新配置在下次连接后生效。
             </Banner>
           )}
         </div>
@@ -519,8 +533,7 @@ export function PolicyAdjust({ certificateId, certificateName, current, revision
 
 /** 策略版本历史（只读）。 */
 export function PolicyHistory({ revisions }: { revisions: ApiPolicyRevision[] }) {
-  if (!revisions.length)
-    return <Banner tone="neutral">该证书暂无策略版本记录。</Banner>;
+  if (!revisions.length) return <Banner tone="neutral">该证书暂无策略版本记录。</Banner>;
   return (
     <ul className="space-y-2">
       {revisions.map((r) => (

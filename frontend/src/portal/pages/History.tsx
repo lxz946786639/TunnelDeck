@@ -73,7 +73,12 @@ export default function History() {
             { key: "90d", label: "近 90 天" },
           ]}
         />
-        <Select className="w-40" value={dev} onChange={(e) => setDev(e.target.value)} aria-label="证书">
+        <Select
+          className="w-40"
+          value={dev}
+          onChange={(e) => setDev(e.target.value)}
+          aria-label="证书"
+        >
           <option value="">全部证书</option>
           {certificates.map((d) => (
             <option key={d.id} value={d.id}>
@@ -155,7 +160,9 @@ export default function History() {
                 mobileCard={(c) => (
                   <div className="flex flex-col gap-2 px-4 py-3 text-sm">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="min-w-0 truncate font-medium text-ink">{name(c.certificateId)}</span>
+                      <span className="min-w-0 truncate font-medium text-ink">
+                        {name(c.certificateId)}
+                      </span>
                       <Tag tone={c.inferred ? "warn" : "neutral"}>
                         {c.inferred ? "结束时间推断" : !c.endedAt && stale ? "采集过期" : "实测"}
                       </Tag>
@@ -167,7 +174,10 @@ export default function History() {
                       ) : stale ? (
                         " 至 未知"
                       ) : (
-                        <> 至 <OnlineBadge /></>
+                        <>
+                          {" "}
+                          至 <OnlineBadge />
+                        </>
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-ink-3">
@@ -197,13 +207,7 @@ export default function History() {
                     key: "ended",
                     title: "结束时间",
                     render: (c) =>
-                      c.endedAt ? (
-                        fmtDateTime(c.endedAt)
-                      ) : stale ? (
-                        "未知"
-                      ) : (
-                        <OnlineBadge />
-                      ),
+                      c.endedAt ? fmtDateTime(c.endedAt) : stale ? "未知" : <OnlineBadge />,
                     sortValue: (c) => c.endedAt || c.startedAt,
                   },
                   {

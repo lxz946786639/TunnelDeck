@@ -60,7 +60,15 @@ beforeEach(() => {
   mocks.refresh.mockClear();
   mocks.myCertificateRequestDetail.mockReset();
   mocks.myCertificateRequestDetail.mockResolvedValue({
-    audits: [{ id: "a-1", action: "certificate_request.submit", actor: "test1", created_at: "2026-12-25T08:45:00Z", result: "succeeded" }],
+    audits: [
+      {
+        id: "a-1",
+        action: "certificate_request.submit",
+        actor: "test1",
+        created_at: "2026-12-25T08:45:00Z",
+        result: "succeeded",
+      },
+    ],
     operations: [],
   });
 });

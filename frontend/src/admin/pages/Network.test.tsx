@@ -52,8 +52,18 @@ vi.mock("../ConfigStore", () => ({
   }),
 }));
 
-const routeA = { id: "route-a", network: "172.16.20.0", mask: "255.255.255.0", cidr: "172.16.20.0/24" };
-const routeB = { id: "route-b", network: "192.168.122.0", mask: "255.255.255.0", cidr: "192.168.122.0/24" };
+const routeA = {
+  id: "route-a",
+  network: "172.16.20.0",
+  mask: "255.255.255.0",
+  cidr: "172.16.20.0/24",
+};
+const routeB = {
+  id: "route-b",
+  network: "192.168.122.0",
+  mask: "255.255.255.0",
+  cidr: "192.168.122.0/24",
+};
 
 type SetupOverrides = {
   probe?: unknown;
@@ -225,7 +235,9 @@ describe("Network page", () => {
       allowed_routes: string[];
       default_routes: string[];
     };
-    expect(saved.allowed_routes).toEqual(expect.arrayContaining(["172.16.20.0/24", "192.168.122.0/24"]));
+    expect(saved.allowed_routes).toEqual(
+      expect.arrayContaining(["172.16.20.0/24", "192.168.122.0/24"]),
+    );
     expect(saved.allowed_routes).toHaveLength(2);
     expect(saved.default_routes).toEqual(["172.16.20.0/24"]);
   });
@@ -278,7 +290,9 @@ describe("Network page", () => {
       ],
     });
     expect(
-      await screen.findByText("NAT 与内核转发均已在宿主机生效，VPN 客户端可正常访问批准网段与出口流量。"),
+      await screen.findByText(
+        "NAT 与内核转发均已在宿主机生效，VPN 客户端可正常访问批准网段与出口流量。",
+      ),
     ).toBeInTheDocument();
     expect(screen.getByText("NAT 已生效")).toBeInTheDocument();
     expect(screen.getByText("宿主机已与配置同步")).toBeInTheDocument();
@@ -327,9 +341,7 @@ describe("Network page", () => {
         { type: "network_apply", status: "succeeded", updatedAt: "2026-12-24T04:30:00Z" },
       ],
     });
-    expect(
-      await screen.findByText("已应用，之后默认值有更新未重新应用"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("已应用，之后默认值有更新未重新应用")).toBeInTheDocument();
   });
 
   it("blocks saving when the NAT chain name is invalid", async () => {

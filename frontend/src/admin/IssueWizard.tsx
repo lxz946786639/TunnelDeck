@@ -79,7 +79,10 @@ export default function IssueWizard({
   const [activePolicy, setActivePolicy] = useState<ApiPolicyRevision | null>(null);
   const [operation, setOperation] = useState<ApiOperation | null>(null);
   const existing = certificates.find((d) => d.id === certificateId);
-  const def = defaultsFrom(defaults, serverRoutes.map((r) => r.cidr));
+  const def = defaultsFrom(
+    defaults,
+    serverRoutes.map((r) => r.cidr),
+  );
   const rotation = purpose === "密钥轮换";
   const options = certificates.filter((d) => issuable(d));
   const owner =
@@ -98,25 +101,37 @@ export default function IssueWizard({
     setActivePolicy(null);
     if (kind === "existing" && certificateId) {
       getCertificateAssetRoutingPolicy(certificateId)
-        .then((result) => { if (active) setActivePolicy(result.active_policy ?? null); })
-        .catch(() => { if (active) setActivePolicy(null); });
+        .then((result) => {
+          if (active) setActivePolicy(result.active_policy ?? null);
+        })
+        .catch(() => {
+          if (active) setActivePolicy(null);
+        });
     }
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, [kind, certificateId]);
 
   // A failed/manual-recovery policy revision must not lock the reissue flow.
   // Let the administrator configure a fresh policy; the backend reuses the
   // canonical revision when possible or creates a new one.
-  const reusablePolicy = activePolicy && activePolicy.result !== "failed" && activePolicy.result !== "manual_recovery_required" ? activePolicy : null;
-  const lockedPolicy = reusablePolicy ? {
-    mode: reusablePolicy.mode as Resolved["mode"],
-    inherited: reusablePolicy.inherited,
-    routes: reusablePolicy.route_cidrs ?? [],
-    dns: reusablePolicy.dns_servers ?? [],
-    dnsInherited: reusablePolicy.inherited,
-    dhcp: reusablePolicy.bypass_dhcp,
-    source: (reusablePolicy.inherited ? "服务端默认" : "管理员设置") as Resolved["source"],
-  } as Resolved : null;
+  const reusablePolicy =
+    activePolicy &&
+    activePolicy.result !== "failed" &&
+    activePolicy.result !== "manual_recovery_required"
+      ? activePolicy
+      : null;
+  const lockedPolicy = reusablePolicy
+    ? ({
+        mode: reusablePolicy.mode as Resolved["mode"],
+        inherited: reusablePolicy.inherited,
+        routes: reusablePolicy.route_cidrs ?? [],
+        dns: reusablePolicy.dns_servers ?? [],
+        dnsInherited: reusablePolicy.inherited,
+        source: (reusablePolicy.inherited ? "服务端默认" : "管理员设置") as Resolved["source"],
+      } as Resolved)
+    : null;
   const replacingUnhealthyPolicy = !!activePolicy && !reusablePolicy;
   const credentialProblem =
     !Number.isInteger(validityDays) || validityDays < 1 || validityDays > 3650
@@ -134,8 +149,7 @@ export default function IssueWizard({
           : owner && ["disabled", "expired"].includes(owner.status)
             ? "所属用户已停用或到期，不能签发"
             : "";
-    if (name.trim().length < 2 || name.trim().length > 64)
-      return "证书名称需为 2–64 个字符";
+    if (name.trim().length < 2 || name.trim().length > 64) return "证书名称需为 2–64 个字符";
     if (kind === "user" && !owner) return "请选择所属用户";
     if (owner && used >= settings.certificate_limit_per_user && !rotation)
       return `该用户已有 ${used}/${settings.certificate_limit_per_user} 个有效证书，达到上限`;
@@ -149,7 +163,18 @@ export default function IssueWizard({
     )
       return kind === "user" ? "与该用户现有证书重名" : "与现有独立证书重名";
     return credentialProblem;
-  }, [kind, existing, owner, used, rotation, name, uid, certificates, credentialProblem, settings.certificate_limit_per_user]);
+  }, [
+    kind,
+    existing,
+    owner,
+    used,
+    rotation,
+    name,
+    uid,
+    certificates,
+    credentialProblem,
+    settings.certificate_limit_per_user,
+  ]);
 
   const resolved = lockedPolicy ?? resolve(draft, def);
   const checks = precheck(draft, resolved, {
@@ -162,7 +187,6 @@ export default function IssueWizard({
     mode: resolved?.mode ?? "full_tunnel",
     route_cidrs: resolved?.mode === "full_tunnel" ? [] : normalize(resolved?.routes ?? []),
     dns_servers: resolved?.dns ?? [],
-    bypass_dhcp: resolved?.dhcp ?? false,
     inherited: resolved?.inherited ?? false,
   };
 
@@ -199,25 +223,37 @@ export default function IssueWizard({
     setBusy(true);
     setError("");
     try {
-      const result = await issueCertificate({
-        user_id: kind === "user" ? uid || null : null,
-        certificate_id: kind === "existing" && existing ? existing.id : null,
-        name: certificateName,
-        platform,
-        note: memo,
-        device_description: deviceDescription,
-        policy: reusablePolicy ? undefined : policyBody,
-        policy_revision_id: reusablePolicy?.id,
-        fixed_ip: fixedIp,
-        purpose: rotation ? "rotate" : "issue",
-        validity_days: validityDays,
-        vpn_credential_mode: vpnMode,
-        vpn_password: vpnMode === "manual" ? vpnPassword : undefined,
-      }, idempotencyKey.current);
+      const result = await issueCertificate(
+        {
+          user_id: kind === "user" ? uid || null : null,
+          certificate_id: kind === "existing" && existing ? existing.id : null,
+          name: certificateName,
+          platform,
+          note: memo,
+          device_description: deviceDescription,
+          policy: reusablePolicy ? undefined : policyBody,
+          policy_revision_id: reusablePolicy?.id,
+          fixed_ip: fixedIp,
+          purpose: rotation ? "rotate" : "issue",
+          validity_days: validityDays,
+          vpn_credential_mode: vpnMode,
+          vpn_password: vpnMode === "manual" ? vpnPassword : undefined,
+        },
+        idempotencyKey.current,
+      );
       setOperation(result.operation);
       watchOperation(result.operation_id, (op) => {
         setOperation(op);
-        if (["succeeded", "failed", "rolled_back", "partially_failed", "manual_recovery_required", "cancelled"].includes(op.state)) {
+        if (
+          [
+            "succeeded",
+            "failed",
+            "rolled_back",
+            "partially_failed",
+            "manual_recovery_required",
+            "cancelled",
+          ].includes(op.state)
+        ) {
           void refresh();
           void refreshOps();
         }
@@ -231,13 +267,25 @@ export default function IssueWizard({
   };
 
   const opState = operation?.state;
-  const terminal = !!opState && ["succeeded", "failed", "rolled_back", "partially_failed", "manual_recovery_required", "cancelled"].includes(opState);
+  const terminal =
+    !!opState &&
+    [
+      "succeeded",
+      "failed",
+      "rolled_back",
+      "partially_failed",
+      "manual_recovery_required",
+      "cancelled",
+    ].includes(opState);
 
   return (
     <Modal
       open
       width={680}
-      title={"签发向导 · " + (kind === "existing" ? "已有证书" : kind === "user" ? "用户新证书" : "独立证书")}
+      title={
+        "签发向导 · " +
+        (kind === "existing" ? "已有证书" : kind === "user" ? "用户新证书" : "独立证书")
+      }
       onClose={onClose}
       footer={
         <>
@@ -262,7 +310,12 @@ export default function IssueWizard({
             </>
           )}
           {step === 3 && !terminal && (
-            <Button variant="primary" loading={busy} disabled={blockers.length > 0 || !!operation} onClick={() => void submit()}>
+            <Button
+              variant="primary"
+              loading={busy}
+              disabled={blockers.length > 0 || !!operation}
+              onClick={() => void submit()}
+            >
               提交签发任务
             </Button>
           )}
@@ -276,7 +329,11 @@ export default function IssueWizard({
               key={s}
               className={cx(
                 "rounded-full border px-2.5 py-1",
-                i === step ? "border-brand bg-brand-soft text-brand" : i < step ? "border-ok-line bg-ok-soft text-ok" : "border-line text-ink-3",
+                i === step
+                  ? "border-brand bg-brand-soft text-brand"
+                  : i < step
+                    ? "border-ok-line bg-ok-soft text-ok"
+                    : "border-line text-ink-3",
               )}
             >
               {i + 1}. {s}
@@ -330,9 +387,21 @@ export default function IssueWizard({
             {kind !== "existing" && (
               <>
                 <Field label="证书名称" required error={name.trim() && problem ? problem : null}>
-                  <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="例如：办公 VPN" maxLength={64} />
+                  <Input
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="例如：办公 VPN"
+                    maxLength={64}
+                  />
                 </Field>
-                <Field label={<span className="inline-flex items-center gap-1.5">平台 <Tag tone="neutral">标签</Tag></span>} hint="平台仅用于管理分类、筛选与审计，不限制证书使用；证书不能限制平台。">
+                <Field
+                  label={
+                    <span className="inline-flex items-center gap-1.5">
+                      平台 <Tag tone="neutral">标签</Tag>
+                    </span>
+                  }
+                  hint="平台仅用于管理分类、筛选与审计，不限制证书使用；证书不能限制平台。"
+                >
                   <Select value={platform} onChange={(e) => setPlatform(e.target.value)}>
                     {platforms.map((p) => (
                       <option key={p} value={p}>
@@ -342,14 +411,21 @@ export default function IssueWizard({
                   </Select>
                 </Field>
                 <Field label="设备说明" hint="可选，仅用于管理备注；证书可在其他设备上使用。">
-                  <Input value={deviceDescription} onChange={(e) => setDeviceDescription(e.target.value)} placeholder="例如：办公笔记本" />
+                  <Input
+                    value={deviceDescription}
+                    onChange={(e) => setDeviceDescription(e.target.value)}
+                    placeholder="例如：办公笔记本"
+                  />
                 </Field>
                 <Field label="备注" hint="可选">
                   <Textarea value={memo} onChange={(e) => setMemo(e.target.value)} />
                 </Field>
               </>
             )}
-            <Field label="固定 IP（可选）" hint="留空则从地址池动态分配；仅可选择地址池内当前未被占用的 IP">
+            <Field
+              label="固定 IP（可选）"
+              hint="留空则从地址池动态分配；仅可选择地址池内当前未被占用的 IP"
+            >
               <FixedIpSelect
                 value={fixedIp}
                 onChange={setFixedIp}
@@ -369,13 +445,25 @@ export default function IssueWizard({
                 />
               </Field>
               <Field label="VPN 第二因素密码" hint="这是用户名密码登录的第二因素，不是证书私钥密码">
-                <Select value={vpnMode} onChange={(e) => setVpnMode(e.target.value as "auto" | "manual")}>
+                <Select
+                  value={vpnMode}
+                  onChange={(e) => setVpnMode(e.target.value as "auto" | "manual")}
+                >
                   <option value="auto">自动生成</option>
                   <option value="manual">管理员手动输入</option>
                 </Select>
               </Field>
               {vpnMode === "manual" && (
-                <Field label="手动密码" required error={vpnPassword && vpnPassword.length < settings.password_min_length ? `密码至少 ${settings.password_min_length} 位` : null} hint="明文不会写入任务输入、审计或 .ovpn；持久凭据仅保存哈希">
+                <Field
+                  label="手动密码"
+                  required
+                  error={
+                    vpnPassword && vpnPassword.length < settings.password_min_length
+                      ? `密码至少 ${settings.password_min_length} 位`
+                      : null
+                  }
+                  hint="明文不会写入任务输入、审计或 .ovpn；持久凭据仅保存哈希"
+                >
                   <Input
                     type="password"
                     value={vpnPassword}
@@ -387,7 +475,8 @@ export default function IssueWizard({
               )}
             </div>
             <div className="rounded-md border border-line bg-subtle px-3 py-2 text-sm text-ink-2">
-              用途：{purpose} · 归属：{isStandalone ? "独立证书" : ownerLabel(owner?.id, users)} · 已用证书额度：{used}/{settings.certificate_limit_per_user}
+              用途：{purpose} · 归属：{isStandalone ? "独立证书" : ownerLabel(owner?.id, users)} ·
+              已用证书额度：{used}/{settings.certificate_limit_per_user}
             </div>
           </div>
         )}
@@ -396,7 +485,8 @@ export default function IssueWizard({
             {reusablePolicy ? (
               <>
                 <Banner tone="neutral">
-                  已有证书复用当前路由策略版本 v{reusablePolicy.version}，不再单独配置流量转发与 DNS。
+                  已有证书复用当前路由策略版本 v{reusablePolicy.version}，不再单独配置流量转发与
+                  DNS。
                   {reusablePolicy.result === "pending" ? " 已冻结，待证书签发后生效。" : ""}
                   需要调整时请先通过“路由策略”抽屉修改。
                 </Banner>
@@ -418,19 +508,24 @@ export default function IssueWizard({
         {step === 2 && (
           <div className="space-y-4">
             <Banner tone="neutral">
-              以下信息来自服务端预检（{purpose}{rotation ? " · 密钥轮换" : ""}）。预检不会创建任何记录。
+              以下信息来自服务端预检（{purpose}
+              {rotation ? " · 密钥轮换" : ""}）。预检不会创建任何记录。
             </Banner>
             <PolicyFacts resolved={resolved} />
             <div className="rounded-md border border-line bg-subtle px-3 py-2 text-sm text-ink-2">
               <p className="mb-1 text-xs text-ink-3">证书与凭据摘要</p>
-              <p>有效期：{validityDays} 天 · 固定 IP：{fixedIp.trim() || "动态分配"}</p>
+              <p>
+                有效期：{validityDays} 天 · 固定 IP：{fixedIp.trim() || "动态分配"}
+              </p>
               <p>VPN 密码：{vpnMode === "auto" ? "自动生成" : "管理员手动输入"}</p>
               <p className="mt-1 text-xs text-ink-3">预览不展示密码明文。</p>
             </div>
             {previewPolicy && (
               <div className="rounded-md border border-line bg-subtle px-3 py-2">
                 <p className="mb-1 text-xs text-ink-3">规范化策略（服务端）</p>
-                <pre className="overflow-x-auto font-mono text-xs">{JSON.stringify(previewPolicy, null, 2)}</pre>
+                <pre className="overflow-x-auto font-mono text-xs">
+                  {JSON.stringify(previewPolicy, null, 2)}
+                </pre>
               </div>
             )}
             {blockers.length > 0 && (
@@ -443,7 +538,10 @@ export default function IssueWizard({
               </Banner>
             )}
             {blockers.length === 0 && (
-              <Banner tone="ok">预检通过，可提交签发任务。任务将依次执行：校验 → 证书 → 额度 → 策略 → IP → 签发 → 核验 → CCD → CRL → 启用 → 审计。</Banner>
+              <Banner tone="ok">
+                预检通过，可提交签发任务。任务将依次执行：校验 → 证书 → 额度 → 策略 → IP → 签发 →
+                核验 → CCD → CRL → 启用 → 审计。
+              </Banner>
             )}
           </div>
         )}
@@ -463,7 +561,7 @@ export default function IssueWizard({
                           ? "执行中"
                           : opState === "queued"
                             ? "排队中"
-                            : opState ?? "已提交"}
+                            : (opState ?? "已提交")}
                   </Tag>
                   <span className="font-mono text-xs text-ink-3">{operation.id}</span>
                 </div>
@@ -473,20 +571,22 @@ export default function IssueWizard({
                     证书已签发，证书配置已就绪。可在证书页下载配置。
                     {Boolean(
                       operation.result &&
-                        typeof operation.result === "object" &&
-                        "vpn_username" in operation.result &&
-                        (operation.result as { vpn_username?: string }).vpn_username !== undefined,
+                      typeof operation.result === "object" &&
+                      "vpn_username" in operation.result &&
+                      (operation.result as { vpn_username?: string }).vpn_username !== undefined,
                     ) && (
                       <span className="mt-1 block text-xs">
-                      {preset?.request_id
-                        ? "VPN 密码已设置：用户可在门户申请界面一次性查看。"
-                        : "VPN 密码已设置：管理员可在证书列表或详情查看初始密码。"}
+                        {preset?.request_id
+                          ? "VPN 密码已设置：用户可在门户申请界面一次性查看。"
+                          : "VPN 密码已设置：管理员可在证书列表或详情查看初始密码。"}
                       </span>
                     )}
                   </Banner>
                 )}
                 {terminal && opState !== "succeeded" && (
-                  <Banner tone="warn">任务未成功完成，请在运维管理中查看任务详情与步骤记录。</Banner>
+                  <Banner tone="warn">
+                    任务未成功完成，请在运维管理中查看任务详情与步骤记录。
+                  </Banner>
                 )}
               </>
             )}

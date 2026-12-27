@@ -37,7 +37,11 @@ vi.mock("../Inventory", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../Inventory")>();
   return {
     ...actual,
-    useInventory: () => ({ users: mocks.users, certificates: mocks.certificates, refresh: mocks.refresh }),
+    useInventory: () => ({
+      users: mocks.users,
+      certificates: mocks.certificates,
+      refresh: mocks.refresh,
+    }),
     Filter: () => null,
     Status: () => null,
   };
@@ -94,7 +98,9 @@ beforeEach(() => {
   mocks.openOp.mockReset();
   mocks.upsertOperation.mockReset();
   mocks.setCenterOpen.mockReset();
-  mocks.disableUser.mockReset().mockResolvedValue({ ok: true, state: "disabled", operation_id: "op-1" });
+  mocks.disableUser
+    .mockReset()
+    .mockResolvedValue({ ok: true, state: "disabled", operation_id: "op-1" });
   mocks.updateUser.mockReset().mockResolvedValue({ user: {} });
   mocks.renewUser.mockReset().mockResolvedValue({ ok: true, user: {} });
   mocks.listVerificationRequests.mockReset().mockResolvedValue({ items: [] });
@@ -149,7 +155,9 @@ describe("Users admin protection", () => {
       </RouterProvider>,
     );
     const adminRow = screen.getByText("admin").closest("tr")!;
-    const adminButtons = Array.from(adminRow.querySelectorAll("button")).map((b) => b.textContent ?? "");
+    const adminButtons = Array.from(adminRow.querySelectorAll("button")).map(
+      (b) => b.textContent ?? "",
+    );
     expect(adminButtons.some((t) => t.includes("停用"))).toBe(false);
     expect(adminButtons.some((t) => t.includes("删除"))).toBe(false);
     expect(screen.getByRole("button", { name: "停用" })).toBeInTheDocument();
@@ -171,7 +179,10 @@ describe("Users admin protection", () => {
     fireEvent.change(noteInput, { target: { value: "备注乙" } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() =>
-      expect(mocks.updateUser).toHaveBeenCalledWith("u-user", { display_name: "李四", note: "备注乙" }),
+      expect(mocks.updateUser).toHaveBeenCalledWith("u-user", {
+        display_name: "李四",
+        note: "备注乙",
+      }),
     );
   });
 
@@ -277,7 +288,9 @@ describe("Users admin protection", () => {
     expect(screen.getByRole("button", { name: "新建账号" })).toBeInTheDocument();
     const before = mocks.listVerificationRequests.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "刷新" }));
-    await waitFor(() => expect(mocks.listVerificationRequests.mock.calls.length).toBeGreaterThan(before));
+    await waitFor(() =>
+      expect(mocks.listVerificationRequests.mock.calls.length).toBeGreaterThan(before),
+    );
     expect(mocks.refresh).toHaveBeenCalledTimes(1);
   });
 

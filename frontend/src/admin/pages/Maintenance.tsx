@@ -1,6 +1,12 @@
 import { useEffect, useState } from "react";
 import { DatabaseBackup, Download, RotateCcw, ShieldCheck, Upload } from "lucide-react";
-import { changeLock, TERMINAL, useOps, useRefreshOnOpsComplete, type Operation } from "../../state/ops";
+import {
+  changeLock,
+  TERMINAL,
+  useOps,
+  useRefreshOnOpsComplete,
+  type Operation,
+} from "../../state/ops";
 import { Banner } from "../../ds/feedback";
 import { Modal, ConfirmDialog } from "../../ds/overlay";
 import { Card, CardHeader, Button, Field, DescList, Input } from "../../ds/primitives";
@@ -18,7 +24,13 @@ import {
 } from "../../api/admin";
 import type { ApiBackupRecord } from "../../api/types";
 
-const components = ["PostgreSQL 数据库", "新 PKI", "CCD", "有效 OpenVPN 配置", "网络配置版本元数据"];
+const components = [
+  "PostgreSQL 数据库",
+  "新 PKI",
+  "CCD",
+  "有效 OpenVPN 配置",
+  "网络配置版本元数据",
+];
 
 const stateLabels: Record<string, string> = {
   running: "执行中",
@@ -27,7 +39,13 @@ const stateLabels: Record<string, string> = {
   restored: "已恢复",
 };
 const stateTone = (state: string) =>
-  state === "complete" ? "ok" : state === "failed" ? "bad" : state === "restored" ? "brand" : "warn";
+  state === "complete"
+    ? "ok"
+    : state === "failed"
+      ? "bad"
+      : state === "restored"
+        ? "brand"
+        : "warn";
 
 export function MaintenanceAction({
   kind,
@@ -102,9 +120,15 @@ export function MaintenanceAction({
             kind === "备份"
               ? ["锁定变更，建立一致快照并校验加密归档。"]
               : kind === "恢复"
-                ? ["先保护当前状态，再覆盖数据库、新 PKI、CCD 和配置。", "任一步失败即停止，并保留变更锁转人工恢复。"]
+                ? [
+                    "先保护当前状态，再覆盖数据库、新 PKI、CCD 和配置。",
+                    "任一步失败即停止，并保留变更锁转人工恢复。",
+                  ]
                 : ["服务恢复后还需通过健康与采集检查。"],
-          interruption: kind === "备份" ? "备份期间暂不能提交其他变更。" : "当前会话可能中断，客户端可能需要重新连接。",
+          interruption:
+            kind === "备份"
+              ? "备份期间暂不能提交其他变更。"
+              : "当前会话可能中断，客户端可能需要重新连接。",
           danger: kind !== "备份",
           confirmLabel: "提交" + kind + "任务",
         }}
@@ -197,7 +221,8 @@ export default function Backups() {
   return (
     <>
       <Banner tone="neutral">
-        备份保留期限在「系统管理 → 全局策略」中配置。仅展示脱敏元数据；下载与恢复均需二次确认并记录审计。
+        备份保留期限在「系统管理 →
+        全局策略」中配置。仅展示脱敏元数据；下载与恢复均需二次确认并记录审计。
       </Banner>
       {error && (
         <Banner tone="bad" title="备份操作失败" className="mb-4">
@@ -212,7 +237,11 @@ export default function Backups() {
               <Button icon={<Upload size={15} />} onClick={() => setRestoreOpen(true)}>
                 上传归档恢复
               </Button>
-              <Button variant="primary" icon={<DatabaseBackup size={15} />} onClick={() => act("备份")}>
+              <Button
+                variant="primary"
+                icon={<DatabaseBackup size={15} />}
+                onClick={() => act("备份")}
+              >
                 执行备份
               </Button>
             </div>
@@ -251,7 +280,11 @@ export default function Backups() {
             {
               key: "sha",
               title: "SHA-256",
-              render: (a) => <span className="font-mono text-xs">{a.sha256 ? a.sha256.slice(0, 16) + "…" : "—"}</span>,
+              render: (a) => (
+                <span className="font-mono text-xs">
+                  {a.sha256 ? a.sha256.slice(0, 16) + "…" : "—"}
+                </span>
+              ),
             },
             { key: "enc", title: "加密", render: (a) => (a.encrypted ? "已加密" : "未加密") },
             {
@@ -264,7 +297,12 @@ export default function Backups() {
               title: "操作",
               render: (a) => (
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" icon={<ShieldCheck size={14} />} loading={verifying} onClick={() => doVerify(a)}>
+                  <Button
+                    size="sm"
+                    icon={<ShieldCheck size={14} />}
+                    loading={verifying}
+                    onClick={() => doVerify(a)}
+                  >
                     校验
                   </Button>
                   <Button size="sm" icon={<Download size={14} />} onClick={() => doDownload(a)}>
@@ -290,7 +328,10 @@ export default function Backups() {
               { label: "状态", value: stateLabels[detail.state] ?? detail.state },
               ...components.map((label) => ({
                 label,
-                value: Array.isArray(detail.components) && detail.components.includes(label) ? "已归档" : "—",
+                value:
+                  Array.isArray(detail.components) && detail.components.includes(label)
+                    ? "已归档"
+                    : "—",
               })),
             ]}
           />
@@ -319,7 +360,11 @@ export default function Backups() {
               先保护当前状态，再覆盖数据库、PKI、CCD 与配置。任一步失败即停止并转人工恢复。
             </Banner>
             <Field label="输入归档编号以确认" required>
-              <Input value={restoreText} onChange={(e) => setRestoreText(e.target.value)} placeholder={action.id} />
+              <Input
+                value={restoreText}
+                onChange={(e) => setRestoreText(e.target.value)}
+                placeholder={action.id}
+              />
             </Field>
           </div>
         </Modal>
@@ -332,7 +377,11 @@ export default function Backups() {
         footer={
           <>
             <Button onClick={() => setRestoreOpen(false)}>取消</Button>
-            <Button variant="primary" disabled={!uploadFile || !uploadSha.trim()} onClick={doUpload}>
+            <Button
+              variant="primary"
+              disabled={!uploadFile || !uploadSha.trim()}
+              onClick={doUpload}
+            >
               上传并创建恢复任务
             </Button>
           </>

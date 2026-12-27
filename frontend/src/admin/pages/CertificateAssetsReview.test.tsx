@@ -33,7 +33,8 @@ const mocks = vi.hoisted(() => ({
   canRevoke: vi.fn(() => true),
   // 与 Inventory 真实门禁保持一致：续期仅允许已过期证书；轮换允许
   // 有效/即将到期/已过期。
-  canRenew: (d: { unissued?: boolean; certStatus?: string }) => !d.unissued && d.certStatus === "expired",
+  canRenew: (d: { unissued?: boolean; certStatus?: string }) =>
+    !d.unissued && d.certStatus === "expired",
   canRotate: (d: { unissued?: boolean; certStatus?: string }) =>
     !d.unissued && ["valid", "expiring", "expired"].includes(d.certStatus ?? ""),
   setCenterOpen: vi.fn(),
@@ -88,7 +89,11 @@ vi.mock("../../state/systemSettings", () => ({
 }));
 
 vi.mock("../../state/ops", () => ({
-  useOps: () => ({ openOp: mocks.openOp, upsertOperation: mocks.upsertOperation, setCenterOpen: mocks.setCenterOpen }),
+  useOps: () => ({
+    openOp: mocks.openOp,
+    upsertOperation: mocks.upsertOperation,
+    setCenterOpen: mocks.setCenterOpen,
+  }),
   useRefreshOnOpsComplete: (cb: () => void) => {
     void cb;
   },
@@ -103,13 +108,21 @@ vi.mock("../../api/admin", () => ({
   getPoolAvailable: mocks.getPoolAvailable,
   getTempCertificateSettings: mocks.getTempCertificateSettings,
   saveTempCertificateSettings: mocks.saveTempCertificateSettings,
-  getCertificateAssetTimeline: vi.fn(() => Promise.resolve({
-    certificate: { id: "c-1", name: "n", platform: "Windows", state: "active", created_at: "2026-01-01T00:00:00Z" },
-    requests: [],
-    audits: [],
-    operations: [],
-    versions: [],
-  })),
+  getCertificateAssetTimeline: vi.fn(() =>
+    Promise.resolve({
+      certificate: {
+        id: "c-1",
+        name: "n",
+        platform: "Windows",
+        state: "active",
+        created_at: "2026-01-01T00:00:00Z",
+      },
+      requests: [],
+      audits: [],
+      operations: [],
+      versions: [],
+    }),
+  ),
 }));
 
 const baseCert = {
@@ -211,7 +224,11 @@ describe("admin certificate request review modal", () => {
 
   it("opens the reject modal with read-only request information", async () => {
     await openRejectModal();
-    expect(screen.getByText("拒绝后证书将标记为「已拒绝签发」且不可使用；管理员可在证书列表对该证书重新签发。拒绝必须填写审批信息。")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "拒绝后证书将标记为「已拒绝签发」且不可使用；管理员可在证书列表对该证书重新签发。拒绝必须填写审批信息。",
+      ),
+    ).toBeInTheDocument();
     expect(screen.getByText("申请信息")).toBeInTheDocument();
     // 申请列表行与弹窗摘要各出现一次，只要求弹窗内可见
     expect(screen.getAllByText("办公需要").length).toBeGreaterThanOrEqual(1);
@@ -222,16 +239,22 @@ describe("admin certificate request review modal", () => {
     await openRejectModal();
     const button = screen.getByRole("button", { name: "确认拒绝" });
     expect(button).toBeDisabled();
-    fireEvent.change(screen.getByPlaceholderText(/请说明拒绝原因/), { target: { value: "申请信息不完整" } });
+    fireEvent.change(screen.getByPlaceholderText(/请说明拒绝原因/), {
+      target: { value: "申请信息不完整" },
+    });
     await waitFor(() => expect(button).toBeEnabled());
   });
 
   it("submits the rejection with the review note", async () => {
     await openRejectModal();
-    fireEvent.change(screen.getByPlaceholderText(/请说明拒绝原因/), { target: { value: "申请信息不完整" } });
+    fireEvent.change(screen.getByPlaceholderText(/请说明拒绝原因/), {
+      target: { value: "申请信息不完整" },
+    });
     fireEvent.click(screen.getByRole("button", { name: "确认拒绝" }));
     await waitFor(() =>
-      expect(mocks.reviewCertificateRequest).toHaveBeenCalledWith("r-1", "reject", { review_note: "申请信息不完整" }),
+      expect(mocks.reviewCertificateRequest).toHaveBeenCalledWith("r-1", "reject", {
+        review_note: "申请信息不完整",
+      }),
     );
   });
 
@@ -446,7 +469,6 @@ describe("admin temporary certificate settings and immutability", () => {
         mode: "split_tunnel",
         route_cidrs: ["172.16.30.0/24"],
         dns_servers: [],
-        bypass_dhcp: false,
         inherited: false,
         source: "temp_cert_config",
         canonical_digest: "temp-policy",
@@ -463,9 +485,13 @@ describe("admin temporary certificate settings and immutability", () => {
     );
     fireEvent.click(screen.getByText("临时工作电脑"));
     const drawer = await screen.findByRole("dialog", { name: "证书详情 · 临时工作电脑" });
-    const restriction = within(drawer).getByText(/临时证书不允许修改名称、密码、路由策略、轮换或重签/);
+    const restriction = within(drawer).getByText(
+      /临时证书不允许修改名称、密码、路由策略、轮换或重签/,
+    );
     expect(restriction.closest('[role="dialog"]')).toBe(drawer);
-    expect(screen.getAllByText(/临时证书不允许修改名称、密码、路由策略、轮换或重签/)).toHaveLength(1);
+    expect(screen.getAllByText(/临时证书不允许修改名称、密码、路由策略、轮换或重签/)).toHaveLength(
+      1,
+    );
     expect(await within(drawer).findByText("172.16.30.0/24")).toBeInTheDocument();
     expect(within(drawer).queryByRole("button", { name: "路由策略" })).not.toBeInTheDocument();
     expect(within(drawer).queryByRole("button", { name: "轮换" })).not.toBeInTheDocument();
@@ -485,7 +511,9 @@ describe("admin temporary certificate settings and immutability", () => {
     expect(screen.getByRole("button", { name: "下载证书" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "吊销" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "删除" })).toBeInTheDocument();
-    const actionRow = screen.getByRole("button", { name: "下载证书" }).closest("tr") as HTMLTableRowElement;
+    const actionRow = screen
+      .getByRole("button", { name: "下载证书" })
+      .closest("tr") as HTMLTableRowElement;
     expect(within(actionRow).queryByRole("button", { name: "路由策略" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "轮换" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "续期" })).not.toBeInTheDocument();
@@ -494,8 +522,22 @@ describe("admin temporary certificate settings and immutability", () => {
 
   it("offers renewal only for expired normal certificates", () => {
     mocks.certificates = [
-      { ...baseCert, id: "c-2", name: "工作笔记本", certificateType: "normal", certCN: "zhangsan-work", certStatus: "valid" },
-      { ...baseCert, id: "c-3", name: "过期笔记本", certificateType: "normal", certCN: "zhangsan-old", certStatus: "expired" },
+      {
+        ...baseCert,
+        id: "c-2",
+        name: "工作笔记本",
+        certificateType: "normal",
+        certCN: "zhangsan-work",
+        certStatus: "valid",
+      },
+      {
+        ...baseCert,
+        id: "c-3",
+        name: "过期笔记本",
+        certificateType: "normal",
+        certCN: "zhangsan-old",
+        certStatus: "expired",
+      },
     ];
     render(
       <RouterProvider>
@@ -511,9 +553,30 @@ describe("admin temporary certificate settings and immutability", () => {
 
   it("offers download only for certificates that can still connect (valid/expiring)", () => {
     mocks.certificates = [
-      { ...baseCert, id: "c-2", name: "即将到期笔记本", certificateType: "normal", certCN: "zhangsan-soon", certStatus: "expiring" },
-      { ...baseCert, id: "c-3", name: "过期笔记本", certificateType: "normal", certCN: "zhangsan-old", certStatus: "expired" },
-      { ...baseCert, id: "c-4", name: "吊销笔记本", certificateType: "normal", certCN: "zhangsan-dead", certStatus: "revoked" },
+      {
+        ...baseCert,
+        id: "c-2",
+        name: "即将到期笔记本",
+        certificateType: "normal",
+        certCN: "zhangsan-soon",
+        certStatus: "expiring",
+      },
+      {
+        ...baseCert,
+        id: "c-3",
+        name: "过期笔记本",
+        certificateType: "normal",
+        certCN: "zhangsan-old",
+        certStatus: "expired",
+      },
+      {
+        ...baseCert,
+        id: "c-4",
+        name: "吊销笔记本",
+        certificateType: "normal",
+        certCN: "zhangsan-dead",
+        certStatus: "revoked",
+      },
     ];
     render(
       <RouterProvider>
@@ -530,8 +593,22 @@ describe("admin temporary certificate settings and immutability", () => {
 
   it("hides the initial-password tag for temporary certificates that can never change the password", () => {
     mocks.certificates = [
-      { ...baseCert, id: "c-2", name: "临时笔记本", certificateType: "temp", certCN: "zhangsan-temp-ab12cd", vpnCredentialState: "initial" },
-      { ...baseCert, id: "c-3", name: "普通笔记本", certificateType: "normal", certCN: "zhangsan-normal", vpnCredentialState: "initial" },
+      {
+        ...baseCert,
+        id: "c-2",
+        name: "临时笔记本",
+        certificateType: "temp",
+        certCN: "zhangsan-temp-ab12cd",
+        vpnCredentialState: "initial",
+      },
+      {
+        ...baseCert,
+        id: "c-3",
+        name: "普通笔记本",
+        certificateType: "normal",
+        certCN: "zhangsan-normal",
+        vpnCredentialState: "initial",
+      },
     ];
     render(
       <RouterProvider>

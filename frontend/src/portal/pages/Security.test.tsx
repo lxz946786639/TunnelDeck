@@ -67,10 +67,11 @@ describe("Security profile card", () => {
     const input = screen.getByDisplayValue("张三");
     fireEvent.change(input, { target: { value: "李四" } });
     fireEvent.click(screen.getByRole("button", { name: "保存姓名" }));
-    expect(await screen.findByText("姓名已更新，页面顶部与菜单会同步显示新姓名。")).toBeInTheDocument();
+    expect(
+      await screen.findByText("姓名已更新，页面顶部与菜单会同步显示新姓名。"),
+    ).toBeInTheDocument();
   });
 });
-
 
 describe("Security real-name verification", () => {
   it("submits a real-name application for a registered temporary user", async () => {
@@ -98,7 +99,6 @@ describe("Security real-name verification", () => {
     expect(within(dialog).queryByRole("button", { name: "提交认证申请" })).not.toBeInTheDocument();
   });
 });
-
 
 describe("Security verification review notes", () => {
   it("shows the rejection review note in the verification dialog", async () => {

@@ -1,7 +1,15 @@
 import { useRouter } from "../../lib/router";
 import { fromApiOperation, useOps, useRefreshOnOpsComplete, type Operation } from "../../state/ops";
 import { useCallback, useEffect, useState } from "react";
-import { Activity, Archive, LockKeyhole, MonitorSmartphone, Save, ShieldCheck, Users } from "lucide-react";
+import {
+  Activity,
+  Archive,
+  LockKeyhole,
+  MonitorSmartphone,
+  Save,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
 import {
   Button,
   Card,
@@ -22,7 +30,13 @@ import { Drawer, useToast } from "../../ds/overlay";
 import { Banner, EmptyState } from "../../ds/feedback";
 import { fmtDateTime, requestFailureMessage } from "../../lib/format";
 import { Filter } from "../Inventory";
-import { getOperation, getSystemSettings, listAuditEvents, saveSystemSettings, type ApiSystemSettings } from "../../api/admin";
+import {
+  getOperation,
+  getSystemSettings,
+  listAuditEvents,
+  saveSystemSettings,
+  type ApiSystemSettings,
+} from "../../api/admin";
 import { invalidateSystemSettings, SYSTEM_SETTINGS_DEFAULTS } from "../../state/systemSettings";
 import type { ApiAuditEvent } from "../../api/types";
 import Clients from "./Clients";
@@ -280,7 +294,9 @@ function validateForm(form: SettingsFormState): string {
   const num = (x: string) => (/^\d+$/.test(x.trim()) ? Number(x.trim()) : NaN);
   const dec = (x: string) => (/^\d+(\.\d+)?$/.test(x.trim()) ? Number(x.trim()) : NaN);
   const intField = (value: number, min: number, max: number, label: string) =>
-    !Number.isInteger(value) || value < min || value > max ? `${label}必须在 ${min}–${max} 之间` : "";
+    !Number.isInteger(value) || value < min || value > max
+      ? `${label}必须在 ${min}–${max} 之间`
+      : "";
   if (form.default_account_type !== "long" && form.default_account_type !== "temp")
     return "默认账号类型必须为长期或临时";
   for (const [key, min, max, label] of [
@@ -320,7 +336,8 @@ function validateForm(form: SettingsFormState): string {
   if (Number.isNaN(cap) || cap < 0 || cap > 100000)
     return "异常流量告警上限必须为 0（禁用）或 0–100000 Mbps 之间的值";
   if (cap > 0 && cap < floor) return "异常流量告警上限不能低于下限";
-  if (parseWarnDays(form.cert_expiry_warn_days).error) return "证书到期提醒：" + parseWarnDays(form.cert_expiry_warn_days).error;
+  if (parseWarnDays(form.cert_expiry_warn_days).error)
+    return "证书到期提醒：" + parseWarnDays(form.cert_expiry_warn_days).error;
   return "";
 }
 
@@ -350,7 +367,8 @@ function Policies() {
     void load();
   }, [load]);
 
-  const set = (patch: Partial<SettingsFormState>) => setForm((prev) => (prev ? { ...prev, ...patch } : prev));
+  const set = (patch: Partial<SettingsFormState>) =>
+    setForm((prev) => (prev ? { ...prev, ...patch } : prev));
 
   const save = async () => {
     if (!form) return;
@@ -384,7 +402,10 @@ function Policies() {
     setError("");
   };
 
-  const changed = form !== null && original !== null && editableKey(formToSettings(form)) !== editableKey(original);
+  const changed =
+    form !== null &&
+    original !== null &&
+    editableKey(formToSettings(form)) !== editableKey(original);
 
   return (
     <div className="space-y-4">
@@ -400,19 +421,40 @@ function Policies() {
       {form && !loading && (
         <div className="grid gap-4 lg:grid-cols-2">
           <Card>
-            <CardHeader title={<span className="flex items-center gap-2"><Users size={18} className="text-ok" />账号策略</span>} />
+            <CardHeader
+              title={
+                <span className="flex items-center gap-2">
+                  <Users size={18} className="text-ok" />
+                  账号策略
+                </span>
+              }
+            />
             <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
               <Field label="默认账号类型" hint="新建账号对话框的默认选择">
-                <Select value={form.default_account_type} onChange={(e) => set({ default_account_type: e.target.value as "long" | "temp" })}>
+                <Select
+                  value={form.default_account_type}
+                  onChange={(e) => set({ default_account_type: e.target.value as "long" | "temp" })}
+                >
                   <option value="long">长期账号</option>
                   <option value="temp">临时账号</option>
                 </Select>
               </Field>
               <Field label="临时账号默认期限（天）" hint="1–3650">
-                <Input inputMode="numeric" value={form.temp_account_default_days} onChange={(e) => set({ temp_account_default_days: e.target.value })} />
+                <Input
+                  inputMode="numeric"
+                  value={form.temp_account_default_days}
+                  onChange={(e) => set({ temp_account_default_days: e.target.value })}
+                />
               </Field>
-              <Field label="账号到期提醒（天）" hint="1–3650；有效临时账号剩余有效期不超过该天数时生成告警">
-                <Input inputMode="numeric" value={form.account_expiry_warn_days} onChange={(e) => set({ account_expiry_warn_days: e.target.value })} />
+              <Field
+                label="账号到期提醒（天）"
+                hint="1–3650；有效临时账号剩余有效期不超过该天数时生成告警"
+              >
+                <Input
+                  inputMode="numeric"
+                  value={form.account_expiry_warn_days}
+                  onChange={(e) => set({ account_expiry_warn_days: e.target.value })}
+                />
               </Field>
             </div>
             <div className="border-t border-line px-4 py-3">
@@ -427,30 +469,60 @@ function Policies() {
             </div>
           </Card>
           <Card>
-            <CardHeader title={<span className="flex items-center gap-2"><MonitorSmartphone size={18} className="text-brand" />证书策略</span>} />
+            <CardHeader
+              title={
+                <span className="flex items-center gap-2">
+                  <MonitorSmartphone size={18} className="text-brand" />
+                  证书策略
+                </span>
+              }
+            />
             <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
               <Field label="每用户证书上限（台）" hint="1–100；影响签发与申请的额度校验">
-                <Input inputMode="numeric" value={form.certificate_limit_per_user} onChange={(e) => set({ certificate_limit_per_user: e.target.value })} />
+                <Input
+                  inputMode="numeric"
+                  value={form.certificate_limit_per_user}
+                  onChange={(e) => set({ certificate_limit_per_user: e.target.value })}
+                />
               </Field>
               <Field
                 label="证书到期提醒梯度（天）"
                 hint="逗号分隔，1–3650，去重后自动降序；保存后每轮检测对每个梯度生成告警"
               >
-                <Input value={form.cert_expiry_warn_days} onChange={(e) => set({ cert_expiry_warn_days: e.target.value })} placeholder="30, 14, 7, 1" />
+                <Input
+                  value={form.cert_expiry_warn_days}
+                  onChange={(e) => set({ cert_expiry_warn_days: e.target.value })}
+                  placeholder="30, 14, 7, 1"
+                />
               </Field>
             </div>
           </Card>
           <Card>
-            <CardHeader title={<span className="flex items-center gap-2"><ShieldCheck size={18} className="text-brand" />会话与安全</span>} />
+            <CardHeader
+              title={
+                <span className="flex items-center gap-2">
+                  <ShieldCheck size={18} className="text-brand" />
+                  会话与安全
+                </span>
+              }
+            />
             <div className="flex flex-col gap-5 px-4 py-4">
               <div>
                 <p className="mb-3 text-xs font-semibold text-ink-3">会话时长</p>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="会话空闲时长（分钟）" hint="1–1440；新登录生效">
-                    <Input inputMode="numeric" value={form.session_idle_minutes} onChange={(e) => set({ session_idle_minutes: e.target.value })} />
+                    <Input
+                      inputMode="numeric"
+                      value={form.session_idle_minutes}
+                      onChange={(e) => set({ session_idle_minutes: e.target.value })}
+                    />
                   </Field>
                   <Field label="会话绝对时长（分钟）" hint="1–14400；新登录生效">
-                    <Input inputMode="numeric" value={form.session_absolute_minutes} onChange={(e) => set({ session_absolute_minutes: e.target.value })} />
+                    <Input
+                      inputMode="numeric"
+                      value={form.session_absolute_minutes}
+                      onChange={(e) => set({ session_absolute_minutes: e.target.value })}
+                    />
                   </Field>
                 </div>
               </div>
@@ -458,35 +530,81 @@ function Policies() {
                 <p className="mb-3 text-xs font-semibold text-ink-3">认证与锁定</p>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="登录锁定阈值（次）" hint="1–100；连续失败达到该次数即锁定">
-                    <Input inputMode="numeric" value={form.login_limit} onChange={(e) => set({ login_limit: e.target.value })} />
+                    <Input
+                      inputMode="numeric"
+                      value={form.login_limit}
+                      onChange={(e) => set({ login_limit: e.target.value })}
+                    />
                   </Field>
                   <Field label="登录锁定时长（分钟）" hint="1–1440">
-                    <Input inputMode="numeric" value={form.login_lock_minutes} onChange={(e) => set({ login_lock_minutes: e.target.value })} />
+                    <Input
+                      inputMode="numeric"
+                      value={form.login_lock_minutes}
+                      onChange={(e) => set({ login_lock_minutes: e.target.value })}
+                    />
                   </Field>
-                  <Field label="VPN 认证锁定阈值（次）" hint="1–100；VPN 连接密码连续输错达到该次数即锁定">
-                    <Input inputMode="numeric" value={form.vpn_auth_fail_limit} onChange={(e) => set({ vpn_auth_fail_limit: e.target.value })} />
+                  <Field
+                    label="VPN 认证锁定阈值（次）"
+                    hint="1–100；VPN 连接密码连续输错达到该次数即锁定"
+                  >
+                    <Input
+                      inputMode="numeric"
+                      value={form.vpn_auth_fail_limit}
+                      onChange={(e) => set({ vpn_auth_fail_limit: e.target.value })}
+                    />
                   </Field>
                   <Field label="VPN 认证锁定时长（分钟）" hint="1–1440；到期自动解锁">
-                    <Input inputMode="numeric" value={form.vpn_auth_lock_minutes} onChange={(e) => set({ vpn_auth_lock_minutes: e.target.value })} />
+                    <Input
+                      inputMode="numeric"
+                      value={form.vpn_auth_lock_minutes}
+                      onChange={(e) => set({ vpn_auth_lock_minutes: e.target.value })}
+                    />
                   </Field>
                   <Field label="密码最小长度（位）" hint="6–128；影响所有密码校验">
-                    <Input inputMode="numeric" value={form.password_min_length} onChange={(e) => set({ password_min_length: e.target.value })} />
+                    <Input
+                      inputMode="numeric"
+                      value={form.password_min_length}
+                      onChange={(e) => set({ password_min_length: e.target.value })}
+                    />
                   </Field>
                 </div>
               </div>
             </div>
           </Card>
           <Card>
-            <CardHeader title={<span className="flex items-center gap-2"><Activity size={18} className="text-warn" />异常流量告警</span>} desc="按证书检测流量突增；默认开启" />
+            <CardHeader
+              title={
+                <span className="flex items-center gap-2">
+                  <Activity size={18} className="text-warn" />
+                  异常流量告警
+                </span>
+              }
+              desc="按证书检测流量突增；默认开启"
+            />
             <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
               <Field label="基线倍数" hint="1–1000；当前 5 分钟速率超过证书自身基线的该倍数时告警">
-                <Input inputMode="decimal" value={form.traffic_alert_baseline_multiplier} onChange={(e) => set({ traffic_alert_baseline_multiplier: e.target.value })} />
+                <Input
+                  inputMode="decimal"
+                  value={form.traffic_alert_baseline_multiplier}
+                  onChange={(e) => set({ traffic_alert_baseline_multiplier: e.target.value })}
+                />
               </Field>
               <Field label="告警下限（Mbps）" hint="0–100000；低于该速率不告警，防止空闲链路误报">
-                <Input inputMode="decimal" value={form.traffic_alert_min_rate_mbps} onChange={(e) => set({ traffic_alert_min_rate_mbps: e.target.value })} />
+                <Input
+                  inputMode="decimal"
+                  value={form.traffic_alert_min_rate_mbps}
+                  onChange={(e) => set({ traffic_alert_min_rate_mbps: e.target.value })}
+                />
               </Field>
-              <Field label="告警上限（Mbps）" hint="0 表示禁用；达到该绝对速率即告警；证书无足够基线历史时仅上限可触发">
-                <Input inputMode="decimal" value={form.traffic_alert_max_rate_mbps} onChange={(e) => set({ traffic_alert_max_rate_mbps: e.target.value })} />
+              <Field
+                label="告警上限（Mbps）"
+                hint="0 表示禁用；达到该绝对速率即告警；证书无足够基线历史时仅上限可触发"
+              >
+                <Input
+                  inputMode="decimal"
+                  value={form.traffic_alert_max_rate_mbps}
+                  onChange={(e) => set({ traffic_alert_max_rate_mbps: e.target.value })}
+                />
               </Field>
             </div>
             <div className="border-t border-line px-4 py-3">
@@ -501,19 +619,46 @@ function Policies() {
             </div>
           </Card>
           <Card>
-            <CardHeader title={<span className="flex items-center gap-2"><Archive size={18} className="text-warn" />保留与备份</span>} desc="0 表示禁用该类自动清理" />
+            <CardHeader
+              title={
+                <span className="flex items-center gap-2">
+                  <Archive size={18} className="text-warn" />
+                  保留与备份
+                </span>
+              }
+              desc="0 表示禁用该类自动清理"
+            />
             <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
               <Field label="审计记录保留期限（天）" hint="0 禁用；1–3650">
-                <Input inputMode="numeric" value={form.audit_retention_days} onChange={(e) => set({ audit_retention_days: e.target.value })} />
+                <Input
+                  inputMode="numeric"
+                  value={form.audit_retention_days}
+                  onChange={(e) => set({ audit_retention_days: e.target.value })}
+                />
               </Field>
               <Field label="连接记录保留期限（天）" hint="0 禁用；1–3650">
-                <Input inputMode="numeric" value={form.connection_retention_days} onChange={(e) => set({ connection_retention_days: e.target.value })} />
+                <Input
+                  inputMode="numeric"
+                  value={form.connection_retention_days}
+                  onChange={(e) => set({ connection_retention_days: e.target.value })}
+                />
               </Field>
               <Field label="备份保留期限（天）" hint="0 禁用；1–3650；到期自动删除归档与记录">
-                <Input inputMode="numeric" value={form.backup_retention_days} onChange={(e) => set({ backup_retention_days: e.target.value })} />
+                <Input
+                  inputMode="numeric"
+                  value={form.backup_retention_days}
+                  onChange={(e) => set({ backup_retention_days: e.target.value })}
+                />
               </Field>
-              <Field label="通知保留期限（天）" hint="0 禁用；1–3650；仅自动删除已处理通知，待处理通知始终保留">
-                <Input inputMode="numeric" value={form.notification_retention_days} onChange={(e) => set({ notification_retention_days: e.target.value })} />
+              <Field
+                label="通知保留期限（天）"
+                hint="0 禁用；1–3650；仅自动删除已处理通知，待处理通知始终保留"
+              >
+                <Input
+                  inputMode="numeric"
+                  value={form.notification_retention_days}
+                  onChange={(e) => set({ notification_retention_days: e.target.value })}
+                />
               </Field>
             </div>
           </Card>
@@ -585,20 +730,22 @@ function Journal({ request }: { request: string }) {
     value: filters[k] || "",
     set: (v: string) => set({ ...filters, [k]: v }),
   });
-  const rows = entries.filter((x) =>
-    (["actor", "action", "request_id", "target_id"] as const).every((k) => {
-      const q = (filters[k] || "").trim().toLowerCase();
-      if (!q) return true;
-      // Action and target searches also match the Chinese label and name.
-      if (k === "action") {
-        return `${x.action} ${x.action_label ?? ""}`.toLowerCase().includes(q);
-      }
-      if (k === "target_id") {
-        return `${x.target_id ?? ""} ${x.target_name ?? ""}`.toLowerCase().includes(q);
-      }
-      return String(x[k] ?? "").toLowerCase().includes(q);
-    }) &&
-    (["source", "result"] as const).every((k) => !filters[k] || x[k] === filters[k]),
+  const rows = entries.filter(
+    (x) =>
+      (["actor", "action", "request_id", "target_id"] as const).every((k) => {
+        const q = (filters[k] || "").trim().toLowerCase();
+        if (!q) return true;
+        // Action and target searches also match the Chinese label and name.
+        if (k === "action") {
+          return `${x.action} ${x.action_label ?? ""}`.toLowerCase().includes(q);
+        }
+        if (k === "target_id") {
+          return `${x.target_id ?? ""} ${x.target_name ?? ""}`.toLowerCase().includes(q);
+        }
+        return String(x[k] ?? "")
+          .toLowerCase()
+          .includes(q);
+      }) && (["source", "result"] as const).every((k) => !filters[k] || x[k] === filters[k]),
   );
   return (
     <div className="space-y-4">
@@ -721,7 +868,9 @@ function Journal({ request }: { request: string }) {
                   <span>
                     {selected.action_label || selected.action}
                     {selected.action_label && selected.action_label !== selected.action && (
-                      <span className="mt-0.5 block font-mono text-xs text-ink-3">{selected.action}</span>
+                      <span className="mt-0.5 block font-mono text-xs text-ink-3">
+                        {selected.action}
+                      </span>
                     )}
                   </span>
                 ),
@@ -743,7 +892,9 @@ function Journal({ request }: { request: string }) {
                 label: "结果",
                 value: (
                   <span title={selected.result}>
-                    <Tag tone={resultTone(selected.result)}>{auditResultLabels[selected.result] || selected.result}</Tag>
+                    <Tag tone={resultTone(selected.result)}>
+                      {auditResultLabels[selected.result] || selected.result}
+                    </Tag>
                   </span>
                 ),
               },
@@ -753,7 +904,10 @@ function Journal({ request }: { request: string }) {
                 value: selected.created_at.replace("T", " ").slice(0, 19),
               },
               { label: "来源", value: auditSourceLabels[selected.source] || selected.source },
-              { label: "请求 ID", value: <span className="font-mono text-xs">{selected.request_id}</span> },
+              {
+                label: "请求 ID",
+                value: <span className="font-mono text-xs">{selected.request_id}</span>,
+              },
               {
                 label: "关联任务",
                 value: detail ? (
@@ -794,7 +948,9 @@ function Journal({ request }: { request: string }) {
 export default function System() {
   const { path } = useRouter();
   const request = new URLSearchParams(path.split("?")[1] ?? "").get("request") || "";
-  const [tab, choose] = useState<"全局策略" | "操作审计" | "客户端安装包">(request ? "操作审计" : "全局策略");
+  const [tab, choose] = useState<"全局策略" | "操作审计" | "客户端安装包">(
+    request ? "操作审计" : "全局策略",
+  );
   return (
     <>
       <PageHeader title="系统管理" />

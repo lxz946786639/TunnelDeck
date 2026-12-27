@@ -1,8 +1,5 @@
 import { useEffect, useState } from "react";
-import {
-  RefreshCw,
-  RotateCcw,
-} from "lucide-react";
+import { RefreshCw, RotateCcw } from "lucide-react";
 import { PageHeader, Button, Tabs, Card, SearchInput, CardHeader } from "../../ds/primitives";
 import { Banner, EmptyState, LoadingBlock } from "../../ds/feedback";
 import { DataTable, FilterBar } from "../../ds/table";
@@ -156,8 +153,10 @@ function Logs() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source]);
 
-  const list = entries.filter((e) =>
-    !q || (e.message + (e.actor ?? "") + (e.action ?? "")).toLowerCase().includes(q.toLowerCase()),
+  const list = entries.filter(
+    (e) =>
+      !q ||
+      (e.message + (e.actor ?? "") + (e.action ?? "")).toLowerCase().includes(q.toLowerCase()),
   );
 
   return (
@@ -207,7 +206,7 @@ function Logs() {
               {list.map((e, i) => (
                 <li key={e.id ?? i} className="flex flex-wrap gap-2 px-4 py-2">
                   <span className="shrink-0 text-ink-3">
-                    {e.created_at ? fmtDateTime(e.created_at, true) : e.read_at ?? ""}
+                    {e.created_at ? fmtDateTime(e.created_at, true) : (e.read_at ?? "")}
                   </span>
                   <span className="min-w-0 flex-1 break-all text-ink-2">{e.message}</span>
                 </li>
@@ -264,7 +263,11 @@ function Diagnostics() {
               const r = results[x[0]];
               if (!r || r === "loading") return <Tag tone="unk">未检查</Tag>;
               if (r === "error") return <Tag tone="bad">执行失败</Tag>;
-              return <Tag tone={r.status === "ok" ? "ok" : "bad"}>{r.status === "ok" ? "通过" : "未通过"}</Tag>;
+              return (
+                <Tag tone={r.status === "ok" ? "ok" : "bad"}>
+                  {r.status === "ok" ? "通过" : "未通过"}
+                </Tag>
+              );
             },
           },
           {
@@ -277,7 +280,10 @@ function Diagnostics() {
               return (
                 <span className="break-all text-xs text-ink-2">
                   {Object.entries(details)
-                    .map(([k, v]) => k + ": " + (typeof v === "object" ? JSON.stringify(v) : String(v)))
+                    .map(
+                      ([k, v]) =>
+                        k + ": " + (typeof v === "object" ? JSON.stringify(v) : String(v)),
+                    )
                     .join(" · ")
                     .slice(0, 160)}
                 </span>
@@ -338,9 +344,12 @@ function ServiceHealth({ refreshKey }: { refreshKey: number }) {
             ? {
                 kind: "ok",
                 detail:
-                  "版本 " + (status.version || "未知") +
-                  " · 在线会话 " + status.sessions +
-                  " · PID " + (status.pid ?? "—") +
+                  "版本 " +
+                  (status.version || "未知") +
+                  " · 在线会话 " +
+                  status.sessions +
+                  " · PID " +
+                  (status.pid ?? "—") +
                   (status.uptime ? " · 运行 " + status.uptime : ""),
                 at: status.checked_at,
               }
@@ -348,7 +357,11 @@ function ServiceHealth({ refreshKey }: { refreshKey: number }) {
         );
       })
       .catch((cause) => {
-        if (alive) setOpenvpn({ kind: "error", message: requestFailureMessage(cause, "OpenVPN 状态读取失败") });
+        if (alive)
+          setOpenvpn({
+            kind: "error",
+            message: requestFailureMessage(cause, "OpenVPN 状态读取失败"),
+          });
       });
     runDiagnostic("agent_health")
       .then((result) => {
@@ -360,7 +373,8 @@ function ServiceHealth({ refreshKey }: { refreshKey: number }) {
         }
       })
       .catch((cause) => {
-        if (alive) setAgent({ kind: "error", message: requestFailureMessage(cause, "控制代理探测失败") });
+        if (alive)
+          setAgent({ kind: "error", message: requestFailureMessage(cause, "控制代理探测失败") });
       });
     runDiagnostic("database_backup_status")
       .then((result) => {
@@ -373,7 +387,8 @@ function ServiceHealth({ refreshKey }: { refreshKey: number }) {
         }
       })
       .catch((cause) => {
-        if (alive) setDatabase({ kind: "error", message: requestFailureMessage(cause, "数据库探测失败") });
+        if (alive)
+          setDatabase({ kind: "error", message: requestFailureMessage(cause, "数据库探测失败") });
       });
     return () => {
       alive = false;
@@ -430,10 +445,7 @@ export default function Operations() {
         actions={
           tab === "服务健康" ? (
             <>
-              <Button
-                icon={<RefreshCw size={15} />}
-                onClick={() => setHealthKey((key) => key + 1)}
-              >
+              <Button icon={<RefreshCw size={15} />} onClick={() => setHealthKey((key) => key + 1)}>
                 重新采集
               </Button>
               {tab === "服务健康" && (
@@ -454,10 +466,12 @@ export default function Operations() {
         <div className="overflow-x-auto">
           <Tabs
             className="min-w-max"
-            tabs={["服务健康", "服务日志", "操作任务", "回收站", "备份与恢复", "只读诊断"].map((key) => ({
-              key,
-              label: key,
-            }))}
+            tabs={["服务健康", "服务日志", "操作任务", "回收站", "备份与恢复", "只读诊断"].map(
+              (key) => ({
+                key,
+                label: key,
+              }),
+            )}
             value={tab}
             onChange={(k) => set(k as typeof tab)}
           />

@@ -20,7 +20,8 @@ export default function PasswordForm({
     e.preventDefault();
     const issues: Record<string, string> = {};
     if (!current.trim()) issues.current = "请输入当前密码";
-    if (Array.from(next.trim()).length < settings.password_min_length) issues.next = `新密码至少 ${settings.password_min_length} 位`;
+    if (Array.from(next.trim()).length < settings.password_min_length)
+      issues.next = `新密码至少 ${settings.password_min_length} 位`;
     else if (current === next) issues.next = "新密码不能与当前密码相同";
     if (!confirm) issues.confirm = "请再次输入新密码";
     else if (confirm !== next) issues.confirm = "两次输入的新密码不一致";

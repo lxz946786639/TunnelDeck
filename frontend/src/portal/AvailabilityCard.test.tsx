@@ -23,7 +23,11 @@ describe("Portal AvailabilityCard", () => {
   });
 
   it("renders the monitor panel when monitoring is enabled", async () => {
-    mocks.myEndpointMonitor.mockResolvedValue({ enabled: true, window_days: 7, stats: enabledStats });
+    mocks.myEndpointMonitor.mockResolvedValue({
+      enabled: true,
+      window_days: 7,
+      stats: enabledStats,
+    });
     render(<AvailabilityCard />);
     expect(await screen.findByText("100.00%")).toBeInTheDocument();
     expect(screen.getByText("可用性 · 近 7 天")).toBeInTheDocument();

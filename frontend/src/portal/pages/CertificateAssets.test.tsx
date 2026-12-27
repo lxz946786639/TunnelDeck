@@ -1,6 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import CertificateAssets, { certificateDeletable, certificateDownloadable, certificateReissuable, certificateRevoked, expiryText } from "./CertificateAssets";
+import CertificateAssets, {
+  certificateDeletable,
+  certificateDownloadable,
+  certificateReissuable,
+  certificateRevoked,
+  expiryText,
+} from "./CertificateAssets";
 import { RouterProvider } from "../../lib/router";
 import { ApiClientError } from "../../api/client";
 
@@ -19,12 +25,23 @@ const mocks = vi.hoisted(() => ({
   tempRoutes: ["10.8.0.0/24"],
   renewMyCertificateAsset: vi.fn(),
   myCertificateOperation: vi.fn(),
-  quickRequest: vi.fn(() => Promise.resolve({
-    request_id: "r-temp",
-    certificate_id: "c-temp",
-    operation_id: "op-1",
-    request: { id: "r-temp", certificateId: "c-temp", certificateType: "temp", kind: "quick_temp", certificateName: "zhangsan-Ab12Cd", status: "approved", displayState: "issuing", credentialDeliveryReady: false },
-  })),
+  quickRequest: vi.fn(() =>
+    Promise.resolve({
+      request_id: "r-temp",
+      certificate_id: "c-temp",
+      operation_id: "op-1",
+      request: {
+        id: "r-temp",
+        certificateId: "c-temp",
+        certificateType: "temp",
+        kind: "quick_temp",
+        certificateName: "zhangsan-Ab12Cd",
+        status: "approved",
+        displayState: "issuing",
+        credentialDeliveryReady: false,
+      },
+    }),
+  ),
   renameCertificateAsset: vi.fn(),
   addRequest: vi.fn(),
   revealRequestPassword: vi.fn(),
@@ -71,11 +88,13 @@ vi.mock("../../api/portal", () => ({
   deleteMyCertificateAsset: vi.fn(),
   myCertificateOperation: mocks.myCertificateOperation,
   renewMyCertificateAsset: mocks.renewMyCertificateAsset,
-  getPoolAvailable: vi.fn(() => Promise.resolve({
-    pool: { name: "default", cidr: "10.8.0.0/24", server_address: "10.8.0.1" },
-    available: ["10.8.0.2", "10.8.0.3"],
-    next: "10.8.0.2",
-  })),
+  getPoolAvailable: vi.fn(() =>
+    Promise.resolve({
+      pool: { name: "default", cidr: "10.8.0.0/24", server_address: "10.8.0.1" },
+      available: ["10.8.0.2", "10.8.0.3"],
+      next: "10.8.0.2",
+    }),
+  ),
 }));
 
 const base = {
@@ -140,17 +159,27 @@ describe("certificate reissuable predicate", () => {
     expect(certificateReissuable({ ...base, certStatus: "failed" } as never)).toBe(true);
     expect(certificateDeletable({ ...base, certStatus: "failed" } as never)).toBe(true);
     expect(certificateDeletable({ ...base, certStatus: "valid" } as never)).toBe(false);
-    expect(expiryText({ ...base, certificate_type: "normal", certStatus: "failed" } as never)).toContain("重签");
-    expect(expiryText({ ...base, certificate_type: "temp", certStatus: "failed" } as never)).toContain("删除后重新申请");
+    expect(
+      expiryText({ ...base, certificate_type: "normal", certStatus: "failed" } as never),
+    ).toContain("重签");
+    expect(
+      expiryText({ ...base, certificate_type: "temp", certStatus: "failed" } as never),
+    ).toContain("删除后重新申请");
   });
 
   it("shows remaining hours when less than one day remains", () => {
     const inFiveHours = new Date(Date.now() + 5 * 3600000 + 5 * 60000).toISOString();
-    expect(expiryText({ ...base, certStatus: "expiring", notAfter: inFiveHours } as never)).toContain("到期（剩余 5 小时）");
+    expect(
+      expiryText({ ...base, certStatus: "expiring", notAfter: inFiveHours } as never),
+    ).toContain("到期（剩余 5 小时）");
     const inTwoDays = new Date(Date.now() + 2 * 86400000 + 5 * 60000).toISOString();
-    expect(expiryText({ ...base, certStatus: "expiring", notAfter: inTwoDays } as never)).toContain("到期（剩余 2 天）");
+    expect(expiryText({ ...base, certStatus: "expiring", notAfter: inTwoDays } as never)).toContain(
+      "到期（剩余 2 天）",
+    );
     const past = new Date(Date.now() - 60000).toISOString();
-    expect(expiryText({ ...base, certStatus: "expired", notAfter: past } as never)).toContain("过期");
+    expect(expiryText({ ...base, certStatus: "expired", notAfter: past } as never)).toContain(
+      "过期",
+    );
   });
 
   it("identifies revoked certificates for the credential-close gate", () => {
@@ -192,7 +221,9 @@ describe("CertificateAssets page", () => {
   });
 
   it("keeps download, rename and credential entries for valid certificates", () => {
-    mocks.certificates = [{ ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" }];
+    mocks.certificates = [
+      { ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" },
+    ];
     mocks.requests = [
       {
         id: "r-2",
@@ -229,7 +260,14 @@ describe("CertificateAssets page", () => {
 
   it("offers reissue and delete for failed normal certificates", () => {
     mocks.certificates = [
-      { ...base, id: "c-failed-normal", name: "失败普通证书", certificate_type: "normal", certStatus: "failed", current_cn: "td-dev-failed" },
+      {
+        ...base,
+        id: "c-failed-normal",
+        name: "失败普通证书",
+        certificate_type: "normal",
+        certStatus: "failed",
+        current_cn: "td-dev-failed",
+      },
     ];
     render(
       <RouterProvider>
@@ -246,7 +284,14 @@ describe("CertificateAssets page", () => {
 
   it("offers delete but no reissue for failed temporary certificates", () => {
     mocks.certificates = [
-      { ...base, id: "c-failed-temp", name: "失败临时证书", certificate_type: "temp", certStatus: "failed", current_cn: "test1-LY7tG5" },
+      {
+        ...base,
+        id: "c-failed-temp",
+        name: "失败临时证书",
+        certificate_type: "temp",
+        certStatus: "failed",
+        current_cn: "test1-LY7tG5",
+      },
     ];
     render(
       <RouterProvider>
@@ -262,7 +307,14 @@ describe("CertificateAssets page", () => {
 
   it("frees the temporary quota when the latest issuance request failed", () => {
     mocks.certificates = [
-      { ...base, id: "c-failed-temp", name: "失败临时证书", certificate_type: "temp", certStatus: "failed", current_cn: "test1-LY7tG5" },
+      {
+        ...base,
+        id: "c-failed-temp",
+        name: "失败临时证书",
+        certificate_type: "temp",
+        certStatus: "failed",
+        current_cn: "test1-LY7tG5",
+      },
     ];
     mocks.requests = [
       {
@@ -301,7 +353,9 @@ describe("CertificateAssets page", () => {
     expect(screen.getByText(/路由策略沿用证书现有配置/)).toBeInTheDocument();
   });
   it("opens certificate type choice from 申请新增证书 and explains both types", () => {
-    mocks.certificates = [{ ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" }];
+    mocks.certificates = [
+      { ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" },
+    ];
     render(
       <RouterProvider>
         <CertificateAssets id="" />
@@ -323,9 +377,29 @@ describe("CertificateAssets page", () => {
 
   it("keeps 申请新增证书 available when normal quota is full and enters normal form", async () => {
     mocks.certificates = [
-      { ...base, id: "c-1", certificate_type: "normal", certStatus: "valid", current_cn: "td-dev-1" },
-      { ...base, id: "c-2", certificate_type: "normal", name: "工作电脑2", certStatus: "valid", current_cn: "td-dev-2" },
-      { ...base, id: "c-3", certificate_type: "normal", name: "工作电脑3", certStatus: "valid", current_cn: "td-dev-3" },
+      {
+        ...base,
+        id: "c-1",
+        certificate_type: "normal",
+        certStatus: "valid",
+        current_cn: "td-dev-1",
+      },
+      {
+        ...base,
+        id: "c-2",
+        certificate_type: "normal",
+        name: "工作电脑2",
+        certStatus: "valid",
+        current_cn: "td-dev-2",
+      },
+      {
+        ...base,
+        id: "c-3",
+        certificate_type: "normal",
+        name: "工作电脑3",
+        certStatus: "valid",
+        current_cn: "td-dev-3",
+      },
     ];
     render(
       <RouterProvider>
@@ -368,7 +442,12 @@ describe("CertificateAssets page", () => {
       displayState: "issuing",
       credentialDeliveryReady: false,
     };
-    mocks.quickRequest.mockResolvedValue({ request_id: "r-temp", certificate_id: "c-temp", operation_id: "op-1", request: created });
+    mocks.quickRequest.mockResolvedValue({
+      request_id: "r-temp",
+      certificate_id: "c-temp",
+      operation_id: "op-1",
+      request: created,
+    });
     render(
       <RouterProvider>
         <CertificateAssets id="" />
@@ -412,7 +491,9 @@ describe("CertificateAssets page", () => {
     expect(within(dialog).getByText(/会自动更新证书状态/)).toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: /确认续期 12 小时/ })).not.toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: /确认续期 12 小时/ })).not.toBeInTheDocument(),
+    );
     expect(mocks.renewMyCertificateAsset).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "续期" }));
@@ -459,7 +540,9 @@ describe("CertificateAssets page", () => {
         <CertificateAssets id="" />
       </RouterProvider>,
     );
-    expect(screen.getAllByText("临时证书已按新命名规则重建，请重新下载配置并查看新凭据。").length).toBeGreaterThan(0);
+    expect(
+      screen.getAllByText("临时证书已按新命名规则重建，请重新下载配置并查看新凭据。").length,
+    ).toBeGreaterThan(0);
     expect(screen.getByRole("button", { name: "查看凭据" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "下载配置" })).toBeInTheDocument();
   });
@@ -504,7 +587,9 @@ describe("CertificateAssets page", () => {
   });
 
   it("hides credential button after one-time credential is acknowledged", () => {
-    mocks.certificates = [{ ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" }];
+    mocks.certificates = [
+      { ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" },
+    ];
     mocks.requests = [
       {
         id: "r-3",
@@ -528,7 +613,9 @@ describe("CertificateAssets page", () => {
   });
 
   it("shows credential button for unsaved session credential", () => {
-    mocks.certificates = [{ ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" }];
+    mocks.certificates = [
+      { ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" },
+    ];
     mocks.requests = [
       {
         id: "r-4",
@@ -551,7 +638,9 @@ describe("CertificateAssets page", () => {
   });
 
   it("opens the merged requests dialog from the certificate list header", () => {
-    mocks.certificates = [{ ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" }];
+    mocks.certificates = [
+      { ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" },
+    ];
     mocks.requests = [
       {
         id: "r-5",
@@ -582,7 +671,15 @@ describe("CertificateAssets page", () => {
   });
 
   it("opens the filtered requests dialog from the certificate detail progress button", async () => {
-    mocks.certificates = [{ ...base, id: "c-1", certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" }];
+    mocks.certificates = [
+      {
+        ...base,
+        id: "c-1",
+        certStatus: "valid",
+        current_cn: "td-dev-1",
+        not_after: "2027-12-21T00:00:00Z",
+      },
+    ];
     mocks.requests = [
       {
         id: "r-6",
@@ -614,7 +711,12 @@ describe("CertificateAssets page", () => {
 });
 
 describe("Certificate safety notices", () => {
-  const validCert = { ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" };
+  const validCert = {
+    ...base,
+    certStatus: "valid",
+    current_cn: "td-dev-1",
+    not_after: "2027-12-21T00:00:00Z",
+  };
 
   it("shows the persistent safety banner with a link to the safety page", () => {
     mocks.certificates = [validCert];
@@ -624,7 +726,10 @@ describe("Certificate safety notices", () => {
       </RouterProvider>,
     );
     expect(screen.getByText(/请妥善保管证书，请勿外借，一机一用/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "查看安全须知" })).toHaveAttribute("href", "#/portal/security");
+    expect(screen.getByRole("link", { name: "查看安全须知" })).toHaveAttribute(
+      "href",
+      "#/portal/security",
+    );
   });
 
   it("reminds one-device-one-use inside the download dialog", () => {

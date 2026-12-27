@@ -241,7 +241,9 @@ function useInventoryState() {
       ]);
       if (!request.isLatest()) return;
       const userItems = Array.isArray(userResult?.items) ? userResult.items : [];
-      const certificateItems = Array.isArray(certificateResult?.items) ? certificateResult.items : [];
+      const certificateItems = Array.isArray(certificateResult?.items)
+        ? certificateResult.items
+        : [];
       const sessionItems = Array.isArray(sessionResult?.items) ? sessionResult.items : [];
       const mappedUsers = userItems.map(mapUser);
       const mappedCertificateAssets = certificateItems.map(mapCertificateAsset);

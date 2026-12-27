@@ -42,7 +42,12 @@ type Ctx = {
   status: SessionStatus;
   bootstrapError: string;
   retrySession: () => void;
-  login: (loginName: string, password: string, captchaId: string, captchaText: string) => Promise<LoginResult>;
+  login: (
+    loginName: string,
+    password: string,
+    captchaId: string,
+    captchaText: string,
+  ) => Promise<LoginResult>;
   completePasswordChange: (currentPassword?: string, newPassword?: string) => Promise<void>;
   updateDisplayName: (displayName: string) => Promise<void>;
   logout: () => void;
@@ -153,7 +158,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, [checkSession, status]);
 
-  const login = async (loginName: string, password: string, captchaId: string, captchaText: string): Promise<LoginResult> => {
+  const login = async (
+    loginName: string,
+    password: string,
+    captchaId: string,
+    captchaText: string,
+  ): Promise<LoginResult> => {
     try {
       const result = await loginApi(loginName, password, captchaId, captchaText);
       const next = fromApiUser(result.user);

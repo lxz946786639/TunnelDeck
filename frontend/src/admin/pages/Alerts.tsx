@@ -3,7 +3,15 @@ import { useEffect, useState } from "react";
 import { BellRing, ShieldAlert, Clock3, CircleCheck } from "lucide-react";
 import { useConfig } from "../ConfigStore";
 import { useSystemSettings } from "../../state/systemSettings";
-import { Card, PageHeader, Button, DescList, SearchInput, Textarea, Field } from "../../ds/primitives";
+import {
+  Card,
+  PageHeader,
+  Button,
+  DescList,
+  SearchInput,
+  Textarea,
+  Field,
+} from "../../ds/primitives";
 import { Drawer, useToast } from "../../ds/overlay";
 import { Tag, severityMeta, type Severity } from "../../ds/status";
 import { Banner } from "../../ds/feedback";
@@ -24,14 +32,17 @@ const stateTone = (state: string) =>
   state === "resolved" ? "ok" : state === "reopened" ? "bad" : state === "open" ? "warn" : "brand";
 
 const levelMeta = (level: string) => {
-  const sev = (level === "critical" || level === "warning" || level === "info" ? level : "info") as Severity;
+  const sev = (
+    level === "critical" || level === "warning" || level === "info" ? level : "info"
+  ) as Severity;
   return severityMeta[sev];
 };
 
 export default function Alerts() {
   const { path, navigate } = useRouter();
   const initialId = new URLSearchParams(path.split("?")[1]).get("id");
-  const { alerts, alertsLoading, alertsError, refreshAlerts, acknowledgeAlert, resolveAlert_ } = useConfig();
+  const { alerts, alertsLoading, alertsError, refreshAlerts, acknowledgeAlert, resolveAlert_ } =
+    useConfig();
   const settings = useSystemSettings();
   const { openOp, openedId } = useOps();
   const toast = useToast();
@@ -71,16 +82,15 @@ export default function Alerts() {
     };
   }, [initialId]);
 
-  const sourceAlerts = linkedAlert && !alerts.some((item) => item.id === linkedAlert.id)
-    ? [linkedAlert, ...alerts]
-    : alerts;
+  const sourceAlerts =
+    linkedAlert && !alerts.some((item) => item.id === linkedAlert.id)
+      ? [linkedAlert, ...alerts]
+      : alerts;
   const list = sourceAlerts.filter(
     (a) =>
       (!level || a.level === level) &&
       (!state || a.state === state) &&
-      (a.title + a.summary + a.code)
-        .toLowerCase()
-        .includes(q.trim().toLowerCase()),
+      (a.title + a.summary + a.code).toLowerCase().includes(q.trim().toLowerCase()),
   );
   const a = sourceAlerts.find((x) => x.id === id);
   const cards = [
@@ -104,7 +114,11 @@ export default function Alerts() {
     try {
       await acknowledgeAlert(a.id);
     } catch (cause) {
-      toast({ tone: "bad", title: "确认告警失败", desc: requestFailureMessage(cause, "请稍后重试") });
+      toast({
+        tone: "bad",
+        title: "确认告警失败",
+        desc: requestFailureMessage(cause, "请稍后重试"),
+      });
     } finally {
       setBusy(false);
     }
@@ -116,7 +130,11 @@ export default function Alerts() {
       await resolveAlert_(a.id, note.trim());
       setNote("");
     } catch (cause) {
-      toast({ tone: "bad", title: "标记已解决失败", desc: requestFailureMessage(cause, "请稍后重试") });
+      toast({
+        tone: "bad",
+        title: "标记已解决失败",
+        desc: requestFailureMessage(cause, "请稍后重试"),
+      });
     } finally {
       setBusy(false);
     }
@@ -161,7 +179,10 @@ export default function Alerts() {
       </div>
       {alertsError && (
         <Banner tone="bad" title="告警读取失败" className="mb-4">
-          {alertsError} · <button className="underline" onClick={() => void refreshAlerts()}>重试</button>
+          {alertsError} ·{" "}
+          <button className="underline" onClick={() => void refreshAlerts()}>
+            重试
+          </button>
         </Banner>
       )}
       {linkedMissing && (
@@ -258,9 +279,13 @@ export default function Alerts() {
         />
       </Card>
       <p className="mt-4 text-xs text-ink-2">
-        证书 / CA 到期提醒：{settings.cert_expiry_warn_days.join("、")} 天 · 账号到期提醒：{settings.account_expiry_warn_days} 天 · 登录锁定阈值：{settings.login_limit} 次 / {settings.login_lock_minutes} 分钟 · {settings.traffic_alert_enabled
+        证书 / CA 到期提醒：{settings.cert_expiry_warn_days.join("、")} 天 · 账号到期提醒：
+        {settings.account_expiry_warn_days} 天 · 登录锁定阈值：{settings.login_limit} 次 /{" "}
+        {settings.login_lock_minutes} 分钟 ·{" "}
+        {settings.traffic_alert_enabled
           ? `异常流量告警：超过基线 ${settings.traffic_alert_baseline_multiplier} 倍且 ≥ ${settings.traffic_alert_min_rate_mbps} Mbps${settings.traffic_alert_max_rate_mbps > 0 ? ` · 上限 ${settings.traffic_alert_max_rate_mbps} Mbps` : ""}`
-          : "异常流量告警：已关闭"}（均可在系统管理 → 全局策略调整）
+          : "异常流量告警：已关闭"}
+        （均可在系统管理 → 全局策略调整）
       </p>
       {a && (
         <Drawer
@@ -292,7 +317,9 @@ export default function Alerts() {
             <p className="text-sm leading-6 text-ink">{a.summary || "（无摘要）"}</p>
             {a.action && (
               <Link to={a.action.to} className="inline-flex">
-                <Button variant="primary" size="sm">{a.action.label}</Button>
+                <Button variant="primary" size="sm">
+                  {a.action.label}
+                </Button>
               </Link>
             )}
             <DescList
@@ -303,7 +330,11 @@ export default function Alerts() {
                 { label: "状态", value: stateLabels[a.state] ?? a.state },
                 { label: "检测命中", value: String(a.count) + " 次" },
                 { label: "首次检测", value: fmtDateTime(a.created_at, true) },
-                { label: "最近检测", value: fmtDateTime(a.last_seen_at, true) + "（" + fmtRelative(a.last_seen_at) + "）" },
+                {
+                  label: "最近检测",
+                  value:
+                    fmtDateTime(a.last_seen_at, true) + "（" + fmtRelative(a.last_seen_at) + "）",
+                },
               ]}
             />
             {a.detail && Object.keys(a.detail).length > 0 && (
@@ -316,7 +347,12 @@ export default function Alerts() {
             )}
             {a.state !== "resolved" && (
               <Field label="解决备注（可选）">
-                <Textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={200} />
+                <Textarea
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  rows={2}
+                  maxLength={200}
+                />
               </Field>
             )}
             <p className="text-xs text-ink-2">

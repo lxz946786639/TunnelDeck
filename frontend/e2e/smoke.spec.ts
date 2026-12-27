@@ -12,7 +12,11 @@ const admin = {
   note: "",
 };
 
-async function configureApi(page: Page, user = admin, options: { configured?: boolean; saved?: boolean } = {}) {
+async function configureApi(
+  page: Page,
+  user = admin,
+  options: { configured?: boolean; saved?: boolean } = {},
+) {
   let configured = options.configured ?? false;
   const calls: string[] = [];
   await page.route("**/api/v1/**", async (route: Route) => {
@@ -29,11 +33,24 @@ async function configureApi(page: Page, user = admin, options: { configured?: bo
       if (request.method() === "PUT") {
         const input = request.postDataJSON() as { remote_host: string; remote_port: number };
         configured = true;
-        return route.fulfill({ json: { ok: true, configured, endpoint: { ...input, updated_at: "2026-01-01T00:00:00Z" } } });
+        return route.fulfill({
+          json: {
+            ok: true,
+            configured,
+            endpoint: { ...input, updated_at: "2026-01-01T00:00:00Z" },
+          },
+        });
       }
       return route.fulfill({
         json: configured
-          ? { configured: true, endpoint: { remote_host: "vpn.example.com", remote_port: 1194, updated_at: "2026-01-01T00:00:00Z" } }
+          ? {
+              configured: true,
+              endpoint: {
+                remote_host: "vpn.example.com",
+                remote_port: 1194,
+                updated_at: "2026-01-01T00:00:00Z",
+              },
+            }
           : { configured: false, endpoint: null },
       });
     }
