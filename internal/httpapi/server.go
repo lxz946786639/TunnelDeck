@@ -1267,6 +1267,13 @@ func (s *Server) networkDefaults(w http.ResponseWriter, r *http.Request) {
 		AllowedRoutes: input.AllowedRoutes, DefaultRoutes: input.DefaultRoutes, AllowedDNS: input.AllowedDNS,
 		NATEnabled: input.NATEnabled, NATChain: natChain, ForwardEnabled: input.ForwardEnabled,
 	}
+	// 保存前校验默认值与批准范围自洽：默认 DNS / 默认推送网段越出批准范围时，
+	// 用户提交证书申请的策略快照会校验失败，导致所有申请被阻塞且错误对用户
+	// 不可理解。矛盾配置在保存入口直接拒绝，所有环境一致生效，不依赖前端。
+	if err := validateNetworkDefaultsConsistency(defaults); err != nil {
+		writeError(w, r, http.StatusBadRequest, "NETWORK_DEFAULTS_INVALID", err.Error(), nil)
+		return
+	}
 	if err := s.Store.SaveNetworkDefaults(r.Context(), defaults, &session.User.ID); err != nil {
 		writeError(w, r, http.StatusInternalServerError, "NETWORK_DEFAULTS_SAVE_FAILED", "全局默认保存失败", nil)
 		return

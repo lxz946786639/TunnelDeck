@@ -780,7 +780,11 @@ func (s *Server) myCertificateRequests(w http.ResponseWriter, r *http.Request) {
 	// draft; the admin replaces it on approval.
 	policy, err := buildRequestPolicySnapshot(defaults, routeCIDRs)
 	if err != nil {
-		writeError(w, r, http.StatusInternalServerError, "INVALID_POLICY", err.Error(), nil)
+		// The snapshot is built exclusively from server-owned data (network
+		// defaults + the server route table), so a failure here means the
+		// server's own defaults contradict their allowlists -- not a user
+		// error. Surface an actionable message instead of the raw policy text.
+		writeError(w, r, http.StatusServiceUnavailable, "SERVER_DEFAULTS_INCONSISTENT", "服务端默认网络配置与批准范围不一致，暂时无法提交证书申请，请联系管理员检查网络默认值", map[string]any{"detail": err.Error()})
 		return
 	}
 
@@ -3165,6 +3169,64 @@ func parsePrefixes(values []string) []netip.Prefix {
 
 	return result
 
+}
+
+// validateNetworkDefaultsConsistency rejects server-wide defaults that
+// contradict their own allowlists. Default DNS outside the approved DNS range,
+// or default push routes outside the approved route range, would make every
+// portal certificate request fail while building its policy snapshot (the
+// snapshot is validated with the same allowlists), blocking all submissions
+// with an opaque policy error. An empty allowlist means "unrestricted".
+func validateNetworkDefaultsConsistency(defaults store.NetworkDefaults) error {
+	allowedDNS := parsePrefixes(defaults.AllowedDNS)
+	for _, raw := range defaults.DNSServers {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		address, err := netip.ParseAddr(raw)
+		if err != nil || !address.Is4() {
+			return fmt.Errorf("默认 DNS %q 不是合法的 IPv4 地址", raw)
+		}
+		if len(allowedDNS) == 0 {
+			continue
+		}
+		allowed := false
+		for _, candidate := range allowedDNS {
+			if candidate.Contains(address) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return fmt.Errorf("默认 DNS %s 不在批准的 DNS 范围内，请调整默认 DNS 或批准范围", address)
+		}
+	}
+	allowedRoutes := parsePrefixes(defaults.AllowedRoutes)
+	for _, raw := range defaults.DefaultRoutes {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(raw)
+		if err != nil || !prefix.Addr().Is4() || prefix.Bits() == 0 {
+			return fmt.Errorf("默认推送网段 %q 不是合法的 IPv4 CIDR", raw)
+		}
+		if len(allowedRoutes) == 0 {
+			continue
+		}
+		allowed := false
+		for _, candidate := range allowedRoutes {
+			if candidate.Contains(prefix.Addr()) && candidate.Bits() <= prefix.Bits() {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return fmt.Errorf("默认推送网段 %s 不在批准的网段范围内", prefix.Masked())
+		}
+	}
+	return nil
 }
 
 // hostProbeReport is the normalized shape returned by /network/discover and

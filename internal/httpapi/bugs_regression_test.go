@@ -230,3 +230,82 @@ func TestNormalizeCertificateAssetPlatform(t *testing.T) {
 		}
 	}
 }
+
+// TestNetworkDefaultsSaveRejectsInconsistentDns guards the root cause of the
+// "DNS address is not allowed" certificate-request outage: default DNS outside
+// the approved DNS range used to be saved without complaint and only surfaced
+// later as an opaque policy error blocking every portal submission. The save
+// endpoint must reject the contradiction with 400 NETWORK_DEFAULTS_INVALID
+// before touching the database (validation runs pre-DB, so the dead-DB test
+// server still exercises the full path).
+func TestNetworkDefaultsSaveRejectsInconsistentDns(t *testing.T) {
+	s := newTestServer(t)
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			"dns outside approved range",
+			`{"mode":"split_tunnel","dns_servers":["114.114.114.114","8.8.8.8"],"allowed_routes":[],"allowed_dns":["114.114.114.114"],"nat_enabled":true,"nat_chain":"TunnelDeck","forward_enabled":true}`,
+		},
+		{
+			"dns not a valid IPv4 address",
+			`{"mode":"split_tunnel","dns_servers":["not-an-ip"],"allowed_routes":[],"allowed_dns":[],"nat_enabled":true,"nat_chain":"TunnelDeck","forward_enabled":true}`,
+		},
+	}
+	for _, tc := range cases {
+		rec := callHandler(t, s, s.networkDefaults, http.MethodPost, "/api/v1/network/defaults", tc.body)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s: expected 400, got %d: %s", tc.name, rec.Code, rec.Body.String())
+		}
+		if code := decodeError(t, rec).Code; code != "NETWORK_DEFAULTS_INVALID" {
+			t.Fatalf("%s: expected NETWORK_DEFAULTS_INVALID, got %s: %s", tc.name, code, rec.Body.String())
+		}
+	}
+}
+
+// TestNetworkDefaultsSaveRejectsDefaultRouteOutsideAllowlist mirrors the DNS
+// check for routes: a default push route outside the approved route range
+// would fail the same policy-snapshot validation on every certificate request.
+func TestNetworkDefaultsSaveRejectsDefaultRouteOutsideAllowlist(t *testing.T) {
+	s := newTestServer(t)
+	body := `{"mode":"split_tunnel","dns_servers":[],"allowed_routes":["172.16.30.0/24"],"default_routes":["10.0.0.0/8"],"allowed_dns":[],"nat_enabled":true,"nat_chain":"TunnelDeck","forward_enabled":true}`
+	rec := callHandler(t, s, s.networkDefaults, http.MethodPost, "/api/v1/network/defaults", body)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if code := decodeError(t, rec).Code; code != "NETWORK_DEFAULTS_INVALID" {
+		t.Fatalf("expected NETWORK_DEFAULTS_INVALID, got %s: %s", code, rec.Body.String())
+	}
+}
+
+// TestNetworkDefaultsSaveAcceptsConsistentDefaults verifies that a
+// self-consistent configuration passes the new save-time validation. With the
+// dead-DB test server the save then fails downstream (NETWORK_DEFAULTS_SAVE_
+// FAILED), which proves validation passed.
+func TestNetworkDefaultsSaveAcceptsConsistentDefaults(t *testing.T) {
+	s := newTestServer(t)
+	body := `{"mode":"split_tunnel","dns_servers":["114.114.114.114"],"allowed_routes":["172.16.30.0/24"],"default_routes":["172.16.30.0/24"],"allowed_dns":["114.114.114.114"],"nat_enabled":true,"nat_chain":"TunnelDeck","forward_enabled":true}`
+	rec := callHandler(t, s, s.networkDefaults, http.MethodPost, "/api/v1/network/defaults", body)
+	if code := decodeError(t, rec).Code; code == "NETWORK_DEFAULTS_INVALID" {
+		t.Fatalf("consistent defaults must pass validation: %s", rec.Body.String())
+	}
+	if code := decodeError(t, rec).Code; code != "NETWORK_DEFAULTS_SAVE_FAILED" {
+		t.Fatalf("expected downstream NETWORK_DEFAULTS_SAVE_FAILED, got %s: %s", code, rec.Body.String())
+	}
+}
+
+// TestBuildRequestPolicySnapshotRejectsInconsistentDefaults pins the failure
+// mode that made the outage visible: when server defaults contradict their own
+// allowlists, the snapshot build fails, and the portal submit endpoint turns
+// that into SERVER_DEFAULTS_INCONSISTENT instead of a raw policy error.
+func TestBuildRequestPolicySnapshotRejectsInconsistentDefaults(t *testing.T) {
+	defaults := store.NetworkDefaults{
+		Mode:       "split_tunnel",
+		DNSServers: []string{"114.114.114.114", "8.8.8.8"},
+		AllowedDNS: []string{"114.114.114.114"},
+	}
+	if _, err := buildRequestPolicySnapshot(defaults, []string{"172.16.30.0/24"}); err == nil {
+		t.Fatal("expected snapshot build to fail for defaults outside the DNS allowlist")
+	}
+}
