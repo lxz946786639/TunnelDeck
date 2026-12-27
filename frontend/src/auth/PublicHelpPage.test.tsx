@@ -24,6 +24,9 @@ describe("PublicHelpPage", () => {
     expect(await screen.findByText("暂无已发布客户端")).toBeInTheDocument();
     expect(screen.getByText("证书快到期了怎么办？")).toBeInTheDocument();
     expect(screen.queryByText("我最多可以登记几台证书？")).not.toBeInTheDocument();
+    // 证书安全教育问答对匿名访客同样可见。
+    expect(screen.getByText("证书泄漏或遗失了怎么办？")).toBeInTheDocument();
+    expect(screen.getByText("一张证书可以在多台设备上使用吗？")).toBeInTheDocument();
   });
 });
 

@@ -88,6 +88,12 @@ export const active = (u: Account) => ["active", "first_login"].includes(u.statu
 export const expiring = (d: Asset) =>
   valid(d) && !!d.notAfter && Date.parse(d.notAfter) <= Date.now() + 30 * 86400000;
 
+// 到期预警谓词：证书已有版本（未签发/失败除外）且 30 天内到期或已过期。
+// 首页「即将到期证书」卡片与证书管理「仅看证书到期」过滤共用此口径，
+// 保证两处统计与过滤完全一致（含已过期证书）。
+export const dueSoon = (d: Asset) =>
+  !d.unissued && !d.failed && !!d.notAfter && Date.parse(d.notAfter) <= Date.now() + 30 * 86400000;
+
 // 证书操作门禁谓词：与后端 certificateAction 的状态校验保持一致。
 // 续期：仅在证书已过期后可操作（续期是到期后的恢复手段，与门户临时
 // 证书续期语义一致）；到期前的延期走重签申请（管理员审批）。

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BadgeCheck, KeyRound, LogOut, Save, Send } from "lucide-react";
+import { BadgeCheck, KeyRound, LogOut, MonitorSmartphone, Save, Send, ShieldAlert, ShieldCheck, UserX } from "lucide-react";
 import { Button, Card, CardHeader, DescList, Field, Input, PageHeader } from "../../ds/primitives";
 import { Banner, LoadingBlock } from "../../ds/feedback";
 import { Modal } from "../../ds/overlay";
@@ -11,6 +11,34 @@ import { myVerificationRequest, submitVerification } from "../../api/portal";
 import type { ApiUserVerificationRequest } from "../../api/types";
 import ChangePasswordModal from "../../shared/ChangePasswordModal";
 import Contact from "../Contact";
+
+// 证书安全四规则：与「我的证书」页常驻提示、下载弹窗文案保持同一口径。
+const certificateSafetyRules = [
+  {
+    icon: ShieldCheck,
+    title: "妥善保管",
+    desc: "配置文件包含客户端证书与私钥，等同于 VPN 身份凭据，请仅保存在本人使用的设备上，不要转发、上传或拷贝给他人。",
+  },
+  {
+    icon: UserX,
+    title: "请勿外借",
+    desc: "每张证书绑定本人身份，外借等同于出借身份，连接记录均会记在您名下。",
+  },
+  {
+    icon: MonitorSmartphone,
+    title: "一机一用",
+    desc: "一张证书请仅在一台本人设备上使用；更换设备时可迁移配置到新设备，但应同时删除旧设备上的配置。",
+  },
+  {
+    icon: ShieldAlert,
+    title: "泄漏或遗失",
+    desc: (
+      <>
+        请及时申请重签，或联系管理员吊销处理；吊销后旧证书与凭据即刻失效。<Contact />
+      </>
+    ),
+  },
+];
 
 export default function Security() {
   const { session, logout, updateDisplayName } = useSession();
@@ -174,6 +202,22 @@ export default function Security() {
               退出登录
             </Button>
           </div>
+        </Card>
+        <Card className="md:col-span-2">
+          <CardHeader title="证书安全" desc="证书与配置文件等同于您的 VPN 身份，请遵守以下规则。" />
+          <ul className="divide-y divide-line">
+            {certificateSafetyRules.map((rule) => (
+              <li key={rule.title} className="flex gap-3 px-5 py-3.5">
+                <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-full bg-brand-soft text-brand">
+                  <rule.icon className="size-4" />
+                </span>
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-ink">{rule.title}</p>
+                  <p className="mt-0.5 text-sm leading-relaxed text-ink-2">{rule.desc}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
         </Card>
       </div>
       <Modal

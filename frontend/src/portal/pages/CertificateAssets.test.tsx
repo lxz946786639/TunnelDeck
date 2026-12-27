@@ -610,4 +610,32 @@ describe("CertificateAssets page", () => {
     const dialog = await screen.findByRole("dialog");
     await waitFor(() => expect(within(dialog).getByText("申请信息")).toBeInTheDocument());
     expect(within(dialog).getByText("申请处理记录")).toBeInTheDocument();
-  });});
+  });
+});
+
+describe("Certificate safety notices", () => {
+  const validCert = { ...base, certStatus: "valid", current_cn: "td-dev-1", not_after: "2027-12-21T00:00:00Z" };
+
+  it("shows the persistent safety banner with a link to the safety page", () => {
+    mocks.certificates = [validCert];
+    render(
+      <RouterProvider>
+        <CertificateAssets id="" />
+      </RouterProvider>,
+    );
+    expect(screen.getByText(/请妥善保管证书，请勿外借，一机一用/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "查看安全须知" })).toHaveAttribute("href", "#/portal/security");
+  });
+
+  it("reminds one-device-one-use inside the download dialog", () => {
+    mocks.certificates = [validCert];
+    render(
+      <RouterProvider>
+        <CertificateAssets id="" />
+      </RouterProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "下载配置" }));
+    const dialog = screen.getByRole("dialog", { name: /下载证书配置/ });
+    expect(within(dialog).getByText(/一机一用，不要外借或转发给他人/)).toBeInTheDocument();
+  });
+});

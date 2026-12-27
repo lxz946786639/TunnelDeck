@@ -631,6 +631,18 @@ export default function CertificateAssets({ id }: { id: string }) {
         }
       />
 
+      <Banner
+        tone="neutral"
+        className="mb-4"
+        action={
+          <Link to="/portal/security" className="text-sm font-medium text-brand hover:underline">
+            查看安全须知
+          </Link>
+        }
+      >
+        请妥善保管证书，请勿外借，一机一用；证书泄漏或遗失，请及时重签或联系管理员吊销处理。
+      </Banner>
+
       {(() => {
         const pending = oneTimeCredentials.find((cr) => {
           const request = requests.find((r) => r.id === cr.requestId);

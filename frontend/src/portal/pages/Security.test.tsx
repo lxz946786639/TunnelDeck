@@ -154,3 +154,16 @@ describe("Security verification review notes", () => {
     expect(screen.queryByRole("button", { name: "认证" })).not.toBeInTheDocument();
   });
 });
+
+describe("Security certificate safety card", () => {
+  it("renders the four certificate safety rules", () => {
+    render(<Security />);
+    expect(screen.getByText("证书安全")).toBeInTheDocument();
+    expect(screen.getByText("妥善保管")).toBeInTheDocument();
+    expect(screen.getByText("请勿外借")).toBeInTheDocument();
+    expect(screen.getByText("一机一用")).toBeInTheDocument();
+    expect(screen.getByText("泄漏或遗失")).toBeInTheDocument();
+    // 「本人资料」卡片底部本就有一个联系入口，规则行内再嵌入一个。
+    expect(screen.getAllByRole("button", { name: "联系管理员" }).length).toBeGreaterThanOrEqual(2);
+  });
+});

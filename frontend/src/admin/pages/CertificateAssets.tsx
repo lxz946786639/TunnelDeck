@@ -19,7 +19,7 @@ import {
 } from "../../ds/primitives";
 import { Banner, EmptyState } from "../../ds/feedback";
 import { Tag } from "../../ds/status";
-import { Cert, expiring, canRenew, canRotate, canRevoke, canDelete, canDownload, Filter, useInventory, type Account, type Asset } from "../Inventory";
+import { Cert, expiring, dueSoon, canRenew, canRotate, canRevoke, canDelete, canDownload, Filter, useInventory, type Account, type Asset } from "../Inventory";
 import { ConfirmDialog, Drawer, Modal, useToast } from "../../ds/overlay";
 import { DataTable, FilterBar } from "../../ds/table";
 import { fmtDateTime, remainingValidity, requestFailureMessage } from "../../lib/format";
@@ -374,13 +374,15 @@ export default function CertificateAssets() {
   // certificates that are about to expire.
   const queryParams = new URLSearchParams(routePath.split("?")[1] ?? "");
   const certParam = queryParams.get("cert") || "";
+  const dueParam = queryParams.get("due") || "";
   const requestParam = queryParams.get("request") || "";
   useEffect(() => {
-    if (!certParam) return;
+    if (!certParam && !dueParam) return;
     setTab("certificates");
     setCertOnly(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [certParam]);  useEffect(() => {
+  }, [certParam, dueParam]);
+  useEffect(() => {
     if (!requestParam) return;
     setTab("requests");
     setCertOnly(false);
@@ -821,7 +823,7 @@ export default function CertificateAssets() {
     (d) =>
       (!q || (d.name + d.certCN + d.certSerial + d.memo).toLowerCase().includes(q.trim().toLowerCase())) &&
       (!platform || d.platform === platform) &&
-      (!certOnly || expiring(d)),
+      (!certOnly || dueSoon(d)),
   );
   const pendingRequests = requests.filter((r) => r.state === "pending");
   const linkedRequests = useMemo(() => {

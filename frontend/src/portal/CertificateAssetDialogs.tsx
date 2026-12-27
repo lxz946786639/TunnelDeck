@@ -107,7 +107,7 @@ export function DownloadDialog({ certificate, onClose }: { certificate: PortalCe
       a.remove();
       URL.revokeObjectURL(url);
       onClose();
-      toast({ tone: "ok", title: "配置已开始下载", desc: "请妥善保管，不要转发给他人。" });
+      toast({ tone: "ok", title: "配置已开始下载", desc: "请妥善保管，一机一用；如泄漏请及时重签或联系管理员。" });
     } catch (cause) {
       setError(requestFailureMessage(cause, "下载失败"));
     } finally {
@@ -132,7 +132,7 @@ export function DownloadDialog({ certificate, onClose }: { certificate: PortalCe
       {certificate && (
         <div className="space-y-4">
           <Banner tone="neutral">
-            配置文件包含本证书的客户端证书与私钥，仅限本人使用。下载会记录审计，不会在页面回显内容。连接时需要输入 VPN 用户名密码（由管理员生成，不会写入配置文件）。
+            配置文件包含本证书的客户端证书与私钥，仅限本人使用。下载会记录审计，不会在页面回显内容。连接时需要输入 VPN 用户名密码（由管理员生成，不会写入配置文件）。请妥善保管、一机一用，不要外借或转发给他人；如泄漏或遗失，请及时重签或联系管理员。
           </Banner>
           {error && (
             <Banner tone="bad" title="下载失败">

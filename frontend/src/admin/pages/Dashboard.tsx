@@ -22,7 +22,7 @@ import { trafficSummary, trafficSeries, trafficRanks, listOperations } from "../
 import { fmtBytes, fmtDateTime, fmtExactBytes, fmtRelative, remainingValidity, TZ_LABEL, requestFailureMessage } from "../../lib/format";
 import { useRouter, Link } from "../../lib/router";
 import { useOps } from "../../state/ops";
-import { useInventory } from "../Inventory";
+import { useInventory, dueSoon } from "../Inventory";
 import type { ApiTrafficPoint, ApiTrafficRank, ApiTrafficSummary } from "../../api/types";
 import { startVisiblePolling } from "../../lib/requests";
 
@@ -269,9 +269,9 @@ export default function Dashboard() {
   }, [ops]);
 
   const live = certificates.filter((d) => online(d) === "在线");
-  const due = certificates.filter(
-    (d) => !d.unissued && d.notAfter && Date.parse(d.notAfter) <= Date.now() + 30 * 86400000,
-  );
+  const due = certificates.filter((d) => dueSoon(d));
+
+
   const open = alerts
     .filter((a) => ["open", "reopened"].includes(a.state))
     .sort((a, b) => Date.parse(b.last_seen_at) - Date.parse(a.last_seen_at));
