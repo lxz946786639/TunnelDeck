@@ -319,25 +319,10 @@ export const saveTempCertificateSettings = (settings: ApiTempCertificateSettings
 export const saveSystemSettings = (settings: ApiSystemSettings) =>
   apiFetch<{ ok: boolean; settings: ApiSystemSettings }>("/system/settings", {
     method: "PUT",
-    body: JSON.stringify({
-      default_account_type: settings.default_account_type,
-      temp_account_default_days: settings.temp_account_default_days,
-      certificate_limit_per_user: settings.certificate_limit_per_user,
-      password_min_length: settings.password_min_length,
-      cert_expiry_warn_days: settings.cert_expiry_warn_days,
-      account_expiry_warn_days: settings.account_expiry_warn_days,
-      session_idle_minutes: settings.session_idle_minutes,
-      session_absolute_minutes: settings.session_absolute_minutes,
-      login_limit: settings.login_limit,
-      login_lock_minutes: settings.login_lock_minutes,
-      vpn_auth_fail_limit: settings.vpn_auth_fail_limit,
-      vpn_auth_lock_minutes: settings.vpn_auth_lock_minutes,
-      audit_retention_days: settings.audit_retention_days,
-      connection_retention_days: settings.connection_retention_days,
-      backup_retention_days: settings.backup_retention_days,
-      notification_retention_days: settings.notification_retention_days,
-      registration_enabled: settings.registration_enabled,
-    }),
+    // 展开完整设置对象而不是显式白名单：后端对每个字段做校验，白名单漏字段时
+    // 该字段会被解码为零值并触发校验错误（异常流量告警四字段曾因此保存失败）。
+    // updated_at/updated_by 为服务端管理字段，置 undefined 后 JSON.stringify 自动剔除。
+    body: JSON.stringify({ ...settings, updated_at: undefined, updated_by: undefined }),
   });
 
 export type ApiClientEndpoint = { remote_host: string; remote_port: number; updated_at?: string };
