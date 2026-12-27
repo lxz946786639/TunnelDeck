@@ -161,7 +161,10 @@ USER tunneldeck
 EXPOSE 1196
 ENTRYPOINT ["/app/tunneldeck-api"]
 EOF
-    docker build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} -t tunneldeck-api:local -f "$STAGE_DIR/Dockerfile.api.prebuilt" "$STAGE_DIR"
+    # 预编译路径绕过 compose，必须显式传 DOCKER_GID 构建参数，否则镜像内
+    # tunneldeck 用户不会加入宿主机 docker 组，宿主 IP/NAT 探测访问
+    # docker.sock 会被拒绝（compose 构建路径由 compose 文件注入该参数）。
+    docker build ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} --build-arg "DOCKER_GID=${TUNNELDECK_DOCKER_GID:-}" -t tunneldeck-api:local -f "$STAGE_DIR/Dockerfile.api.prebuilt" "$STAGE_DIR"
     rm -rf "$STAGE_DIR"
   elif $HOST_GO; then
     # 本地交叉编译 Go 二进制 + 复用 frontend/static，Docker 只做打包，秒级
