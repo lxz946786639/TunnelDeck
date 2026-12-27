@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Connections from "./Connections";
 import { RouterProvider } from "../../lib/router";
@@ -129,6 +129,54 @@ describe("Connections certificate deep link", () => {
     expect(screen.getByRole("row", { name: /cert-2/ })).toBeInTheDocument();
     const select = screen.getByRole("combobox", { name: "全部证书" }) as HTMLSelectElement;
     expect(select.value).toBe("");
+    window.location.hash = "";
+  });
+});
+
+describe("Connections unattributed session filter", () => {
+  // 未归属会话：无关联证书（如认证未完成产生的 UNDEF 记录）。
+  const undefSession: ApiSession = {
+    ...session("s-undef", ""),
+    common_name: "UNDEF",
+    source_ip: "172.31.0.1",
+    vpn_ip: "",
+    bytes_in: 0,
+    bytes_out: 0,
+  };
+
+  beforeEach(() => {
+    window.location.hash = "#/admin/connections";
+    mocks.listSessions.mockReset().mockResolvedValue({
+      items: [session("s-1", "cert-1"), undefSession],
+    });
+    mocks.listSessionHistory.mockReset().mockResolvedValue({ items: [] });
+    mocks.openOp.mockReset();
+    mocks.upsertOperation.mockReset();
+  });
+
+  it("hides sessions without a certificate by default", async () => {
+    render(
+      <RouterProvider>
+        <Connections />
+      </RouterProvider>,
+    );
+    await waitFor(() => expect(screen.getByRole("row", { name: /cert-1/ })).toBeInTheDocument());
+    expect(screen.queryByText("UNDEF")).toBeNull();
+    const checkbox = screen.getByRole("checkbox", { name: "隐藏未归属会话" }) as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+    window.location.hash = "";
+  });
+
+  it("shows unattributed sessions when the hide filter is unchecked", async () => {
+    render(
+      <RouterProvider>
+        <Connections />
+      </RouterProvider>,
+    );
+    await waitFor(() => expect(screen.getByRole("row", { name: /cert-1/ })).toBeInTheDocument());
+    expect(screen.queryByText("UNDEF")).toBeNull();
+    fireEvent.click(screen.getByRole("checkbox", { name: "隐藏未归属会话" }));
+    await waitFor(() => expect(screen.getByText("UNDEF")).toBeInTheDocument());
     window.location.hash = "";
   });
 });

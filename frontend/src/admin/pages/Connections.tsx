@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import {
   Button,
+  Checkbox,
   Card,
   CardHeader,
   DescList,
@@ -81,6 +82,8 @@ export default function Connections() {
   const [ip, setIp] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
+  // 未归属会话（无关联证书，如认证未完成产生的 UNDEF 记录）默认隐藏，可勾选查看。
+  const [hideUnattributed, setHideUnattributed] = useState(true);
   const [detail, show] = useState(initialId || "");
   const [targets, ask] = useState<VpnRow[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -149,7 +152,8 @@ export default function Connections() {
       (!certificate || c.certificateId === certificate) &&
       c.sourceAddr.includes(ip.trim()) &&
       (!from || t >= from) &&
-      (!to || t <= to)
+      (!to || t <= to) &&
+      (!hideUnattributed || !!c.certificateId)
     );
   });
   function certificateLabel(c: VpnRow) {
@@ -170,6 +174,7 @@ export default function Connections() {
     setIp("");
     setFrom("");
     setTo("");
+    setHideUnattributed(true);
   }
   function duration(c: VpnRow) {
     return Math.max(
@@ -482,6 +487,11 @@ export default function Connections() {
                   value={to}
                   onChange={(e) => setTo(e.target.value)}
                 />
+                <Checkbox
+                  checked={hideUnattributed}
+                  onChange={setHideUnattributed}
+                  label="隐藏未归属会话"
+                />
                 <Button variant="ghost" onClick={clear}>
                   重置
                 </Button>
@@ -491,7 +501,7 @@ export default function Connections() {
               ) : (
                 <div className="[&_td]:whitespace-nowrap [&_td]:!px-2 [&_th]:!px-2 [&_td]:!py-3">
                   <DataTable
-                    key={[tab, user, certificate, ip, from, to].join("|")}
+                    key={[tab, user, certificate, ip, from, to, hideUnattributed].join("|")}
                     rows={filtered}
                     columns={cols}
                     rowKey={(c) => c.id}
