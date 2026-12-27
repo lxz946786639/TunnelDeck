@@ -74,7 +74,9 @@ export function useSystemSettings() {
   // Gating on the role also keeps a stale admin cache from leaking into a
   // portal session after an in-tab account switch.
   const isAdmin = session?.role === "admin";
-  const [settings, setSettings] = useState<ApiSystemSettings | null>(isAdmin ? cache.settings : null);
+  const [settings, setSettings] = useState<ApiSystemSettings | null>(
+    isAdmin ? cache.settings : null,
+  );
   useEffect(() => {
     if (!isAdmin) return;
     let cancelled = false;

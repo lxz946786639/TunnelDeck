@@ -29,9 +29,7 @@ export default function UserMenu({ compact }: { compact?: boolean }) {
         </span>
         <span className={cx("text-left leading-tight", compact && "hidden sm:block")}>
           <span className="block text-sm text-ink">{session.displayName}</span>
-          <span className="block text-[11px] text-ink-3">
-              {roleLabel}
-          </span>
+          <span className="block text-[11px] text-ink-3">{roleLabel}</span>
         </span>
         <ChevronDown className={cx("size-3.5 text-ink-3", compact && "hidden sm:block")} />
       </button>
