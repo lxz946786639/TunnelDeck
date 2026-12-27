@@ -8,7 +8,7 @@ import { cx } from "../ds/cx";
 import { useOps, useRefreshOnOpsComplete } from "../state/ops";
 import { useConfig } from "./ConfigStore";
 import { useSystemSettings } from "../state/systemSettings";
-import { count, useInventory, valid, type Asset } from "./Inventory";
+import { normalCertificateCount, useInventory, valid, type Asset } from "./Inventory";
 import { PolicyEditor, PolicyFacts, Prechecks, ownerLabel } from "./PolicyForm";
 import {
   getCertificateAssetRoutingPolicy,
@@ -90,7 +90,7 @@ export default function IssueWizard({
         : undefined;
   const isStandalone =
     kind === "standalone" || (kind === "existing" && !!existing && !existing.userId);
-  const used = owner ? count(certificates, owner.id) : 0;
+  const used = owner ? normalCertificateCount(certificates, owner.id) : 0;
   const certificateName = existing?.name ?? name.trim();
 
   useEffect(() => {

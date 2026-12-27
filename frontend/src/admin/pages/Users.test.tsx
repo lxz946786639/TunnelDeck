@@ -33,11 +33,15 @@ vi.mock("../../api/admin", () => ({
   reviewVerificationRequest: mocks.reviewVerificationRequest,
 }));
 
-vi.mock("../Inventory", () => ({
-  useInventory: () => ({ users: mocks.users, certificates: mocks.certificates, refresh: mocks.refresh }),
-  Filter: () => null,
-  Status: () => null,
-}));
+vi.mock("../Inventory", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../Inventory")>();
+  return {
+    ...actual,
+    useInventory: () => ({ users: mocks.users, certificates: mocks.certificates, refresh: mocks.refresh }),
+    Filter: () => null,
+    Status: () => null,
+  };
+});
 
 vi.mock("../../state/ops", () => ({
   useOps: () => ({
@@ -52,6 +56,7 @@ vi.mock("../../state/systemSettings", () => ({
     default_account_type: "long",
     temp_account_default_days: 7,
     certificate_limit_per_user: 7,
+    temp_cert_limit_per_user: 2,
     password_min_length: 6,
   }),
 }));
@@ -98,10 +103,12 @@ beforeEach(() => {
 });
 
 describe("Users admin protection", () => {
-  it("shows the configured certificate limit in the list and account details", async () => {
+  it("shows normal and temporary certificate quotas separately", async () => {
     mocks.certificates = [
-      { userId: "u-user", certStatus: "valid" },
-      { userId: "u-user", certStatus: "expiring" },
+      { userId: "u-user", certStatus: "valid", certificateType: "normal" },
+      { userId: "u-user", certStatus: "expiring", certificateType: "normal" },
+      { userId: "u-user", certStatus: "valid", certificateType: "temp" },
+      { userId: "u-user", certStatus: "revoked", certificateType: "temp" },
     ];
     render(
       <RouterProvider>
@@ -109,10 +116,14 @@ describe("Users admin protection", () => {
       </RouterProvider>,
     );
 
-    expect(within(screen.getByRole("row", { name: /zhang\.san/ })).getByText("2/7")).toBeInTheDocument();
+    const row = screen.getByRole("row", { name: /zhang\.san/ });
+    expect(within(row).getByText("普通 2/7")).toBeInTheDocument();
+    expect(within(row).getByText("临时 1/2")).toBeInTheDocument();
+    expect(within(row).queryByText("3/7")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("row", { name: /zhang\.san/ }));
     await screen.findByText("账号详情 · zhang.san");
-    expect(screen.getAllByText("2/7")).toHaveLength(2);
+    expect(screen.getAllByText(/2\/7/)).toHaveLength(2);
+    expect(screen.getAllByText(/1\/2/)).toHaveLength(2);
   });
 
   it("shows account source labels in the list and details", async () => {

@@ -70,8 +70,14 @@ export type Asset = {
 
 export const now = () => new Date().toISOString();
 export const serial = () => "TD-" + crypto.randomUUID().slice(0, 8).toUpperCase();
-export const count = (list: Asset[], id: string) =>
-  list.filter((d) => d.userId === id && d.certStatus !== "revoked").length;
+const ownedCertificates = (list: Asset[], id: string) =>
+  list.filter((d) => d.userId === id && d.certStatus !== "revoked");
+
+export const normalCertificateCount = (list: Asset[], id: string) =>
+  ownedCertificates(list, id).filter((d) => d.certificateType !== "temp").length;
+
+export const tempCertificateCount = (list: Asset[], id: string) =>
+  ownedCertificates(list, id).filter((d) => d.certificateType === "temp").length;
 export const valid = (d: Asset) =>
   !d.unissued &&
   !d.failed &&

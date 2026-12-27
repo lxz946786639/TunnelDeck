@@ -17,7 +17,7 @@ import { Banner, EmptyState } from "../../ds/feedback";
 import { Drawer, Modal, ConfirmDialog } from "../../ds/overlay";
 import { fmtDateTime, daysUntil, fmtDate, requestFailureMessage } from "../../lib/format";
 import { accountSourceLabel } from "../../lib/account";
-import { Filter, Status, useInventory, type Account } from "../Inventory";
+import { Filter, Status, normalCertificateCount, tempCertificateCount, useInventory, type Account } from "../Inventory";
 import ImportUsers from "./ImportUsers";
 import UserVerifications from "./UserVerifications";
 import {
@@ -122,7 +122,8 @@ export default function Users() {
       (!role || u.role === role) &&
       (!state || u.status === state),
   );
-  const certificateCount = (id: string) => certificates.filter((d) => d.userId === id && d.certStatus !== "revoked").length;
+  const normalLimit = settings.certificate_limit_per_user;
+  const tempLimit = settings.temp_cert_limit_per_user ?? 1;
   const goTab = (next: "accounts" | "verifications") => {
     setError("");
     setDetailId(undefined);
@@ -389,7 +390,19 @@ export default function Users() {
               </span>
             ) },
             { key: "status", title: "状态", render: (u) => <Status user={u} /> },
-            { key: "certificates", title: "证书数", sortValue: (u) => certificateCount(u.id), render: (u) => `${certificateCount(u.id)}/${settings.certificate_limit_per_user}` },
+            {
+              key: "certificates",
+              title: "证书额度",
+              sortValue: (u) => normalCertificateCount(certificates, u.id),
+              render: (u) => (
+                <span>
+                  普通 {normalCertificateCount(certificates, u.id)}/{normalLimit}
+                  <small className="block text-ink-3">
+                    临时 {tempCertificateCount(certificates, u.id)}/{tempLimit}
+                  </small>
+                </span>
+              ),
+            },
             {
               key: "created",
               title: "创建时间",
@@ -444,7 +457,8 @@ export default function Users() {
               { label: "账号类型", value: detail.accountType === "temp" ? "临时账号" : "长期账号" },
               { label: "状态", value: <Status user={detail} /> },
               { label: "有效期", value: detail.expiresAt ? fmtDate(detail.expiresAt) + " 到期" : "长期有效" },
-              { label: "证书数", value: `${certificateCount(detail.id)}/${settings.certificate_limit_per_user}` },
+              { label: "普通证书", value: `${normalCertificateCount(certificates, detail.id)}/${normalLimit}` },
+              { label: "临时证书", value: `${tempCertificateCount(certificates, detail.id)}/${tempLimit}` },
               { label: "创建时间", value: fmtDateTime(detail.createdAt, true) },
               { label: "备注", value: detail.note || "—" },
             ]}
