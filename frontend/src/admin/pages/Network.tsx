@@ -147,6 +147,11 @@ export default function Network() {
   const toast = useToast();
   const [defaults, setDefaults] = useState<ApiNetworkDefaults>(blankDefaults());
   const [savedDefaults, setSavedDefaults] = useState<ApiNetworkDefaults>(blankDefaults());
+  // 两个 DNS 文本域以“草稿文本”为显示源：文本保留用户输入的换行与空白，同时
+  // 解析进 defaults 列表用于脏检查与保存。此前受控值直接 join 列表，行尾回车
+  // 会被解析-回写立刻过滤掉，导致无法换行追加新条目。
+  const [dnsText, setDnsText] = useState("");
+  const [allowedDnsText, setAllowedDnsText] = useState("");
   const [loading, setLoading] = useState(true);
   const [pool, setPool] = useState<ApiPoolUsage | null>(null);
   const [nat, setNat] = useState<ApiNatStatus["nat"] | null>(null);
@@ -178,6 +183,8 @@ export default function Network() {
       const normalized = normalizeDefaults(defaultsResult?.defaults);
       setDefaults(normalized);
       setSavedDefaults(normalized);
+      setDnsText(normalized.dns_servers.join("\n"));
+      setAllowedDnsText(normalized.allowed_dns.join("\n"));
       setPool(poolResult?.pool ?? null);
       setNat(natResult?.nat ?? null);
     } catch (cause) {
@@ -242,6 +249,8 @@ export default function Network() {
   const natChainIssue = natChainError(defaults.nat_chain);
   const reset = () => {
     setDefaults(savedDefaults);
+    setDnsText(savedDefaults.dns_servers.join("\n"));
+    setAllowedDnsText(savedDefaults.allowed_dns.join("\n"));
     setError("");
   };
 
@@ -305,6 +314,7 @@ export default function Network() {
         if (item && !merged.includes(item)) merged.push(item);
       }
       setDefaults({ ...defaults, dns_servers: merged });
+      setDnsText(merged.join("\n"));
       toast({
         tone: "ok",
         title: "DNS 已获取",
@@ -536,10 +546,14 @@ export default function Network() {
                 <textarea
                   aria-label="默认 DNS（每行一个）"
                   className="min-h-16 w-full rounded-md border border-line-strong bg-surface px-2.5 py-2 font-mono text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
-                  value={defaults.dns_servers.join("\n")}
-                  onChange={(e) =>
-                    setDefaults({ ...defaults, dns_servers: cidrList(e.target.value) })
-                  }
+                  value={dnsText}
+                  onChange={(e) => {
+                    setDnsText(e.target.value);
+                    setDefaults((current) => ({
+                      ...current,
+                      dns_servers: cidrList(e.target.value),
+                    }));
+                  }}
                 />
                 <div className="mt-1">
                   <Button
@@ -558,11 +572,16 @@ export default function Network() {
                 hint="留空表示不限制；配置后严格校验 DNS 是否在此范围内"
               >
                 <textarea
+                  aria-label="批准 DNS 范围（每行一个）"
                   className="min-h-16 w-full rounded-md border border-line-strong bg-surface px-2.5 py-2 font-mono text-sm outline-none focus:border-brand focus:ring-2 focus:ring-brand/15"
-                  value={defaults.allowed_dns.join("\n")}
-                  onChange={(e) =>
-                    setDefaults({ ...defaults, allowed_dns: cidrList(e.target.value) })
-                  }
+                  value={allowedDnsText}
+                  onChange={(e) => {
+                    setAllowedDnsText(e.target.value);
+                    setDefaults((current) => ({
+                      ...current,
+                      allowed_dns: cidrList(e.target.value),
+                    }));
+                  }}
                 />
               </Field>
             </div>

@@ -209,6 +209,27 @@ describe("Network page", () => {
     expect(saved.dns_servers).toContain("114.114.114.114");
   });
 
+  it("keeps typed newlines in the DNS textareas and saves the parsed lists", async () => {
+    setup();
+    expect(await screen.findByText("默认路由与 DNS")).toBeInTheDocument();
+    const dnsTextarea = (await screen.findByLabelText("默认 DNS（每行一个）")) as HTMLTextAreaElement;
+    const allowedTextarea = screen.getByLabelText("批准 DNS 范围（每行一个）") as HTMLTextAreaElement;
+    // 行尾回车必须保留在文本域里（此前受控值直接 join 列表，换行被解析-回写
+    // 立刻过滤掉，无法换行追加新条目），且解析后的列表要正确进入保存载荷。
+    fireEvent.change(dnsTextarea, { target: { value: "114.114.114.114\n223.5.5.5" } });
+    fireEvent.change(allowedTextarea, { target: { value: "114.114.114.114\n223.5.5.5" } });
+    expect(dnsTextarea.value).toBe("114.114.114.114\n223.5.5.5");
+    expect(allowedTextarea.value).toBe("114.114.114.114\n223.5.5.5");
+    fireEvent.click(screen.getByRole("button", { name: "保存默认值" }));
+    await waitFor(() => expect(mocks.saveNetworkDefaults).toHaveBeenCalled());
+    const saved = mocks.saveNetworkDefaults.mock.calls[0][0] as {
+      dns_servers: string[];
+      allowed_dns: string[];
+    };
+    expect(saved.dns_servers).toEqual(["114.114.114.114", "223.5.5.5"]);
+    expect(saved.allowed_dns).toEqual(["114.114.114.114", "223.5.5.5"]);
+  });
+
   it("selects default push routes from the approved scope and saves them", async () => {
     setup({
       routes: [routeA, routeB],
