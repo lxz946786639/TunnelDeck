@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getSystemSettings } from "../api/admin";
 import { mySystemSettings } from "../api/portal";
+import { useSession } from "./session";
 import type { ApiSystemSettings } from "../api/admin";
 
 /**
@@ -64,8 +65,18 @@ export function invalidateSystemSettings() {
 }
 
 export function useSystemSettings() {
-  const [settings, setSettings] = useState<ApiSystemSettings | null>(cache.settings);
+  // useSession() can be null outside a SessionProvider (e.g. isolated page
+  // renders in tests); treat a missing session as "not admin".
+  const session = useSession()?.session;
+  // /api/v1/system/settings is admin-only: non-admin callers must not hit it
+  // at all (the browser console logs the 403 even though the fetch is caught
+  // below). They fall back to the defaults plus the portal endpoint instead.
+  // Gating on the role also keeps a stale admin cache from leaking into a
+  // portal session after an in-tab account switch.
+  const isAdmin = session?.role === "admin";
+  const [settings, setSettings] = useState<ApiSystemSettings | null>(isAdmin ? cache.settings : null);
   useEffect(() => {
+    if (!isAdmin) return;
     let cancelled = false;
     void loadSystemSettings().then((value) => {
       if (!cancelled && value) setSettings(value);
@@ -73,7 +84,7 @@ export function useSystemSettings() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [isAdmin]);
   const merged = settings ?? SYSTEM_SETTINGS_DEFAULTS;
   // The admin-only settings response does not carry temporary certificate
   // configuration; read the portal endpoint so both pages share one source.
