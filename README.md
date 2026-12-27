@@ -1,6 +1,6 @@
 # TunnelDeck · OpenVPN 管理控制台
 
-> **当前实现说明（2026-12-23）**：本文件和《全栈实施运行手册》描述当前代码；《OpenVPN 管理控制台功能设计》保留为范围/历史设计材料，不能代替代码验证。`172.16.30.227` 是测试环境，不是生产环境。
+> **当前实现说明（2026-12-23）**：本文件和《全栈实施运行手册》描述当前代码；《OpenVPN 管理控制台功能设计》保留为范围/历史设计材料，不能代替代码验证。`172.16.30.227` 自 2026-12-28 起为生产级真实试运行环境，功能升级与缺陷修复必须考虑现有数据的兼容、更新与迁移。
 
 TunnelDeck 使用 Go API、PostgreSQL、低权限 PKI Agent、OpenVPN 和 React/TypeScript 管理端/用户门户。当前界面位于 `frontend/`。
 
@@ -62,6 +62,6 @@ pnpm typecheck
 pnpm build
 ```
 
-`scripts/e2e-issue-test.sh` 是面向隔离测试环境的端到端流程，不提供默认账号或密码。运行者需设置 `TUNNELDECK_E2E_BASE_URL`、`TUNNELDECK_E2E_USERNAME`、`TUNNELDECK_E2E_PASSWORD`、`TUNNELDECK_E2E_CAPTCHA_ID`、`TUNNELDECK_E2E_CAPTCHA_TEXT`；验证码 ID/答案来自有效的一次性验证码。脚本需要 `curl` 和 `jq`，会创建新的证书资产并下载配置，不应指向生产环境。
+`scripts/e2e-issue-test.sh` 是面向隔离测试环境的端到端流程，不提供默认账号或密码。运行者需设置 `TUNNELDECK_E2E_BASE_URL`、`TUNNELDECK_E2E_USERNAME`、`TUNNELDECK_E2E_PASSWORD`、`TUNNELDECK_E2E_CAPTCHA_ID`、`TUNNELDECK_E2E_CAPTCHA_TEXT`；验证码 ID/答案来自有效的一次性验证码。脚本需要 `curl` 和 `jq`，会创建新的证书资产并下载配置，不应指向 `172.16.30.227` 等真实运行环境。
 
-部署、迁移、回滚与故障排查见 [`docs/TunnelDeck-全栈实施运行手册.md`](docs/TunnelDeck-全栈实施运行手册.md) 和 [`docs/TunnelDeck-更新指南.md`](docs/TunnelDeck-更新指南.md)。测试环境可以部署、重启、重建和清理，但先确认 Compose project、volume 和端口属于本项目；不要清理同主机上的其它栈。
+部署、迁移、回滚与故障排查见 [`docs/TunnelDeck-全栈实施运行手册.md`](docs/TunnelDeck-全栈实施运行手册.md) 和 [`docs/TunnelDeck-更新指南.md`](docs/TunnelDeck-更新指南.md)。227 为生产级真实试运行环境：部署、重启、重建与清理等破坏性操作须先经确认，并核对 Compose project、volume 和端口属于本项目、数据备份可用；不要清理同主机上的其它栈。
