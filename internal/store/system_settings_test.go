@@ -31,6 +31,10 @@ func validSettings() SystemSettings {
 		ConnectionRetentionDays:      90,
 		BackupRetentionDays:          30,
 		NotificationRetentionDays:    30,
+		TrafficAlertEnabled:           true,
+		TrafficAlertBaselineMultiplier: 3,
+		TrafficAlertMinRateMbps:        10,
+		TrafficAlertMaxRateMbps:        0,
 	}
 }
 
@@ -44,6 +48,13 @@ func TestDefaultSystemSettingsValid(t *testing.T) {
 	}
 	if settings.AccountExpiryWarnDays != 3 {
 		t.Fatalf("account warning days = %d, want 3", settings.AccountExpiryWarnDays)
+	}
+	// 异常流量告警默认关闭，阈值沿用迁移 038 的播种值。
+	if settings.TrafficAlertEnabled {
+		t.Fatal("traffic alert must default to disabled")
+	}
+	if settings.TrafficAlertBaselineMultiplier != 3 || settings.TrafficAlertMinRateMbps != 10 || settings.TrafficAlertMaxRateMbps != 0 {
+		t.Fatalf("unexpected traffic alert defaults: %+v", settings)
 	}
 }
 
@@ -87,6 +98,16 @@ func TestSystemSettingsValidateRanges(t *testing.T) {
 		{"connection retention high", func(s *SystemSettings) { s.ConnectionRetentionDays = 3651 }},
 		{"backup retention high", func(s *SystemSettings) { s.BackupRetentionDays = 3651 }},
 		{"notification retention high", func(s *SystemSettings) { s.NotificationRetentionDays = 3651 }},
+		{"traffic multiplier low", func(s *SystemSettings) { s.TrafficAlertBaselineMultiplier = 0.5 }},
+		{"traffic multiplier high", func(s *SystemSettings) { s.TrafficAlertBaselineMultiplier = 1001 }},
+		{"traffic floor negative", func(s *SystemSettings) { s.TrafficAlertMinRateMbps = -1 }},
+		{"traffic floor high", func(s *SystemSettings) { s.TrafficAlertMinRateMbps = 100001 }},
+		{"traffic cap negative", func(s *SystemSettings) { s.TrafficAlertMaxRateMbps = -1 }},
+		{"traffic cap high", func(s *SystemSettings) { s.TrafficAlertMaxRateMbps = 100001 }},
+		{"traffic cap below floor", func(s *SystemSettings) {
+			s.TrafficAlertMinRateMbps = 20
+			s.TrafficAlertMaxRateMbps = 10
+		}},
 	}
 	for _, tc := range cases {
 		settings := validSettings()
@@ -109,6 +130,17 @@ func TestSystemSettingsValidateAcceptsValid(t *testing.T) {
 	settings.NotificationRetentionDays = 0
 	if err := settings.validate(netip.Prefix{}); err != nil {
 		t.Fatalf("disabled retention rejected: %v", err)
+	}
+	// 0 disables the absolute cap; cap equal to floor is allowed.
+	settings.TrafficAlertMaxRateMbps = 0
+	settings.TrafficAlertMinRateMbps = 0
+	if err := settings.validate(netip.Prefix{}); err != nil {
+		t.Fatalf("disabled traffic cap rejected: %v", err)
+	}
+	settings.TrafficAlertMaxRateMbps = 5
+	settings.TrafficAlertMinRateMbps = 5
+	if err := settings.validate(netip.Prefix{}); err != nil {
+		t.Fatalf("traffic cap equal to floor rejected: %v", err)
 	}
 }
 

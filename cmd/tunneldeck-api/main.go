@@ -96,6 +96,7 @@ func main() {
 	go worker.Run(ctx)
 	collector := &operations.Collector{Store: db, Agent: agentClient, Interval: 15 * time.Second}
 	alerter := &operations.Alerter{Store: db, Interval: 60 * time.Second}
+	trafficAlerter := &operations.TrafficAlerter{Store: db, Interval: 60 * time.Second}
 	expiryWorker := &operations.ExpiryWorker{Store: db, Agent: agentClient, Interval: time.Minute}
 	retentionWorker := &operations.RetentionWorker{Store: db, Interval: time.Hour, BackupPath: cfg.BackupPath}
 	endpointMonitor := &operations.EndpointMonitor{Store: db, ResolveEndpoint: apiServer.ResolveClientEndpoint}
@@ -103,6 +104,7 @@ func main() {
 		if err := leadership.Elect(ctx, db.DB, "api-housekeeping", func(runCtx context.Context) {
 			go collector.Run(runCtx)
 			go alerter.Run(runCtx)
+			go trafficAlerter.Run(runCtx)
 			go expiryWorker.Run(runCtx)
 			go endpointMonitor.Run(runCtx)
 			retentionWorker.Run(runCtx)

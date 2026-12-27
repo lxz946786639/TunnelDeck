@@ -224,6 +224,15 @@ Agent、OpenVPN 入口或 Dockerfile 变更必须一并重建对应镜像（`age
 - **导航定义清理**：`admin/nav.ts` 中无人消费的 `desc` / `scope` 字段（含过时的「地址池待核实」文案）删除，导航只保留路径、标签、图标与分组。
 - **健壮性**：可见性轮询封装 `startVisiblePolling` 吞掉任务 rejection，保证轮询循环不中断且不产生未处理 rejection；登出请求失败不再产生未处理 rejection（本地会话仍同步清空）。
 
+## 异常流量监控告警（迁移 038）
+
+- 新增按证书资产的异常流量检测告警（`TrafficAlerter`，随 `api-housekeeping` 领导选举每 60 秒运行）：以证书自身近 7 天活跃分钟的每分钟速率 P95 为基线，当前 5 分钟速率（入+出合计）超过基线倍数且达到告警下限、或达到绝对上限（0=禁用）时判为超阈；活跃分钟不足 60 的证书跳过基线判据、仅上限可触发，避免历史不足时误报。
+- 防抖：连续两轮（约 2 分钟）超阈才生成告警，连续两轮正常自动解决（`resolved`，备注「流量已恢复正常，系统自动解决」）；证书不再出现在检测结果中（如资产删除）时同样自动解决。告警 code `traffic_anomaly`、级别 `warning`、指纹 `traffic-anomaly:<证书资产ID>`，同一证书未解决期间合并；动作深链 `/admin/connections?cert=<id>` 直达该证书的连接历史。
+- 全局策略新增「异常流量告警」卡片：`traffic_alert_enabled`（默认 `false`，关闭时完全不评估，已有未解决告警保留可人工处理）、`traffic_alert_baseline_multiplier`（默认 3，范围 1–1000）、`traffic_alert_min_rate_mbps`（默认 10，防止空闲链路误报）、`traffic_alert_max_rate_mbps`（默认 0=禁用，两者均大于 0 时不得小于下限）。保存即生效，无需重启。
+- 告警中心页脚恢复异常流量说明并显示当前实值（启用时展示倍数/下限/上限，未启用时显示「已关闭」）；连接历史页证书过滤改为按证书资产 ID 匹配并支持 `?cert=` 深链参数。
+- 迁移 `migrations/038_traffic_alert_settings.sql` 为 `system_settings` 增加上述四列（均带默认值，已有环境自动落默认），并为 `traffic_samples(sampled_at)` 补时间索引支撑 7 天基线扫描；API 启动时自动应用。
+- 通知中心无需额外接线：告警快照由 `alerts` 表通用触发器生成，新 code 自动进入通知流程。
+
 ## 注意事项
 
 - 227 部署目录是 `/opt/docker-data/TunnelDeck`，源码镜像在 `/tmp/td-src`（GitHub 拉取经常超时，推荐 scp 直接传文件）。

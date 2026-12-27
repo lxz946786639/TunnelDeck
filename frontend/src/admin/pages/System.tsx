@@ -1,7 +1,7 @@
 import { useRouter } from "../../lib/router";
 import { fromApiOperation, useOps, useRefreshOnOpsComplete, type Operation } from "../../state/ops";
 import { useCallback, useEffect, useState } from "react";
-import { Archive, LockKeyhole, MonitorSmartphone, Save, ShieldCheck, Users } from "lucide-react";
+import { Activity, Archive, LockKeyhole, MonitorSmartphone, Save, ShieldCheck, Users } from "lucide-react";
 import {
   Button,
   Card,
@@ -188,6 +188,10 @@ type SettingsFormState = {
   backup_retention_days: string;
   notification_retention_days: string;
   registration_enabled: boolean;
+  traffic_alert_enabled: boolean;
+  traffic_alert_baseline_multiplier: string;
+  traffic_alert_min_rate_mbps: string;
+  traffic_alert_max_rate_mbps: string;
 };
 
 const int = (x: number) => String(x);
@@ -211,6 +215,10 @@ function formFrom(s: ApiSystemSettings): SettingsFormState {
     backup_retention_days: int(s.backup_retention_days),
     notification_retention_days: int(s.notification_retention_days),
     registration_enabled: s.registration_enabled,
+    traffic_alert_enabled: s.traffic_alert_enabled,
+    traffic_alert_baseline_multiplier: String(s.traffic_alert_baseline_multiplier),
+    traffic_alert_min_rate_mbps: String(s.traffic_alert_min_rate_mbps),
+    traffic_alert_max_rate_mbps: String(s.traffic_alert_max_rate_mbps),
   };
 }
 
@@ -233,6 +241,10 @@ function editableKey(s: ApiSystemSettings): string {
     backup_retention_days: s.backup_retention_days,
     notification_retention_days: s.notification_retention_days,
     registration_enabled: s.registration_enabled,
+    traffic_alert_enabled: s.traffic_alert_enabled,
+    traffic_alert_baseline_multiplier: s.traffic_alert_baseline_multiplier,
+    traffic_alert_min_rate_mbps: s.traffic_alert_min_rate_mbps,
+    traffic_alert_max_rate_mbps: s.traffic_alert_max_rate_mbps,
   });
 }
 
@@ -256,12 +268,17 @@ function formToSettings(form: SettingsFormState): ApiSystemSettings {
     backup_retention_days: Number(form.backup_retention_days),
     notification_retention_days: Number(form.notification_retention_days),
     registration_enabled: form.registration_enabled,
+    traffic_alert_enabled: form.traffic_alert_enabled,
+    traffic_alert_baseline_multiplier: Number(form.traffic_alert_baseline_multiplier),
+    traffic_alert_min_rate_mbps: Number(form.traffic_alert_min_rate_mbps),
+    traffic_alert_max_rate_mbps: Number(form.traffic_alert_max_rate_mbps),
     updated_at: "",
   };
 }
 
 function validateForm(form: SettingsFormState): string {
   const num = (x: string) => (/^\d+$/.test(x.trim()) ? Number(x.trim()) : NaN);
+  const dec = (x: string) => (/^\d+(\.\d+)?$/.test(x.trim()) ? Number(x.trim()) : NaN);
   const intField = (value: number, min: number, max: number, label: string) =>
     !Number.isInteger(value) || value < min || value > max ? `${label}必须在 ${min}–${max} 之间` : "";
   if (form.default_account_type !== "long" && form.default_account_type !== "temp")
@@ -293,6 +310,16 @@ function validateForm(form: SettingsFormState): string {
     if ((value !== 0 && !Number.isInteger(value)) || (value !== 0 && (value < 1 || value > 3650)))
       return `${label}必须为 0（禁用）或 1–3650 天`;
   }
+  const multiplier = dec(form.traffic_alert_baseline_multiplier);
+  if (Number.isNaN(multiplier) || multiplier < 1 || multiplier > 1000)
+    return "异常流量基线倍数必须在 1–1000 之间";
+  const floor = dec(form.traffic_alert_min_rate_mbps);
+  if (Number.isNaN(floor) || floor < 0 || floor > 100000)
+    return "异常流量告警下限必须在 0–100000 Mbps 之间";
+  const cap = dec(form.traffic_alert_max_rate_mbps);
+  if (Number.isNaN(cap) || cap < 0 || cap > 100000)
+    return "异常流量告警上限必须为 0（禁用）或 0–100000 Mbps 之间的值";
+  if (cap > 0 && cap < floor) return "异常流量告警上限不能低于下限";
   if (parseWarnDays(form.cert_expiry_warn_days).error) return "证书到期提醒：" + parseWarnDays(form.cert_expiry_warn_days).error;
   return "";
 }
@@ -447,6 +474,30 @@ function Policies() {
                   </Field>
                 </div>
               </div>
+            </div>
+          </Card>
+          <Card>
+            <CardHeader title={<span className="flex items-center gap-2"><Activity size={18} className="text-warn" />异常流量告警</span>} desc="按证书检测流量突增；默认关闭" />
+            <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
+              <Field label="基线倍数" hint="1–1000；当前 5 分钟速率超过证书自身基线的该倍数时告警">
+                <Input inputMode="decimal" value={form.traffic_alert_baseline_multiplier} onChange={(e) => set({ traffic_alert_baseline_multiplier: e.target.value })} />
+              </Field>
+              <Field label="告警下限（Mbps）" hint="0–100000；低于该速率不告警，防止空闲链路误报">
+                <Input inputMode="decimal" value={form.traffic_alert_min_rate_mbps} onChange={(e) => set({ traffic_alert_min_rate_mbps: e.target.value })} />
+              </Field>
+              <Field label="告警上限（Mbps）" hint="0 表示禁用；达到该绝对速率即告警；证书无足够基线历史时仅上限可触发">
+                <Input inputMode="decimal" value={form.traffic_alert_max_rate_mbps} onChange={(e) => set({ traffic_alert_max_rate_mbps: e.target.value })} />
+              </Field>
+            </div>
+            <div className="border-t border-line px-4 py-3">
+              <Checkbox
+                checked={form.traffic_alert_enabled}
+                onChange={(v) => set({ traffic_alert_enabled: v })}
+                label="启用异常流量告警"
+              />
+              <p className="mt-1 text-xs text-ink-3">
+                开启后每分钟检测一次：连续两轮超过基线倍数且达到下限、或达到绝对上限时生成告警；流量恢复正常后自动解决。
+              </p>
             </div>
           </Card>
           <Card>

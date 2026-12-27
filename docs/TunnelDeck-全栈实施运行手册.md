@@ -118,7 +118,7 @@ bash scripts/e2e-issue-test.sh
 
 **连接与流量**：活动/历史会话、流量统计、用户会话/流量（portal）、连接事件采集。
 
-**告警与运维**：告警列表/确认/解决、备份记录、日志查询（审计事件源）、诊断检查（agent/db/openvpn/pki/ccd）。
+**告警与运维**：告警列表/确认/解决、备份记录、日志查询（审计事件源）、诊断检查（agent/db/openvpn/pki/ccd）。异常流量检测由 `TrafficAlerter` 在 `api-housekeeping` 领导选举内每 60 秒运行（迁移 038）：按证书资产比较当前 5 分钟速率与自身 7 天活跃分钟 P95 基线，超阈判据为「超过 `traffic_alert_baseline_multiplier` 倍且 ≥ `traffic_alert_min_rate_mbps`」或「≥ `traffic_alert_max_rate_mbps`（0=禁用）」，活跃分钟 < 60 仅上限可触发；连续两轮命中生成 `traffic_anomaly` 告警（指纹 `traffic-anomaly:<证书资产ID>`，深链 `/admin/connections?cert=<id>`），连续两轮正常或证书消失自动解决。默认关闭（`traffic_alert_enabled=false`），关闭时不评估、已有告警保留；防抖计数为进程内存态，重启后重新累积两轮。
 
 **通知中心**：`GET /api/v1/notifications?type=&status=&limit=&offset=` 返回快照项、全局未读总数 `unread_count`、筛选总数 `total` 与按类型统计 `counts`；`POST /api/v1/notifications/read` 接受 `{"id":"..."}` 或 `{"all":true}`；`DELETE /api/v1/notifications/{id}` 删除当前管理员的已处理通知，`DELETE /api/v1/notifications/resolved` 清理当前管理员全部已处理通知。仅管理员可访问。`notifications` 由 `certificate_requests`、`user_verification_requests`、`alerts`、`operations` 触发器同步快照：申请/认证提交为待处理、审批完成转历史；告警确认/处理中仍待处理、解决后转历史；任务仅进入 `failed/partially_failed/manual_recovery_required/rolled_back/rollback_running` 时生成，成功后保留历史；重新进入待处理会恢复未读。已读/删除写入 `notification_user_states` 并按管理员隔离，待处理项禁止删除。铃铛 badge 为未读总数且优先展示待处理/未读项，SSE 监听快照变化并提供 60 秒轮询降级；独立页采用单层分类 Tab、状态下拉工具栏、紧凑对齐列表及页码/每页条数分页（20/50），支持单条/全部已读、删除已处理与清理已处理；窄屏隐藏类型/状态独立列并在内容区合并展示。`RetentionWorker` 每小时删除 `resolved_at` 超过 `notification_retention_days` 的已处理通知，待处理通知始终保留；侧栏告警 badge 仍只统计未解决告警。证书审批支持 `/admin/certificates?request=<id>` 深链并定位待处理/历史申请；认证通知支持 `/admin/users?tab=verifications&request=<id>` 深链；告警与历史任务不存在时前端提示记录已被清理。
 

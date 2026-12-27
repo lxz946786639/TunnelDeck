@@ -289,3 +289,138 @@ type TrafficSummary struct {
 	BytesOut int64  `json:"bytes_out"`
 	Sessions int    `json:"sessions"`
 }
+
+// CertificateTrafficRate is the per-certificate traffic snapshot consumed by
+// the anomaly alert worker. CurrentBps covers the recent window; BaselineBps
+// is the P95 of per-minute rates over active minutes inside the baseline
+// window (0 when the certificate has no usable history).
+type CertificateTrafficRate struct {
+	CertificateID   uuid.UUID `json:"certificate_id"`
+	CertificateName string    `json:"certificate_name"`
+	CurrentBps      float64   `json:"current_bps"`
+	BaselineBps     float64   `json:"baseline_bps"`
+	ActiveMinutes   int       `json:"active_minutes"`
+}
+
+const (
+	// trafficBaselineQuery aggregates one P95 row per certificate over the
+	// baseline window. Active minutes are session-minutes with non-zero
+	// increments; deleted certificate assets are excluded.
+	trafficBaselineSelectSQL = trafficBucketSQL + `
+, per_minute AS (
+  SELECT i.session_id, date_trunc('minute', i.sampled_at) AS minute_at,
+         SUM(i.bytes_in + i.bytes_out) AS bytes
+  FROM increments i
+  JOIN vpn_sessions s ON s.id = i.session_id
+  WHERE s.certificate_id IS NOT NULL
+  GROUP BY i.session_id, date_trunc('minute', i.sampled_at)
+  HAVING SUM(i.bytes_in + i.bytes_out) > 0
+), baseline AS (
+  SELECT s.certificate_id AS cert,
+         percentile_cont(0.95) WITHIN GROUP (ORDER BY pm.bytes::double precision) AS p95_bytes,
+         COUNT(*)::int AS active_minutes
+  FROM per_minute pm
+  JOIN vpn_sessions s ON s.id = pm.session_id
+  WHERE s.certificate_id IS NOT NULL
+  GROUP BY s.certificate_id
+)
+SELECT b.cert,
+       COALESCE(NULLIF(TRIM(c.name), ''), c.current_cn, '') AS cert_name,
+       COALESCE(b.p95_bytes, 0)::double precision,
+       b.active_minutes
+FROM baseline b
+JOIN certificates c ON c.id = b.cert AND c.deleted_at IS NULL`
+
+	// trafficCurrentSelectSQL sums increments inside the recent window per
+	// certificate asset. Sessions without a certificate asset (legacy
+	// CN-only rows) are skipped because alerts are certificate-scoped.
+	trafficCurrentSelectSQL = trafficBucketSQL + `
+, current_rows AS (
+  SELECT s.certificate_id AS cert, SUM(i.bytes_in + i.bytes_out) AS bytes
+  FROM increments i
+  JOIN vpn_sessions s ON s.id = i.session_id
+  WHERE s.certificate_id IS NOT NULL
+  GROUP BY s.certificate_id
+)
+SELECT cur.cert,
+       COALESCE(NULLIF(TRIM(c.name), ''), c.current_cn, '') AS cert_name,
+       cur.bytes::double precision
+FROM current_rows cur
+JOIN certificates c ON c.id = cur.cert AND c.deleted_at IS NULL`
+)
+
+// CertificateTrafficRates returns the recent per-certificate rate and the
+// baseline P95 for the same certificates. currentWindow and baselineWindow
+// are measured backwards from now; the baseline window ends where the
+// current window begins so a recent spike cannot contaminate its own
+// baseline.
+func (s *Store) CertificateTrafficRates(ctx context.Context, currentWindow, baselineWindow time.Duration) ([]CertificateTrafficRate, error) {
+	if s == nil || s.DB == nil {
+		return nil, errors.New("store is unavailable")
+	}
+	if currentWindow <= 0 {
+		return nil, errors.New("current window must be positive")
+	}
+	if baselineWindow <= 0 {
+		return nil, errors.New("baseline window must be positive")
+	}
+	now := time.Now()
+	currentFrom := now.Add(-currentWindow)
+	baselineFrom := currentFrom.Add(-baselineWindow)
+
+	byCert := make(map[uuid.UUID]*CertificateTrafficRate)
+	order := make([]uuid.UUID, 0, 16)
+	baseRows, err := s.DB.QueryContext(ctx, trafficBaselineSelectSQL, baselineFrom, currentFrom)
+	if err != nil {
+		return nil, err
+	}
+	for baseRows.Next() {
+		var item CertificateTrafficRate
+		var p95Bytes float64
+		if err := baseRows.Scan(&item.CertificateID, &item.CertificateName, &p95Bytes, &item.ActiveMinutes); err != nil {
+			baseRows.Close()
+			return nil, err
+		}
+		item.BaselineBps = p95Bytes * 8 / 60
+		byCert[item.CertificateID] = &item
+		order = append(order, item.CertificateID)
+	}
+	if err := baseRows.Err(); err != nil {
+		baseRows.Close()
+		return nil, err
+	}
+	baseRows.Close()
+
+	currentRows, err := s.DB.QueryContext(ctx, trafficCurrentSelectSQL, currentFrom, now)
+	if err != nil {
+		return nil, err
+	}
+	defer currentRows.Close()
+	for currentRows.Next() {
+		var certID uuid.UUID
+		var certName string
+		var bytes float64
+		if err := currentRows.Scan(&certID, &certName, &bytes); err != nil {
+			return nil, err
+		}
+		item, ok := byCert[certID]
+		if !ok {
+			item = &CertificateTrafficRate{CertificateID: certID}
+			byCert[certID] = item
+			order = append(order, certID)
+		}
+		if item.CertificateName == "" {
+			item.CertificateName = certName
+		}
+		item.CurrentBps = bytes * 8 / currentWindow.Seconds()
+	}
+	if err := currentRows.Err(); err != nil {
+		return nil, err
+	}
+
+	result := make([]CertificateTrafficRate, 0, len(order))
+	for _, id := range order {
+		result = append(result, *byCert[id])
+	}
+	return result, nil
+}

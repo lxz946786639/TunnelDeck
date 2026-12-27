@@ -258,7 +258,9 @@ export default function Alerts() {
         />
       </Card>
       <p className="mt-4 text-xs text-ink-2">
-        证书 / CA 到期提醒：{settings.cert_expiry_warn_days.join("、")} 天 · 账号到期提醒：{settings.account_expiry_warn_days} 天 · 登录锁定阈值：{settings.login_limit} 次 / {settings.login_lock_minutes} 分钟（均可在系统管理 → 全局策略调整）
+        证书 / CA 到期提醒：{settings.cert_expiry_warn_days.join("、")} 天 · 账号到期提醒：{settings.account_expiry_warn_days} 天 · 登录锁定阈值：{settings.login_limit} 次 / {settings.login_lock_minutes} 分钟 · {settings.traffic_alert_enabled
+          ? `异常流量告警：超过基线 ${settings.traffic_alert_baseline_multiplier} 倍且 ≥ ${settings.traffic_alert_min_rate_mbps} Mbps${settings.traffic_alert_max_rate_mbps > 0 ? ` · 上限 ${settings.traffic_alert_max_rate_mbps} Mbps` : ""}`
+          : "异常流量告警：已关闭"}（均可在系统管理 → 全局策略调整）
       </p>
       {a && (
         <Drawer

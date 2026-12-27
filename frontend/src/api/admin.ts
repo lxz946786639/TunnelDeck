@@ -293,6 +293,10 @@ export type ApiSystemSettings = {
   backup_retention_days: number;
   notification_retention_days: number;
   registration_enabled: boolean;
+  traffic_alert_enabled: boolean;
+  traffic_alert_baseline_multiplier: number;
+  traffic_alert_min_rate_mbps: number;
+  traffic_alert_max_rate_mbps: number;
   updated_by?: string;
   updated_at: string;
 };

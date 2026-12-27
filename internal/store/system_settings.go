@@ -21,29 +21,33 @@ import (
 // All fields are business configuration and intentionally live in PostgreSQL,
 // not in process environment variables.
 type SystemSettings struct {
-	DefaultAccountType           string     `json:"default_account_type"`
-	TempAccountDefaultDays       int        `json:"temp_account_default_days"`
-	CertificateAssetLimitPerUser int        `json:"certificate_limit_per_user"`
-	TempCertEnabled              bool       `json:"temp_cert_enabled"`
-	TempCertAllowedRoutes        []string   `json:"temp_cert_allowed_routes"`
-	TempCertValidityHours        int        `json:"temp_cert_validity_hours"`
-	TempCertLimitPerUser         int        `json:"temp_cert_limit_per_user"`
-	PasswordMinLength            int        `json:"password_min_length"`
-	CertExpiryWarnDays           []int      `json:"cert_expiry_warn_days"`
-	AccountExpiryWarnDays        int        `json:"account_expiry_warn_days"`
-	SessionIdleMinutes           int        `json:"session_idle_minutes"`
-	SessionAbsoluteMinutes       int        `json:"session_absolute_minutes"`
-	LoginLimit                   int        `json:"login_limit"`
-	LoginLockMinutes             int        `json:"login_lock_minutes"`
-	VpnAuthFailLimit             int        `json:"vpn_auth_fail_limit"`
-	VpnAuthLockMinutes           int        `json:"vpn_auth_lock_minutes"`
-	AuditRetentionDays           int        `json:"audit_retention_days"`
-	ConnectionRetentionDays      int        `json:"connection_retention_days"`
-	BackupRetentionDays          int        `json:"backup_retention_days"`
-	NotificationRetentionDays    int        `json:"notification_retention_days"`
-	RegistrationEnabled          bool       `json:"registration_enabled"`
-	UpdatedBy                    *uuid.UUID `json:"updated_by,omitempty"`
-	UpdatedAt                    time.Time  `json:"updated_at"`
+	DefaultAccountType             string     `json:"default_account_type"`
+	TempAccountDefaultDays         int        `json:"temp_account_default_days"`
+	CertificateAssetLimitPerUser   int        `json:"certificate_limit_per_user"`
+	TempCertEnabled                bool       `json:"temp_cert_enabled"`
+	TempCertAllowedRoutes          []string   `json:"temp_cert_allowed_routes"`
+	TempCertValidityHours          int        `json:"temp_cert_validity_hours"`
+	TempCertLimitPerUser           int        `json:"temp_cert_limit_per_user"`
+	PasswordMinLength              int        `json:"password_min_length"`
+	CertExpiryWarnDays             []int      `json:"cert_expiry_warn_days"`
+	AccountExpiryWarnDays          int        `json:"account_expiry_warn_days"`
+	SessionIdleMinutes             int        `json:"session_idle_minutes"`
+	SessionAbsoluteMinutes         int        `json:"session_absolute_minutes"`
+	LoginLimit                     int        `json:"login_limit"`
+	LoginLockMinutes               int        `json:"login_lock_minutes"`
+	VpnAuthFailLimit               int        `json:"vpn_auth_fail_limit"`
+	VpnAuthLockMinutes             int        `json:"vpn_auth_lock_minutes"`
+	AuditRetentionDays             int        `json:"audit_retention_days"`
+	ConnectionRetentionDays        int        `json:"connection_retention_days"`
+	BackupRetentionDays            int        `json:"backup_retention_days"`
+	NotificationRetentionDays      int        `json:"notification_retention_days"`
+	RegistrationEnabled            bool       `json:"registration_enabled"`
+	TrafficAlertEnabled            bool       `json:"traffic_alert_enabled"`
+	TrafficAlertBaselineMultiplier float64    `json:"traffic_alert_baseline_multiplier"`
+	TrafficAlertMinRateMbps        float64    `json:"traffic_alert_min_rate_mbps"`
+	TrafficAlertMaxRateMbps        float64    `json:"traffic_alert_max_rate_mbps"`
+	UpdatedBy                      *uuid.UUID `json:"updated_by,omitempty"`
+	UpdatedAt                      time.Time  `json:"updated_at"`
 }
 
 const (
@@ -51,30 +55,34 @@ const (
 	MaxSystemPasswordLength = 128
 )
 
-// DefaultSystemSettings must stay aligned with migrations/017, 027, 029, 031 and 033.
+// DefaultSystemSettings must stay aligned with migrations/017, 027, 029, 031, 033 and 038.
 func DefaultSystemSettings() SystemSettings {
 	return SystemSettings{
-		DefaultAccountType:           "long",
-		TempAccountDefaultDays:       7,
-		CertificateAssetLimitPerUser: 3,
-		TempCertEnabled:              true,
-		TempCertAllowedRoutes:        []string{},
-		TempCertValidityHours:        24,
-		TempCertLimitPerUser:         1,
-		PasswordMinLength:            6,
-		CertExpiryWarnDays:           []int{30, 14, 7, 1},
-		AccountExpiryWarnDays:        3,
-		SessionIdleMinutes:           30,
-		SessionAbsoluteMinutes:       720,
-		LoginLimit:                   5,
-		LoginLockMinutes:             15,
-		VpnAuthFailLimit:             5,
-		VpnAuthLockMinutes:           15,
-		AuditRetentionDays:           180,
-		ConnectionRetentionDays:      90,
-		BackupRetentionDays:          30,
-		NotificationRetentionDays:    30,
-		RegistrationEnabled:          false,
+		DefaultAccountType:             "long",
+		TempAccountDefaultDays:         7,
+		CertificateAssetLimitPerUser:   3,
+		TempCertEnabled:                true,
+		TempCertAllowedRoutes:          []string{},
+		TempCertValidityHours:          24,
+		TempCertLimitPerUser:           1,
+		PasswordMinLength:              6,
+		CertExpiryWarnDays:             []int{30, 14, 7, 1},
+		AccountExpiryWarnDays:          3,
+		SessionIdleMinutes:             30,
+		SessionAbsoluteMinutes:         720,
+		LoginLimit:                     5,
+		LoginLockMinutes:               15,
+		VpnAuthFailLimit:               5,
+		VpnAuthLockMinutes:             15,
+		AuditRetentionDays:             180,
+		ConnectionRetentionDays:        90,
+		BackupRetentionDays:            30,
+		NotificationRetentionDays:      30,
+		RegistrationEnabled:            false,
+		TrafficAlertEnabled:            false,
+		TrafficAlertBaselineMultiplier: 3,
+		TrafficAlertMinRateMbps:        10,
+		TrafficAlertMaxRateMbps:        0,
 	}
 }
 
@@ -224,6 +232,18 @@ func (s SystemSettings) validate(vpn netip.Prefix) error {
 			return fmt.Errorf("%s必须为 0（禁用）或 1–3650 天", name)
 		}
 	}
+	if s.TrafficAlertBaselineMultiplier < 1 || s.TrafficAlertBaselineMultiplier > 1000 {
+		return errors.New("异常流量基线倍数必须在 1–1000 之间")
+	}
+	if s.TrafficAlertMinRateMbps < 0 || s.TrafficAlertMinRateMbps > 100000 {
+		return errors.New("异常流量告警下限必须在 0–100000 Mbps 之间")
+	}
+	if s.TrafficAlertMaxRateMbps < 0 || s.TrafficAlertMaxRateMbps > 100000 {
+		return errors.New("异常流量告警上限必须为 0（禁用）或 0–100000 Mbps 之间的值")
+	}
+	if s.TrafficAlertMaxRateMbps > 0 && s.TrafficAlertMaxRateMbps < s.TrafficAlertMinRateMbps {
+		return errors.New("异常流量告警上限不能低于下限")
+	}
 	return nil
 }
 
@@ -321,7 +341,8 @@ func (s *Store) GetSystemSettings(ctx context.Context) (SystemSettings, error) {
 		       vpn_auth_fail_limit, vpn_auth_lock_minutes,
 		       audit_retention_days, connection_retention_days, backup_retention_days, notification_retention_days,
 		       temp_cert_enabled, temp_cert_allowed_routes, temp_cert_validity_hours, temp_cert_limit_per_user,
-		       registration_enabled, updated_by, updated_at
+		       registration_enabled, updated_by, updated_at,
+		       traffic_alert_enabled, traffic_alert_baseline_multiplier, traffic_alert_min_rate_mbps, traffic_alert_max_rate_mbps
 		FROM system_settings WHERE id = true`).Scan(
 		&value.DefaultAccountType, &value.TempAccountDefaultDays, &value.CertificateAssetLimitPerUser,
 		&value.PasswordMinLength, &warnDays, &value.AccountExpiryWarnDays, &value.SessionIdleMinutes,
@@ -330,6 +351,7 @@ func (s *Store) GetSystemSettings(ctx context.Context) (SystemSettings, error) {
 		&value.AuditRetentionDays, &value.ConnectionRetentionDays, &value.BackupRetentionDays, &value.NotificationRetentionDays,
 		&value.TempCertEnabled, &routesJSON, &value.TempCertValidityHours, &value.TempCertLimitPerUser,
 		&value.RegistrationEnabled, &value.UpdatedBy, &value.UpdatedAt,
+		&value.TrafficAlertEnabled, &value.TrafficAlertBaselineMultiplier, &value.TrafficAlertMinRateMbps, &value.TrafficAlertMaxRateMbps,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		value = DefaultSystemSettings()
@@ -461,15 +483,21 @@ func (s *Store) saveSystemSettings(ctx context.Context, input SystemSettings, ac
 	  temp_cert_validity_hours = $19,
 	  temp_cert_limit_per_user = $20,
 	  registration_enabled = $21,
-	  updated_by = $22,
-	  updated_at = $23
+	  traffic_alert_enabled = $22,
+	  traffic_alert_baseline_multiplier = $23,
+	  traffic_alert_min_rate_mbps = $24,
+	  traffic_alert_max_rate_mbps = $25,
+	  updated_by = $26,
+	  updated_at = $27
 		WHERE id = true`,
 		input.DefaultAccountType, input.TempAccountDefaultDays, input.CertificateAssetLimitPerUser,
 		input.PasswordMinLength, warnDays, input.AccountExpiryWarnDays, input.SessionIdleMinutes, input.SessionAbsoluteMinutes,
 		input.LoginLimit, input.LoginLockMinutes, input.VpnAuthFailLimit, input.VpnAuthLockMinutes,
 		input.AuditRetentionDays, input.ConnectionRetentionDays, input.BackupRetentionDays, input.NotificationRetentionDays,
 		input.TempCertEnabled, routesJSON, input.TempCertValidityHours, input.TempCertLimitPerUser,
-		input.RegistrationEnabled, updatedBy, input.UpdatedAt)
+		input.RegistrationEnabled,
+		input.TrafficAlertEnabled, input.TrafficAlertBaselineMultiplier, input.TrafficAlertMinRateMbps, input.TrafficAlertMaxRateMbps,
+		updatedBy, input.UpdatedAt)
 	if err != nil {
 		return DefaultSystemSettings(), err
 	}

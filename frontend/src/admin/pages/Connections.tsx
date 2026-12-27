@@ -57,12 +57,15 @@ export default function Connections() {
   const settings = useSystemSettings();
   const { path, navigate } = useRouter();
   const initialId = new URLSearchParams(path.split("?")[1]).get("id");
+  // 告警深链 /admin/connections?cert=<证书资产ID>：证书过滤按资产 ID 匹配，
+  // 清单尚未加载或 ID 不在当前列表时过滤自然落空，不报错。
+  const initialCert = new URLSearchParams(path.split("?")[1] ?? "").get("cert") ?? "";
   const [tab, choose] = useState<"live" | "history" | "stats">("live");
   const [rows, setRows] = useState<VpnRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [user, setUser] = useState("");
-  const [certificate, setCertificateAsset] = useState("");
+  const [certificate, setCertificateAsset] = useState(initialCert);
   const [ip, setIp] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -123,7 +126,7 @@ export default function Connections() {
     const t = fmtDateTime(c.startedAt).replace(" ", "T");
     return (
       (!user || owner(c) === user) &&
-      (!certificate || certificateLabel(c) === certificate) &&
+      (!certificate || c.certificateId === certificate) &&
       c.sourceAddr.includes(ip.trim()) &&
       (!from || t >= from) &&
       (!to || t <= to)
@@ -132,6 +135,14 @@ export default function Connections() {
   function certificateLabel(c: VpnRow) {
     return c.certificateId ? asset(c) + " / " + c.certificateId : unknown;
   }
+  // 证书过滤选项以资产 ID 为值、展示文本保持「名称 / ID」；同一证书多会话去重。
+  const certificateOptions = (() => {
+    const seen = new Map<string, string>();
+    for (const c of list) {
+      if (c.certificateId && !seen.has(c.certificateId)) seen.set(c.certificateId, certificateLabel(c));
+    }
+    return [...seen.entries()];
+  })();
   function clear() {
     setUser("");
     setCertificateAsset("");
@@ -416,11 +427,14 @@ export default function Connections() {
                   aria-label="全部证书"
                 >
                   <option value="">全部证书</option>
-                  {[...new Set(list.map(certificateLabel))].map((d) => (
-                    <option key={d} value={d}>
-                      {d}
+                  {certificateOptions.map(([id, label]) => (
+                    <option key={id} value={id}>
+                      {label}
                     </option>
                   ))}
+                  {certificate && !certificateOptions.some(([id]) => id === certificate) && (
+                    <option value={certificate}>{certificate}</option>
+                  )}
                 </select>
                 <SearchInput
                   className="w-40"
