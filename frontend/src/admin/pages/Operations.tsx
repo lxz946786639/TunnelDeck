@@ -12,10 +12,10 @@ import { changeLock, useOps } from "../../state/ops";
 import { fmtDateTime, TZ_LABEL, requestFailureMessage } from "../../lib/format";
 import { useRouter } from "../../lib/router";
 import { useInventory } from "../Inventory";
-import { listLogs, runDiagnostic } from "../../api/admin";
+import { getServiceStatus, listLogs, runDiagnostic } from "../../api/admin";
 import Backups, { MaintenanceAction } from "./Maintenance";
 import { TrashPanel } from "./Trash";
-import type { ApiDiagnostic, ApiLogEntry } from "../../api/types";
+import type { ApiDiagnostic, ApiLogEntry, ApiServerStatus } from "../../api/types";
 
 const diagnosticChecks: [string, string][] = [
   ["agent_health", "控制代理健康"],
@@ -300,12 +300,125 @@ function Diagnostics() {
   );
 }
 
+type ProbeState =
+  | { kind: "loading" }
+  | { kind: "ok"; detail: string; at?: string }
+  | { kind: "bad"; detail: string; at?: string }
+  | { kind: "error"; message: string };
+
+const probeTag = (state: ProbeState) => {
+  switch (state.kind) {
+    case "loading":
+      return <Tag tone="unk">探测中</Tag>;
+    case "ok":
+      return <Tag tone="ok">健康</Tag>;
+    case "bad":
+      return <Tag tone="bad">异常</Tag>;
+    default:
+      return <Tag tone="warn">探测失败</Tag>;
+  }
+};
+
+/** 服务健康页签：实时探测 OpenVPN、控制代理与数据库的真实状态。 */
+function ServiceHealth({ refreshKey }: { refreshKey: number }) {
+  const [openvpn, setOpenvpn] = useState<ProbeState>({ kind: "loading" });
+  const [agent, setAgent] = useState<ProbeState>({ kind: "loading" });
+  const [database, setDatabase] = useState<ProbeState>({ kind: "loading" });
+
+  useEffect(() => {
+    let alive = true;
+    setOpenvpn({ kind: "loading" });
+    setAgent({ kind: "loading" });
+    setDatabase({ kind: "loading" });
+    getServiceStatus()
+      .then((status: ApiServerStatus) => {
+        if (!alive) return;
+        setOpenvpn(
+          status.online
+            ? {
+                kind: "ok",
+                detail:
+                  "版本 " + (status.version || "未知") +
+                  " · 在线会话 " + status.sessions +
+                  " · PID " + (status.pid ?? "—") +
+                  (status.uptime ? " · 运行 " + status.uptime : ""),
+                at: status.checked_at,
+              }
+            : { kind: "bad", detail: "管理快照显示 OpenVPN 进程不在线", at: status.checked_at },
+        );
+      })
+      .catch((cause) => {
+        if (alive) setOpenvpn({ kind: "error", message: requestFailureMessage(cause, "OpenVPN 状态读取失败") });
+      });
+    runDiagnostic("agent_health")
+      .then((result) => {
+        if (!alive) return;
+        if (result && result.status === "ok") {
+          setAgent({ kind: "ok", detail: "控制代理响应正常", at: result.checked_at });
+        } else {
+          setAgent({ kind: "bad", detail: "控制代理健康检查未通过", at: result?.checked_at });
+        }
+      })
+      .catch((cause) => {
+        if (alive) setAgent({ kind: "error", message: requestFailureMessage(cause, "控制代理探测失败") });
+      });
+    runDiagnostic("database_backup_status")
+      .then((result) => {
+        if (!alive) return;
+        const db = String(result?.details?.database ?? "");
+        if (result && result.status === "ok" && db !== "unavailable") {
+          setDatabase({ kind: "ok", detail: "数据库连接正常", at: result.checked_at });
+        } else {
+          setDatabase({ kind: "bad", detail: "数据库连通性检查未通过", at: result?.checked_at });
+        }
+      })
+      .catch((cause) => {
+        if (alive) setDatabase({ kind: "error", message: requestFailureMessage(cause, "数据库探测失败") });
+      });
+    return () => {
+      alive = false;
+    };
+  }, [refreshKey]);
+
+  const rows: { name: string; state: ProbeState }[] = [
+    { name: "OpenVPN", state: openvpn },
+    { name: "控制代理", state: agent },
+    { name: "PostgreSQL", state: database },
+  ];
+  return (
+    <Card>
+      <CardHeader
+        title="服务状态"
+        desc="进入页面或点击“重新采集”时实时探测；结果仅代表当次探测，不代表历史状态。"
+      />
+      <div className="divide-y divide-line px-4">
+        {rows.map(({ name, state }) => (
+          <div key={name} className="flex items-center justify-between gap-3 py-4">
+            <div className="min-w-0">
+              <strong className="text-[15px] font-semibold">{name}</strong>
+              <p className="mt-1 truncate text-xs text-ink-3">
+                {state.kind === "loading"
+                  ? "正在探测…"
+                  : state.kind === "error"
+                    ? state.message
+                    : state.detail + (state.at ? "（" + fmtDateTime(state.at, true) + "）" : "")}
+              </p>
+            </div>
+            {probeTag(state)}
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
 export default function Operations() {
   const { path } = useRouter();
-  const { sample, stale } = useInventory();
+  const { stale } = useInventory();
   const { openOp } = useOps();
   const [tab, set] = useState<OperationsTab>(() => initialOperationsTab(path));
   const [restart, show] = useState(false);
+  const [healthKey, setHealthKey] = useState(0);
   const lock = changeLock(useOps().ops);
 
   return (
@@ -319,8 +432,7 @@ export default function Operations() {
             <>
               <Button
                 icon={<RefreshCw size={15} />}
-                onClick={() => set("服务健康")}
-                disabled={stale}
+                onClick={() => setHealthKey((key) => key + 1)}
               >
                 重新采集
               </Button>
@@ -368,23 +480,7 @@ export default function Operations() {
         )}
         {tab === "服务健康" ? (
           <>
-            <Card>
-              <CardHeader
-                title="服务状态"
-                desc="采集快照超过 5 分钟后标记过期，不代表服务异常或正常。"
-              />
-              <div className="divide-y divide-line px-4">
-                {["OpenVPN", "控制代理", "PostgreSQL"].map((name) => (
-                  <div key={name} className="flex items-center justify-between gap-3 py-4">
-                    <div>
-                      <strong className="text-[15px] font-semibold">{name}</strong>
-                      <p className="mt-1 text-xs text-ink-3">最后采集 {fmtDateTime(sample, true)}</p>
-                    </div>
-                    {stale ? <Tag tone="unk">已过期</Tag> : <Tag tone="ok">健康</Tag>}
-                  </div>
-                ))}
-              </div>
-            </Card>
+            <ServiceHealth refreshKey={healthKey} />
             <Banner tone="neutral">
               详细健康状态请使用下方“只读诊断”逐项检查；日志请在“服务日志”查看。
             </Banner>

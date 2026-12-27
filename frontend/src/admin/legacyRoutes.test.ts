@@ -5,7 +5,8 @@ import { legacyAdminRedirect } from "./legacyRoutes";
 describe("merged user verification navigation", () => {
   it("removes the standalone verification menu", () => {
     expect(adminNav.some((item) => item.path === "/admin/user-verifications")).toBe(false);
-    expect(adminNav.find((item) => item.path === "/admin/users")?.scope.join(" ")).toContain("认证申请");
+    // 认证申请已并入用户管理页的 Tab，导航只保留 /admin/users 入口。
+    expect(adminNav.some((item) => item.path === "/admin/users")).toBe(true);
   });
 
   it("redirects the legacy route and preserves request links", () => {

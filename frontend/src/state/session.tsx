@@ -189,9 +189,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     sessionPresent.current = false;
     setSession(null);
     setStatus("anonymous");
-    void logoutApi().finally(() => {
-      if (mounted.current) setSession(null);
-    });
+    // 本地会话已同步清空；服务端登出失败（如网络异常）不应产生未处理的 rejection。
+    void logoutApi()
+      .catch(() => undefined)
+      .finally(() => {
+        if (mounted.current) setSession(null);
+      });
   };
 
   return (

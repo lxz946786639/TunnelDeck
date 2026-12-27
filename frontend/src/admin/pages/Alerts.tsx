@@ -4,12 +4,12 @@ import { BellRing, ShieldAlert, Clock3, CircleCheck } from "lucide-react";
 import { useConfig } from "../ConfigStore";
 import { useSystemSettings } from "../../state/systemSettings";
 import { Card, PageHeader, Button, DescList, SearchInput, Textarea, Field } from "../../ds/primitives";
-import { Drawer } from "../../ds/overlay";
+import { Drawer, useToast } from "../../ds/overlay";
 import { Tag, severityMeta, type Severity } from "../../ds/status";
 import { Banner } from "../../ds/feedback";
 import { DataTable, FilterBar } from "../../ds/table";
 import { useOps } from "../../state/ops";
-import { fmtDateTime, fmtRelative, TZ_LABEL } from "../../lib/format";
+import { fmtDateTime, fmtRelative, TZ_LABEL, requestFailureMessage } from "../../lib/format";
 import type { ApiAlert } from "../../api/types";
 import { getAlert } from "../../api/admin";
 
@@ -34,6 +34,7 @@ export default function Alerts() {
   const { alerts, alertsLoading, alertsError, refreshAlerts, acknowledgeAlert, resolveAlert_ } = useConfig();
   const settings = useSystemSettings();
   const { openOp, openedId } = useOps();
+  const toast = useToast();
   const [level, setLevel] = useState("");
   const [state, setState] = useState("");
   const [q, setQ] = useState("");
@@ -102,6 +103,8 @@ export default function Alerts() {
     setBusy(true);
     try {
       await acknowledgeAlert(a.id);
+    } catch (cause) {
+      toast({ tone: "bad", title: "确认告警失败", desc: requestFailureMessage(cause, "请稍后重试") });
     } finally {
       setBusy(false);
     }
@@ -112,6 +115,8 @@ export default function Alerts() {
     try {
       await resolveAlert_(a.id, note.trim());
       setNote("");
+    } catch (cause) {
+      toast({ tone: "bad", title: "标记已解决失败", desc: requestFailureMessage(cause, "请稍后重试") });
     } finally {
       setBusy(false);
     }
@@ -253,7 +258,7 @@ export default function Alerts() {
         />
       </Card>
       <p className="mt-4 text-xs text-ink-2">
-        证书 / CA 到期提醒：{settings.cert_expiry_warn_days.join("、")} 天 · 账号到期提醒：{settings.account_expiry_warn_days} 天 · 登录锁定阈值：{settings.login_limit} 次 / {settings.login_lock_minutes} 分钟 · 异常流量阈值：待确认
+        证书 / CA 到期提醒：{settings.cert_expiry_warn_days.join("、")} 天 · 账号到期提醒：{settings.account_expiry_warn_days} 天 · 登录锁定阈值：{settings.login_limit} 次 / {settings.login_lock_minutes} 分钟（均可在系统管理 → 全局策略调整）
       </p>
       {a && (
         <Drawer

@@ -45,6 +45,8 @@ export function startVisiblePolling(task: () => void | Promise<void>, intervalMs
     running = true;
     try {
       await task();
+    } catch {
+      // 轮询任务自行处理并展示错误；这里只保证循环不中断、不泄漏 rejection。
     } finally {
       running = false;
       schedule(intervalMs);

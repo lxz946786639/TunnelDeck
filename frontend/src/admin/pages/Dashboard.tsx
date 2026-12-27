@@ -365,7 +365,7 @@ export default function Dashboard() {
                   <div className="mt-1 text-[28px] font-semibold leading-9">
                     {n}
                     <small className="ml-2 text-xs font-normal text-ink-3">
-                      {i === 2 ? "30 天内" : i === 3 ? "待确认" : stale ? "采集过期" : i ? "人" : "台"}
+                      {i === 2 ? "30 天内" : i === 3 ? "条" : stale ? "采集过期" : i ? "人" : "台"}
                     </small>
                   </div>
                 </div>

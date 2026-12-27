@@ -15,6 +15,7 @@ import { ConfirmDialog, Drawer } from "../../ds/overlay";
 import { DataTable, FilterBar, type Column } from "../../ds/table";
 import { Bytes, Freshness, OnlineBadge, OpStatusTag, Tag } from "../../ds/status";
 import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
+import { useSystemSettings } from "../../state/systemSettings";
 import { useRouter, Link } from "../../lib/router";
 import { fmtDateTime, fmtDuration, TZ_LABEL, requestFailureMessage } from "../../lib/format";
 import { listSessions, listSessionHistory, disconnectSession } from "../../api/admin";
@@ -53,6 +54,7 @@ function Pair({ up, down, rate = false }: { up?: number; down?: number; rate?: b
 export default function Connections() {
   const { users, certificates, stale, sample, refresh } = useInventory();
   const { openOp, upsertOperation } = useOps();
+  const settings = useSystemSettings();
   const { path, navigate } = useRouter();
   const initialId = new URLSearchParams(path.split("?")[1]).get("id");
   const [tab, choose] = useState<"live" | "history" | "stats">("live");
@@ -473,7 +475,10 @@ export default function Connections() {
               服务端视角：↑ 上传为服务端发往客户端，↓ 下载为服务端从客户端接收。
               {realtime
                 ? "在线时长截至最后采样。未映射会话不计入用户、证书数，不能断开。"
-                : "“推断”表示通过快照对账估算结束时间。连接记录保留期限待确认。"}
+                : "“推断”表示通过快照对账估算结束时间。" +
+                  (settings.connection_retention_days > 0
+                    ? "连接记录在 " + settings.connection_retention_days + " 天后自动清理，可在系统管理 → 全局策略调整。"
+                    : "连接记录自动清理已禁用，可在系统管理 → 全局策略调整。")}
             </p>
           </>
         )}

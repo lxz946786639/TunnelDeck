@@ -13,7 +13,7 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 
-export type NavItem = { path: string; label: string; icon: LucideIcon; group: string; desc: string; scope: string[] }
+export type NavItem = { path: string; label: string; icon: LucideIcon; group: string }
 
 export const adminNav: NavItem[] = [
   {
@@ -21,87 +21,65 @@ export const adminNav: NavItem[] = [
     label: '工作台',
     icon: LayoutDashboard,
     group: '概览',
-    desc: '服务状态、待处理事项与最近任务一览',
-    scope: [],
   },
   {
     path: '/admin/users',
     label: '用户管理',
     icon: Users,
     group: '账号与接入',
-    desc: '管理本地账号、账号来源、有效期、实名认证审批与停用恢复',
-    scope: ['账号列表与认证申请两个 Tab', '账号筛选、续期、停用 / 到期与恢复', '实名认证申请过滤、审批与通知深链', '新建账号、CSV 导入与重置密码'],
   },
   {
     path: '/admin/certificates',
     label: '证书管理',
     icon: MonitorSmartphone,
     group: '账号与接入',
-    desc: '用户证书、OpenVPN 客户端证书、固定 IP 与旧平台只读盘点',
-    scope: ['证书列表（证书名、证书 CN、序列号分列）', '签发 / 重签 / 吊销与 CRL 发布任务', '新增证书与重签申请审批', '固定 IP 分配（地址池待核实）', '旧平台证书与固定 IP 只读盘点 / 废止清单'],
   },
   {
     path: '/admin/connections',
     label: 'VPN 连接',
     icon: Activity,
     group: '账号与接入',
-    desc: '在线连接、连接历史与流量统计',
-    scope: ['在线连接（含采集时间与过期提示）', '断开连接任务', '连接历史与筛选', '流量统计（含时区说明与精确数值）'],
   },
   {
     path: '/admin/service',
     label: '服务配置',
     icon: SlidersHorizontal,
     group: '网络与服务',
-    desc: 'OpenVPN 服务参数的版本化配置与变更流程',
-    scope: ['配置版本历史', '结构化参数编辑（不提供原始指令或路径输入）', '差异预览、预检、应用与回滚'],
   },
   {
     path: '/admin/network',
     label: '网络管理',
     icon: Network,
     group: '网络与服务',
-    desc: '受管网络配置：地址池、路由、DNS、出口与 NAT 的期望配置与实际状态',
-    scope: ['期望配置 / 实际状态对照', '结构化表单编辑（无原始规则输入）', '差异与影响预览', '预检 → 应用 → 健康核验 → 回滚'],
   },
   {
     path: '/admin/client-endpoint',
     label: '客户端接入',
     icon: Globe,
     group: '网络与服务',
-    desc: '下载配置中 remote 行的服务器地址与端口，修改后立即生效',
-    scope: ['维护 .ovpn remote 地址与端口', '保存后立即生效，之后下载的配置使用新值', '已下载文件不受影响'],
   },
   {
     path: '/admin/notifications',
     label: '通知中心',
     icon: Inbox,
     group: '运维',
-    desc: '待审批签发申请、未处理告警与需关注任务的消息通知',
-    scope: ['按类型筛选通知', '单条 / 全部标记已读', '点击通知跳转对应业务页面'],
   },
   {
     path: '/admin/alerts',
     label: '告警中心',
     icon: Bell,
     group: '运维',
-    desc: '告警列表、确认与解决',
-    scope: ['告警筛选与排序', '确认 / 解决（逐项结果）', '告警关联任务与对象'],
   },
   {
     path: '/admin/ops',
     label: '运维管理',
     icon: Wrench,
     group: '运维',
-    desc: '后台任务、服务运维与人工恢复',
-    scope: ['全部 operation 任务与分步进度', '人工恢复登记', '服务状态采集与健康检查', '服务日志摘要（脱敏）'],
   },
   {
     path: '/admin/system',
     label: '系统管理',
     icon: Settings,
     group: '运维',
-    desc: '审计日志、客户端安装包 / 链接发布、教程与 FAQ 维护、系统参数',
-    scope: ['审计日志', '客户端安装包与外部链接发布', '教程与 FAQ 维护', '会话与账号策略参数'],
   },
 ]
