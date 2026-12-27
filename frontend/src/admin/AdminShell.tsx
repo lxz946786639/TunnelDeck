@@ -13,6 +13,7 @@ import { notificationKind, notificationTarget } from "./state/notification-targe
 import { fmtRelative } from "../lib/format";
 import UserMenu from "../shared/UserMenu";
 import Breadcrumbs, { type Crumb } from "../ds/Breadcrumbs";
+import ThemeToggle from "../shared/ThemeToggle";
 
 export default function AdminShell({ crumbs, children }: { crumbs: Crumb[]; children: ReactNode }) {
   const { path } = useRouter();
@@ -23,7 +24,9 @@ export default function AdminShell({ crumbs, children }: { crumbs: Crumb[]; chil
   const sidebar = useLayer<HTMLElement>(expanded, () => setExpanded(false));
   const groups = Array.from(new Set(adminNav.map((n) => n.group)));
   const { alerts } = useConfig();
-  const openAlerts = (alerts as { state: string }[]).filter((a) => ["open", "reopened"].includes(a.state)).length;
+  const openAlerts = (alerts as { state: string }[]).filter((a) =>
+    ["open", "reopened"].includes(a.state),
+  ).length;
 
   return (
     <div className="min-h-screen bg-canvas">
@@ -130,6 +133,7 @@ export default function AdminShell({ crumbs, children }: { crumbs: Crumb[]; chil
           <div className="flex shrink-0 items-center gap-1 sm:gap-2">
             <TaskButton />
             <NotificationBell />
+            <ThemeToggle />
             <div className="mx-1 h-5 w-px bg-line" />
             <UserMenu compact />
           </div>
@@ -201,7 +205,11 @@ function NotificationBell() {
           </span>
         )}
       </button>
-      <Popover open={open} onClose={() => setOpen(false)} className="right-0 w-[360px] max-w-[calc(100vw-2rem)]">
+      <Popover
+        open={open}
+        onClose={() => setOpen(false)}
+        className="right-0 w-[360px] max-w-[calc(100vw-2rem)]"
+      >
         <div className="flex items-center justify-between border-b border-line px-3 py-2">
           <p className="text-sm font-medium text-ink">消息通知</p>
           {unreadCount > 0 && (
@@ -241,15 +249,28 @@ function NotificationBell() {
                   />
                   <span className="min-w-0 flex-1">
                     <span className="flex items-center gap-1.5">
-                      <span className={cx("truncate text-[13px]", unread ? "font-medium text-ink" : "text-ink-2")}>
+                      <span
+                        className={cx(
+                          "truncate text-[13px]",
+                          unread ? "font-medium text-ink" : "text-ink-2",
+                        )}
+                      >
                         {item.title}
                       </span>
                       <span className="shrink-0 rounded bg-unk-soft px-1 text-[10.5px] leading-4 text-ink-3">
-                        {kind === "certificate_request" ? "申请" : kind === "user_verification" ? "认证" : kind === "alert" ? "告警" : "任务"}
+                        {kind === "certificate_request"
+                          ? "申请"
+                          : kind === "user_verification"
+                            ? "认证"
+                            : kind === "alert"
+                              ? "告警"
+                              : "任务"}
                       </span>
                     </span>
                     <span className="mt-0.5 block truncate text-xs text-ink-3">{item.summary}</span>
-                    <span className="mt-0.5 block text-[11px] text-ink-3">{fmtRelative(item.created_at)}</span>
+                    <span className="mt-0.5 block text-[11px] text-ink-3">
+                      {fmtRelative(item.created_at)}
+                    </span>
                   </span>
                 </button>
               );

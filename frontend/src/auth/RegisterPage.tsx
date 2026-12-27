@@ -25,16 +25,20 @@ export default function RegisterPage() {
   if (status === "loading") {
     return (
       <AuthFrame tools={<span />} title="用户注册" description="正在检查注册状态…">
-        <p className="py-6 text-center text-sm text-slate-500">正在检查注册状态…</p>
+        <p className="py-6 text-center text-sm text-ink-3">正在检查注册状态…</p>
       </AuthFrame>
     );
   }
   if (status === "closed") {
     return (
       <AuthFrame tools={<span />} title="用户注册" description="注册后默认为未认证的临时普通用户">
-        <Banner tone="warn">注册功能未开放，请联系系统管理员在「系统管理 → 全局策略」中开启。</Banner>
-        <p className="mt-6 border-t border-line pt-5 text-center text-sm text-slate-500">
-          <Link to="/login" className="font-medium text-brand hover:underline">返回登录</Link>
+        <Banner tone="warn">
+          注册功能未开放，请联系系统管理员在「系统管理 → 全局策略」中开启。
+        </Banner>
+        <p className="mt-6 border-t border-line pt-5 text-center text-sm text-ink-3">
+          <Link to="/login" className="font-medium text-brand hover:underline">
+            返回登录
+          </Link>
         </p>
       </AuthFrame>
     );
@@ -48,7 +52,13 @@ function RegisterForm() {
   const [pwd, setPwd] = useState("");
   const [confirm, setConfirm] = useState("");
   const [captchaText, setCaptchaText] = useState("");
-  const [errors, setErrors] = useState<{ name?: string; pwd?: string; confirm?: string; captcha?: string; form?: string }>({});
+  const [errors, setErrors] = useState<{
+    name?: string;
+    pwd?: string;
+    confirm?: string;
+    captcha?: string;
+    form?: string;
+  }>({});
   const [busy, setBusy] = useState(false);
   const captchaState = useCaptcha();
 
@@ -61,7 +71,8 @@ function RegisterForm() {
     event.preventDefault();
     if (busy) return;
     const next: typeof errors = {};
-    if (!usernamePattern.test(name.trim())) next.name = "用户名需以字母开头，长度 2–32 位，仅可包含字母、数字、点、下划线和短横线";
+    if (!usernamePattern.test(name.trim()))
+      next.name = "用户名需以字母开头，长度 2–32 位，仅可包含字母、数字、点、下划线和短横线";
     if (pwd.length < 6) next.pwd = "密码长度至少 6 位";
     if (!confirm) next.confirm = "请再次输入密码";
     else if (confirm !== pwd) next.confirm = "两次输入的密码不一致";
@@ -88,11 +99,18 @@ function RegisterForm() {
 
   return (
     <AuthFrame tools={<span />} title="用户注册" description="注册后默认为未认证的临时普通用户">
-      {errors.form && <Banner tone="bad" className="mb-4">{errors.form}</Banner>}
+      {errors.form && (
+        <Banner tone="bad" className="mb-4">
+          {errors.form}
+        </Banner>
+      )}
       <form onSubmit={submit} autoComplete="off" noValidate>
         <Field label="用户名" htmlFor="register-login" error={errors.name}>
           <div className="relative">
-            <UserRound className="pointer-events-none absolute top-3.5 left-3.5 text-slate-400" size={18} />
+            <UserRound
+              className="pointer-events-none absolute top-3.5 left-3.5 text-ink-3"
+              size={18}
+            />
             <Input
               id="register-login"
               className="!pl-10"
@@ -124,7 +142,10 @@ function RegisterForm() {
                   setErrors({});
                 }}
               />
-              <LockKeyhole className="pointer-events-none absolute top-3.5 left-3.5 text-slate-400" size={18} />
+              <LockKeyhole
+                className="pointer-events-none absolute top-3.5 left-3.5 text-ink-3"
+                size={18}
+              />
             </div>
           </Field>
         </div>
@@ -144,7 +165,10 @@ function RegisterForm() {
                   setErrors({});
                 }}
               />
-              <LockKeyhole className="pointer-events-none absolute top-3.5 left-3.5 text-slate-400" size={18} />
+              <LockKeyhole
+                className="pointer-events-none absolute top-3.5 left-3.5 text-ink-3"
+                size={18}
+              />
             </div>
           </Field>
         </div>
@@ -167,8 +191,11 @@ function RegisterForm() {
           {busy ? "注册中…" : "注册账号"}
         </Button>
       </form>
-      <p className="mt-6 border-t border-line pt-5 text-center text-sm text-slate-500">
-        已有账号？<Link to="/login" className="font-medium text-brand hover:underline">返回登录</Link>
+      <p className="mt-6 border-t border-line pt-5 text-center text-sm text-ink-3">
+        已有账号？
+        <Link to="/login" className="font-medium text-brand hover:underline">
+          返回登录
+        </Link>
       </p>
     </AuthFrame>
   );

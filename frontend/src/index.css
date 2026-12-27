@@ -1,4 +1,4 @@
-@import 'tailwindcss';
+@import "tailwindcss";
 
 /*
  * TunnelDeck 设计令牌
@@ -7,8 +7,10 @@
  * 状态色：绿=正常/成功，琥珀=警告/过期/待核实，红=故障/危险，灰=未知/未配置
  */
 @theme {
-  --font-sans: 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans SC', system-ui, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+  --font-sans:
+    "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui,
+    sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
 
   --color-canvas: #f4f5f7;
   --color-surface: #ffffff;
@@ -81,8 +83,59 @@
   }
 }
 
+/*
+ * 深色主题覆盖
+ * 在 html[data-theme="dark"] 下覆盖 @theme 中的同名 CSS 变量。
+ * Tailwind v4 工具类（如 .bg-canvas）编译为 var(--color-canvas) 引用，
+ * 因此覆盖变量即可让所有组件自动切换，无需 dark: 前缀。
+ */
+html[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* 中性色 */
+  --color-canvas: #0f1115;
+  --color-surface: #1a1d24;
+  --color-subtle: #15171c;
+  --color-line: #2a2e37;
+  --color-line-strong: #3a3f4a;
+  --color-ink: #e6e8ec;
+  --color-ink-2: #a3a9b5;
+  --color-ink-3: #6b7280;
+
+  /* 主色 */
+  --color-brand: #5b8def;
+  --color-brand-hover: #7ba3f5;
+  --color-brand-soft: #1e2a44;
+  --color-brand-line: #2d4373;
+
+  /* 状态色 */
+  --color-ok: #3cb371;
+  --color-ok-soft: #142a1e;
+  --color-ok-line: #1f5c38;
+  --color-warn: #d99420;
+  --color-warn-soft: #2e2410;
+  --color-warn-line: #6b4f1a;
+  --color-bad: #e85d5d;
+  --color-bad-hover: #f07a7a;
+  --color-bad-soft: #2e1616;
+  --color-bad-line: #6b2626;
+  --color-unk: #7d8493;
+  --color-unk-soft: #1e2128;
+  --color-unk-line: #363b45;
+
+  /* 侧栏：保持深色，微调使其融入深色画布 */
+  --color-sidebar: #0d1420;
+  --color-sidebar-2: #182030;
+
+  /* 阴影：深色背景下需要更强的不透明度 */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-pop: 0 6px 24px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --shadow-drawer: -8px 0 32px rgba(0, 0, 0, 0.55);
+}
+
 @layer base {
   html {
+    color-scheme: light;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -93,7 +146,7 @@
     font-family: var(--font-sans);
     font-size: 14px;
     line-height: 1.55;
-    font-feature-settings: 'tnum' 1;
+    font-feature-settings: "tnum" 1;
   }
 
   button {
@@ -104,7 +157,7 @@
     cursor: not-allowed;
   }
 
-  :where(a, button, input, select, textarea, summary, [role='button'], [role='tab']):focus-visible {
+  :where(a, button, input, select, textarea, summary, [role="button"], [role="tab"]):focus-visible {
     outline: 2px solid var(--color-brand);
     outline-offset: 2px;
   }
@@ -126,7 +179,34 @@
   border-radius: 8px;
   font-size: 14px;
 }
-.auth-panel input::placeholder {color:#94a1b5}
-.auth-panel label {font-size:14px}
-.auth-panel button[type=submit] {height:46px;border-radius:8px;font-size:16px}
-.auth-panel input[aria-invalid=true] {box-shadow:0 0 0 2px var(--color-bad-soft)}
+.auth-panel input::placeholder {
+  color: #94a1b5;
+}
+.auth-panel label {
+  font-size: 14px;
+}
+.auth-panel button[type="submit"] {
+  height: 46px;
+  border-radius: 8px;
+  font-size: 16px;
+}
+.auth-panel input[aria-invalid="true"] {
+  box-shadow: 0 0 0 2px var(--color-bad-soft);
+}
+
+/* 认证页卡片阴影：从组件内联 Tailwind 类移至 CSS，以便深色模式覆盖 */
+.auth-panel {
+  box-shadow:
+    0 16px 56px -12px rgba(31, 69, 137, 0.14),
+    0 2px 6px rgba(31, 69, 137, 0.03);
+}
+html[data-theme="dark"] .auth-panel {
+  box-shadow:
+    0 16px 56px -12px rgba(0, 0, 0, 0.4),
+    0 2px 6px rgba(0, 0, 0, 0.2);
+}
+
+/* 认证页波浪装饰：深色背景下降低不透明度 */
+html[data-theme="dark"] .auth-wave {
+  stroke-opacity: 0.1;
+}

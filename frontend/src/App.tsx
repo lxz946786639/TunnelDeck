@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { RouterProvider, useRouter } from "./lib/router";
 import { SessionProvider, useSession } from "./state/session";
+import { ThemeProvider } from "./state/theme";
 import { ToastProvider } from "./ds/overlay";
 import { LogoMark, PRODUCT_TITLE } from "./ds/brand";
 import { ErrorState, Skeleton } from "./ds/feedback";
@@ -113,10 +114,12 @@ function SessionRoutes() {
 
 export default function App() {
   return (
-    <RouterProvider>
-      <SessionProvider>
-        <SessionRoutes />
-      </SessionProvider>
-    </RouterProvider>
+    <ThemeProvider>
+      <RouterProvider>
+        <SessionProvider>
+          <SessionRoutes />
+        </SessionProvider>
+      </RouterProvider>
+    </ThemeProvider>
   );
 }

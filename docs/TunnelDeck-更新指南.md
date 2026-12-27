@@ -233,6 +233,17 @@ Agent、OpenVPN 入口或 Dockerfile 变更必须一并重建对应镜像（`age
 - 迁移 `migrations/038_traffic_alert_settings.sql` 为 `system_settings` 增加上述四列（默认开启、基线倍数 3、下限 10 Mbps、上限 100 Mbps，已有环境自动落默认），并为 `traffic_samples(sampled_at)` 补时间索引支撑 7 天基线扫描；API 启动时自动应用。
 - 通知中心无需额外接线：告警快照由 `alerts` 表通用触发器生成，新 code 自动进入通知流程。
 
+## 深色主题与主题切换
+
+- 前端实现深色/浅色主题切换，默认跟随设备系统主题（`prefers-color-scheme`）。用户可通过右上角图标在三态间循环切换：跟随系统 → 浅色 → 深色；选择持久化到 `localStorage`（key `tunneldeck-theme`）并通过 `storage` 事件跨标签页同步。
+- 所有颜色令牌定义在 `frontend/src/index.css` 的 `@theme` 块中，Tailwind v4 将其输出为 `:root` 级 CSS 变量，工具类（如 `.bg-canvas`）编译为 `var(--color-canvas)` 引用。深色主题在 `html[data-theme="dark"]` 下覆盖同名变量，所有现有组件自动适配，无需 `dark:` 前缀。同时设置 `color-scheme` 让原生表单控件和滚动条适配。
+- 深色色板针对深色背景提亮了品牌色和状态色（如 `brand: #2458d6 → #5b8def`、`ok: #1f8a4c → #3cb371`），保证对比度；管理台侧栏保持深色不随主题翻转（`--color-sidebar` 微调至 `#0d1420` 以融入深色画布）。
+- 管理台（`AdminShell`）、门户（`PortalShell`）和认证页（`AuthFrame`）右上角均放置主题切换图标，图标随模式切换（Monitor / Sun / Moon），复用 `IconButton` 组件。
+- 认证页面的硬编码颜色（`slate-*`、`bg-[#f5f8fe]`、`bg-white`、`border-[#e1e8f2]` 等）已替换为设计令牌（`ink-*`、`bg-canvas`、`bg-surface`、`border-line` 等），自动适配深色主题；认证页卡片阴影和波浪装饰在深色模式下通过 CSS 覆盖。
+- `index.html` 中添加内联防闪烁脚本，在 React 挂载前从 `localStorage` 或 `prefers-color-scheme` 读取并预设 `data-theme` 属性，避免首屏闪烁。
+- Tooltip 等使用 `bg-ink text-white` 的组件改为 `bg-ink text-canvas`，确保深色模式下 `ink` 变浅色后文字仍可读（浅色：深底浅字，深色：浅底深字）。
+- 新增 `frontend/src/state/theme.tsx`（`ThemeProvider` + `useTheme`，含系统主题监听和跨标签页同步）和 `frontend/src/shared/ThemeToggle.tsx`；`frontend/src/state/theme.test.tsx` 覆盖默认值、系统跟随、三态循环、持久化、读取已存偏好和跨标签页同步，6 个测试全部通过。
+
 ## 注意事项
 
 - 227 部署目录是 `/opt/docker-data/TunnelDeck`，源码镜像在 `/tmp/td-src`（GitHub 拉取经常超时，推荐 scp 直接传文件）。

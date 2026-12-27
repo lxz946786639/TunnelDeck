@@ -21,7 +21,7 @@
 
 证书签发以证书为对象，证书既可以归属本地用户，也可以是仅由管理员维护的独立证书。管理员签发证书时可选择继承服务端默认、转发全部 IPv4 流量或仅转发指定网段，并可设置受控 DNS 覆盖；无需先创建或绑定管理台用户。
 
-延续 Go 后端、Docker Compose、单台 Linux 主机和 Easy-RSA/PKI 技术路线；按已确认策略，新平台初始化独立的新 PKI，不迁移现有客户端证书和固定 IP。前端建议使用 Vue 3、TypeScript、Vite、Vue Router 和 Pinia，锁定受支持的 Node.js LTS 与依赖版本。管理 API 使用独立 PostgreSQL 持久化业务数据；同一 Go 单体进程内可运行轮询器和操作 worker，不增加消息队列、服务拆分或集群。独立 VPN 控制代理是高权限边界，管理 API 通过受限 RPC 调用它；代理只提供固定操作，不接受任意 Shell、OpenVPN 指令、文件路径或防火墙规则。
+延续 Go 后端、Docker Compose、单台 Linux 主机和 Easy-RSA/PKI 技术路线；按已确认策略，新平台初始化独立的新 PKI，不迁移现有客户端证书和固定 IP。前端建议使用 Vue 3、TypeScript、Vite、Vue Router 和 Pinia，锁定受支持的 Node.js LTS 与依赖版本。前端支持深色/浅色主题切换，默认跟随设备系统主题，用户可在右上角切换；所有颜色通过设计令牌（CSS 变量）统一管理，确保组件在两种主题下一致适配。管理 API 使用独立 PostgreSQL 持久化业务数据；同一 Go 单体进程内可运行轮询器和操作 worker，不增加消息队列、服务拆分或集群。独立 VPN 控制代理是高权限边界，管理 API 通过受限 RPC 调用它；代理只提供固定操作，不接受任意 Shell、OpenVPN 指令、文件路径或防火墙规则。
 
 TunnelDeck 本地账号与 OpenVPN 客户端证书是两套凭据。客户端 CN 不作为管理台登录名或用户主键。CA 私钥和客户端私钥留在受限 PKI 存储，不存入 PostgreSQL；`.ovpn` 是敏感凭据，按证书授权下载。
 

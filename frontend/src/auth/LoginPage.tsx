@@ -19,7 +19,12 @@ export default function LoginPage() {
   const [name, setName] = useState(registeredName);
   const [pwd, setPwd] = useState("");
   const [captchaText, setCaptchaText] = useState("");
-  const [errors, setErrors] = useState<{ name?: string; pwd?: string; captcha?: string; form?: string }>({});
+  const [errors, setErrors] = useState<{
+    name?: string;
+    pwd?: string;
+    captcha?: string;
+    form?: string;
+  }>({});
   const [busy, setBusy] = useState(false);
   const captchaState = useCaptcha();
   // 注册入口由管理员在全局策略中控制；默认隐藏，开启后才展示。
@@ -69,7 +74,7 @@ export default function LoginPage() {
       tools={
         <Link
           to="/help"
-          className="flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-brand"
+          className="flex items-center gap-1.5 text-sm font-medium text-ink-2 hover:text-brand"
         >
           <LifeBuoy size={16} />
           客户端与帮助
@@ -80,14 +85,22 @@ export default function LoginPage() {
     >
       {registeredNotice && (
         <Banner tone="ok" className="mb-4">
-          注册成功！{registeredName ? `请使用账号「${registeredName}」登录。` : "请使用新账号登录。"}
+          注册成功！
+          {registeredName ? `请使用账号「${registeredName}」登录。` : "请使用新账号登录。"}
         </Banner>
       )}
-      {errors.form && <Banner tone="bad" className="mb-4">{errors.form}</Banner>}
+      {errors.form && (
+        <Banner tone="bad" className="mb-4">
+          {errors.form}
+        </Banner>
+      )}
       <form onSubmit={submit} autoComplete="off" noValidate>
         <Field label="用户名" htmlFor="login" error={errors.name}>
           <div className="relative">
-            <UserRound className="pointer-events-none absolute top-3.5 left-3.5 text-slate-400" size={18} />
+            <UserRound
+              className="pointer-events-none absolute top-3.5 left-3.5 text-ink-3"
+              size={18}
+            />
             <Input
               id="login"
               className="!pl-10"
@@ -118,7 +131,10 @@ export default function LoginPage() {
                   setErrors({});
                 }}
               />
-              <LockKeyhole className="pointer-events-none absolute top-3.5 left-3.5 text-slate-400" size={18} />
+              <LockKeyhole
+                className="pointer-events-none absolute top-3.5 left-3.5 text-ink-3"
+                size={18}
+              />
             </div>
           </Field>
         </div>
@@ -142,12 +158,14 @@ export default function LoginPage() {
         </Button>
       </form>
       <div className="mt-6 flex items-center justify-between border-t border-line pt-5 text-sm">
-        <span className="flex items-center gap-1.5 text-slate-500">
+        <span className="flex items-center gap-1.5 text-ink-3">
           <CircleHelp size={15} />
           无法登录？请联系管理员
         </span>
         {registrationOpen && (
-          <Link to="/register" className="font-medium text-brand hover:underline">注册账号</Link>
+          <Link to="/register" className="font-medium text-brand hover:underline">
+            注册账号
+          </Link>
         )}
       </div>
     </AuthFrame>

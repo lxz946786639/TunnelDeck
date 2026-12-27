@@ -18,20 +18,20 @@ export default function PublicHelpPage() {
   }, []);
 
   return (
-    <div className="flex min-h-dvh flex-col bg-[#f5f8fe]">
+    <div className="flex min-h-dvh flex-col bg-canvas">
       <header className="flex min-h-20 items-center justify-between gap-2 px-4 sm:px-10">
         <div
           className="flex min-w-0 items-center gap-3"
           aria-label="TunnelDeck · OpenVPN 管理控制台"
         >
           <LogoLockup className="h-9 sm:h-10" />
-          <span className="hidden border-l border-slate-200 pl-3 text-sm font-medium text-slate-600 sm:block">
+          <span className="hidden border-l border-line pl-3 text-sm font-medium text-ink-2 sm:block">
             OpenVPN 管理控制台
           </span>
         </div>
         <Link
           to="/login"
-          className="flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-brand"
+          className="flex items-center gap-1.5 text-sm font-medium text-ink-2 hover:text-brand"
         >
           <ArrowLeft size={16} />
           返回登录
@@ -46,7 +46,7 @@ export default function PublicHelpPage() {
         </div>
         <HelpContent />
       </main>
-      <footer className="flex min-h-16 items-center justify-center gap-2 text-xs text-slate-500">
+      <footer className="flex min-h-16 items-center justify-center gap-2 text-xs text-ink-3">
         <LockKeyhole size={14} />
         仅限公司内部授权人员使用
       </footer>

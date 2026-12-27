@@ -262,7 +262,7 @@ export default function TrafficStats({
               </div>
               {selected && (
                 <div
-                  className="pointer-events-none absolute top-1 rounded-md bg-ink px-3 py-2 text-xs leading-5 text-white"
+                  className="pointer-events-none absolute top-1 rounded-md bg-ink px-3 py-2 text-xs leading-5 text-canvas"
                   style={hover! < series.length / 2 ? { right: 0 } : { left: 0 }}
                 >
                   {selected.range}

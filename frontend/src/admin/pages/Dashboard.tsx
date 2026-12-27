@@ -19,7 +19,15 @@ import { LoadingBlock, EmptyState, ErrorState } from "../../ds/feedback";
 import { Drawer } from "../../ds/overlay";
 import { useConfig } from "../ConfigStore";
 import { trafficSummary, trafficSeries, trafficRanks, listOperations } from "../../api/admin";
-import { fmtBytes, fmtDateTime, fmtExactBytes, fmtRelative, remainingValidity, TZ_LABEL, requestFailureMessage } from "../../lib/format";
+import {
+  fmtBytes,
+  fmtDateTime,
+  fmtExactBytes,
+  fmtRelative,
+  remainingValidity,
+  TZ_LABEL,
+  requestFailureMessage,
+} from "../../lib/format";
 import { useRouter, Link } from "../../lib/router";
 import { useOps } from "../../state/ops";
 import { useInventory, dueSoon } from "../Inventory";
@@ -97,11 +105,19 @@ function Traffic({ refreshKey }: { refreshKey: number }) {
       />
       <div className="px-5 py-4">
         {error ? (
-          <ErrorState title="流量数据不可用" desc={error} onRetry={() => setRetryKey((key) => key + 1)} />
+          <ErrorState
+            title="流量数据不可用"
+            desc={error}
+            onRetry={() => setRetryKey((key) => key + 1)}
+          />
         ) : points === null ? (
           <LoadingBlock rows={5} />
         ) : !hasTraffic ? (
-          <EmptyState compact title="该时段暂无流量数据" desc="统计范围按北京时间自然日、自然周或自然月计算。" />
+          <EmptyState
+            compact
+            title="该时段暂无流量数据"
+            desc="统计范围按北京时间自然日、自然周或自然月计算。"
+          />
         ) : (
           <>
             <div className="mb-5 flex flex-wrap gap-5 text-sm">
@@ -119,11 +135,7 @@ function Traffic({ refreshKey }: { refreshKey: number }) {
                   />
                 </span>
               ))}
-              {summary && (
-                <span className="text-ink-2">
-                  会话 {summary.sessions} 次
-                </span>
-              )}
+              {summary && <span className="text-ink-2">会话 {summary.sessions} 次</span>}
             </div>
             <div className="relative ml-12 h-40" onMouseLeave={() => setHover(null)}>
               {[3, 2, 1, 0].map((v) => (
@@ -149,9 +161,7 @@ function Traffic({ refreshKey }: { refreshKey: number }) {
                   </linearGradient>
                 </defs>
                 {series.map((s, k) => {
-                  const line = data
-                    .map((d, i) => `${x(i)},${160 - (160 * d[s]) / max}`)
-                    .join(" ");
+                  const line = data.map((d, i) => `${x(i)},${160 - (160 * d[s]) / max}`).join(" ");
                   return (
                     <g key={s}>
                       {!k && data.length > 1 && (
@@ -166,7 +176,12 @@ function Traffic({ refreshKey }: { refreshKey: number }) {
                         vectorEffect="non-scaling-stroke"
                       />
                       {data.length === 1 && (
-                        <circle cx={x(0)} cy={160 - (160 * data[0][s]) / max} r="3" fill={colors[k]} />
+                        <circle
+                          cx={x(0)}
+                          cy={160 - (160 * data[0][s]) / max}
+                          r="3"
+                          fill={colors[k]}
+                        />
                       )}
                     </g>
                   );
@@ -188,7 +203,7 @@ function Traffic({ refreshKey }: { refreshKey: number }) {
               ))}
               {hover !== null && data[hover] && (
                 <div
-                  className="pointer-events-none absolute top-1 z-10 rounded-md bg-ink p-3 text-xs text-white"
+                  className="pointer-events-none absolute top-1 z-10 rounded-md bg-ink p-3 text-xs text-canvas"
                   style={hover < data.length / 2 ? { right: 0 } : { left: 0 }}
                 >
                   {label(data[hover].at)}
@@ -201,12 +216,17 @@ function Traffic({ refreshKey }: { refreshKey: number }) {
             </div>
             <div className="mt-2 ml-12 flex justify-between text-xs text-ink-3">
               {data
-                .filter((_, i) => i % Math.max(1, Math.ceil(data.length / 5)) === 0 || i === data.length - 1)
+                .filter(
+                  (_, i) =>
+                    i % Math.max(1, Math.ceil(data.length / 5)) === 0 || i === data.length - 1,
+                )
                 .map((d) => (
                   <span key={d.at}>{label(d.at)}</span>
                 ))}
             </div>
-            <p className="mt-3 text-xs text-ink-3">{TZ_LABEL} · {range === "day" ? "按小时汇总" : "按自然日汇总"}</p>
+            <p className="mt-3 text-xs text-ink-3">
+              {TZ_LABEL} · {range === "day" ? "按小时汇总" : "按自然日汇总"}
+            </p>
           </>
         )}
       </div>
@@ -255,7 +275,10 @@ export default function Dashboard() {
   }, [rankMode, refreshKey]);
 
   useEffect(() => {
-    const stopPolling = startVisiblePolling(() => setRefreshKey((key) => key + 1), DASHBOARD_POLL_INTERVAL_MS);
+    const stopPolling = startVisiblePolling(
+      () => setRefreshKey((key) => key + 1),
+      DASHBOARD_POLL_INTERVAL_MS,
+    );
     return stopPolling;
   }, []);
 
@@ -271,7 +294,6 @@ export default function Dashboard() {
   const live = certificates.filter((d) => online(d) === "在线");
   const due = certificates.filter((d) => dueSoon(d));
 
-
   const open = alerts
     .filter((a) => ["open", "reopened"].includes(a.state))
     .sort((a, b) => Date.parse(b.last_seen_at) - Date.parse(a.last_seen_at));
@@ -285,7 +307,9 @@ export default function Dashboard() {
     { label: "未处理告警", n: alertsLoading ? "—" : open.length, icon: Bell },
   ];
   const levelMeta = (level: string) => {
-    const sev = (level === "critical" || level === "warning" || level === "info" ? level : "info") as Severity;
+    const sev = (
+      level === "critical" || level === "warning" || level === "info" ? level : "info"
+    ) as Severity;
     return severityMeta[sev];
   };
   const alertsList = open.map((a) => (
@@ -437,7 +461,11 @@ export default function Dashboard() {
               }
             />
             <div className="divide-y divide-line">
-              {alertsList.length ? alertsList.slice(0, 5) : <EmptyState compact title="暂无未处理告警" />}
+              {alertsList.length ? (
+                alertsList.slice(0, 5)
+              ) : (
+                <EmptyState compact title="暂无未处理告警" />
+              )}
             </div>
           </Card>
           <Card>

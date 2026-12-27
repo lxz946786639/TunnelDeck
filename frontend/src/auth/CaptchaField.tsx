@@ -68,7 +68,7 @@ export function CaptchaField({
           title="看不清？点击刷新"
           disabled={disabled || loading}
           onClick={onRefresh}
-          className="relative flex h-10 items-center justify-center overflow-hidden rounded-md border border-line-strong bg-[#eef3fb] text-xs text-ink-3 transition hover:border-brand disabled:cursor-not-allowed"
+          className="relative flex h-10 items-center justify-center overflow-hidden rounded-md border border-line-strong bg-subtle text-xs text-ink-3 transition hover:border-brand disabled:cursor-not-allowed"
         >
           {captcha ? (
             <img src={captcha.image} alt="验证码图片" className="h-full w-full object-cover" />

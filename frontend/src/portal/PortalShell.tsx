@@ -4,8 +4,8 @@ import { Link, useRouter } from "../lib/router";
 import { LogoMark } from "../ds/brand";
 import { cx } from "../ds/cx";
 
-
 import UserMenu from "../shared/UserMenu";
+import ThemeToggle from "../shared/ThemeToggle";
 
 export const portalNav = [
   { path: "/portal/overview", label: "概览", icon: House },
@@ -50,6 +50,7 @@ export default function PortalShell({ children }: { children: ReactNode }) {
             })}
           </nav>
           <div className="ml-auto flex items-center gap-2">
+            <ThemeToggle />
             <UserMenu compact />
           </div>
         </div>
