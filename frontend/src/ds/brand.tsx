@@ -1,4 +1,5 @@
 import logoLockup from "../assets/brand/tunneldeck-lockup.png";
+import logoLockupDark from "../assets/brand/tunneldeck-lockup-dark.png";
 import logoMark from "../assets/brand/tunneldeck-mark.png";
 import { cx } from "./cx";
 
@@ -19,15 +20,26 @@ export function LogoMark({ size = 28, className }: { size?: number; className?: 
 }
 
 export function LogoLockup({ className }: { className?: string }) {
+  const imgClass = cx("block w-auto max-w-full select-none object-contain", className);
   return (
-    <img
-      src={logoLockup}
-      width={1400}
-      height={306}
-      className={cx("block w-auto max-w-full select-none object-contain", className)}
-      alt="TunnelDeck"
-      draggable={false}
-    />
+    <>
+      <img
+        src={logoLockup}
+        width={1400}
+        height={306}
+        className={cx(imgClass, "logo-light")}
+        alt="TunnelDeck"
+        draggable={false}
+      />
+      <img
+        src={logoLockupDark}
+        width={1400}
+        height={306}
+        className={cx(imgClass, "logo-dark")}
+        alt="TunnelDeck"
+        draggable={false}
+      />
+    </>
   );
 }
 

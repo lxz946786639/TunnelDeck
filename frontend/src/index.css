@@ -210,3 +210,17 @@ html[data-theme="dark"] .auth-panel {
 html[data-theme="dark"] .auth-wave {
   stroke-opacity: 0.1;
 }
+
+/* LOGO lockup 主题切换：浅色用原图，深色用白字变体（置于 layer 外，优先级高于工具类） */
+.logo-light {
+  display: block;
+}
+.logo-dark {
+  display: none;
+}
+html[data-theme="dark"] .logo-light {
+  display: none;
+}
+html[data-theme="dark"] .logo-dark {
+  display: block;
+}
