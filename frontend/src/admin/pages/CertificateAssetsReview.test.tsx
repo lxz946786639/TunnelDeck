@@ -56,7 +56,29 @@ vi.mock("../Inventory", () => ({
   canDelete: () => true,
   // 与 Inventory 真实门禁保持一致：仅有效/即将到期证书提供下载。
   canDownload: (d: { certStatus?: string }) => ["valid", "expiring"].includes(d.certStatus ?? ""),
-  Filter: () => null,
+  dueSoon: (d: { certStatus?: string; notAfter?: string }) =>
+    ["valid", "expiring"].includes(d.certStatus ?? "") &&
+    !!d.notAfter &&
+    Date.parse(d.notAfter) <= Date.now() + 30 * 86400000,
+  // 过滤用例需要真实下拉：渲染为原生 select，aria-label 与真实 Filter 一致
+  Filter: ({ label, value, set, options }: {
+    label: string;
+    value: string;
+    set: (v: string) => void;
+    options: Array<string | { value: string; label: string }>;
+  }) => (
+    <select aria-label={label} value={value} onChange={(e) => set(e.target.value)}>
+      <option value="">{label}</option>
+      {options.map((o) => {
+        const opt = typeof o === "string" ? { value: o, label: o } : o;
+        return (
+          <option key={opt.value} value={opt.value}>
+            {opt.label}
+          </option>
+        );
+      })}
+    </select>
+  ),
   Cert: () => null,
 }));
 
@@ -619,5 +641,133 @@ describe("admin temporary certificate settings and immutability", () => {
     expect(within(tempRow).queryByText("初始密码未修改")).not.toBeInTheDocument();
     const normalRow = screen.getByText("普通笔记本").closest("tr") as HTMLTableRowElement;
     expect(within(normalRow).getByText("初始密码未修改")).toBeInTheDocument();
+  });
+});
+
+
+describe("admin certificate list and request filters", () => {
+  const twoCerts = [
+    {
+      ...baseCert,
+      id: "c-expired",
+      name: "过期证书",
+      certificateType: "normal",
+      certCN: "zhangsan-expired",
+      certStatus: "expired",
+      notAfter: "2026-03-01T00:00:00Z",
+    },
+    { ...baseCert, id: "c-valid", name: "有效证书", certificateType: "normal" },
+    { ...baseCert, id: "c-temp", name: "临时访客证书", certificateType: "temp" },
+  ];
+
+  it("filters the certificate list by status", () => {
+    mocks.certificates = twoCerts;
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+    expect(screen.getByText("有效证书")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("全部状态"), { target: { value: "expired" } });
+
+    expect(screen.getByText("过期证书")).toBeInTheDocument();
+    expect(screen.queryByText("有效证书")).not.toBeInTheDocument();
+  });
+
+  it("filters the certificate list by ownership", () => {
+    mocks.certificates = twoCerts;
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText("全部归属"), { target: { value: "独立证书" } });
+
+    expect(screen.queryByText("有效证书")).not.toBeInTheDocument();
+    expect(screen.getByText("没有符合条件的证书")).toBeInTheDocument();
+  });
+
+  it("filters the certificate list by type", () => {
+    mocks.certificates = twoCerts;
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText("全部类型"), { target: { value: "temp" } });
+    expect(screen.getByText("临时访客证书")).toBeInTheDocument();
+    expect(screen.queryByText("有效证书")).not.toBeInTheDocument();
+    expect(screen.queryByText("过期证书")).not.toBeInTheDocument();
+  });
+
+  it("filters the certificate list by the expiry date range", () => {
+    mocks.certificates = twoCerts;
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+    expect(screen.getByText("有效证书")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("到期时间下限"), { target: { value: "2026-02-28" } });
+    fireEvent.change(screen.getByLabelText("到期时间上限"), { target: { value: "2026-03-01" } });
+
+    expect(screen.getByText("过期证书")).toBeInTheDocument();
+    expect(screen.queryByText("有效证书")).not.toBeInTheDocument();
+  });
+
+  it("combines the expiring shortcut with the date range and resets everything", async () => {
+    mocks.certificates = twoCerts;
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+
+    fireEvent.change(screen.getByLabelText("全部状态"), { target: { value: "expired" } });
+    fireEvent.click(screen.getByRole("button", { name: "重置" }));
+
+    expect((screen.getByLabelText("全部状态") as HTMLSelectElement).value).toBe("");
+    expect((screen.getByLabelText("到期时间下限") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("到期时间上限") as HTMLInputElement).value).toBe("");
+    expect(screen.getByText("有效证书")).toBeInTheDocument();
+    expect(screen.getByText("过期证书")).toBeInTheDocument();
+  });
+
+  it("filters certificate requests by state and applicant", async () => {
+    mocks.listCertificateRequests.mockResolvedValue({
+      items: [
+        { ...baseRequest, id: "r-1" },
+        {
+          ...baseRequest,
+          id: "r-2",
+          certificate_name: "备用电脑",
+          user_id: "u-2",
+          state: "approved",
+          display_state: "approved",
+        },
+      ],
+    });
+    render(
+      <RouterProvider>
+        <CertificateAssets />
+      </RouterProvider>,
+    );
+    fireEvent.click(screen.getByRole("tab", { name: /签发申请/ }));
+    await screen.findByText("备用电脑");
+    expect(screen.getByText("工作电脑")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("全部状态"), { target: { value: "approved" } });
+
+    expect(screen.getByText("备用电脑")).toBeInTheDocument();
+    expect(screen.queryByText("工作电脑")).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("全部申请人"), { target: { value: "u-1" } });
+
+    expect(screen.queryByText("备用电脑")).not.toBeInTheDocument();
+    expect(screen.getByText("暂无证书申请")).toBeInTheDocument();
   });
 });

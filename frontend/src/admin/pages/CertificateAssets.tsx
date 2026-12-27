@@ -31,7 +31,7 @@ import {
   Tooltip,
 } from "../../ds/primitives";
 import { Banner, EmptyState } from "../../ds/feedback";
-import { Tag } from "../../ds/status";
+import { Tag, certStatusMeta, type CertStatus } from "../../ds/status";
 import {
   Cert,
   expiring,
@@ -48,7 +48,7 @@ import {
 } from "../Inventory";
 import { ConfirmDialog, Drawer, Modal, useToast } from "../../ds/overlay";
 import { DataTable, FilterBar } from "../../ds/table";
-import { fmtDateTime, remainingValidity, requestFailureMessage } from "../../lib/format";
+import { fmtDate, fmtDateTime, remainingValidity, requestFailureMessage } from "../../lib/format";
 import { useOps, useRefreshOnOpsComplete } from "../../state/ops";
 import { useRouter } from "../../lib/router";
 import IssueWizard, { type IssuePreset } from "../IssueWizard";
@@ -384,6 +384,15 @@ export default function CertificateAssets() {
   const [q, setQ] = useState("");
   const [platform, setPlatform] = useState("");
   const [certOnly, setCertOnly] = useState(false);
+  const [status, setStatus] = useState("");
+  const [owner, setOwner] = useState("");
+  const [ctype, setCtype] = useState("");
+  const [expireFrom, setExpireFrom] = useState("");
+  const [expireTo, setExpireTo] = useState("");
+  const [rq, setRq] = useState("");
+  const [rstate, setRstate] = useState("");
+  const [ruser, setRuser] = useState("");
+  const [rplatform, setRplatform] = useState("");
   const [detail, show] = useState<Asset>();
   const [policyOpen, setPolicyOpen] = useState<Asset>();
   const [tempSettingsOpen, setTempSettingsOpen] = useState(false);
@@ -965,6 +974,11 @@ export default function CertificateAssets() {
           .toLowerCase()
           .includes(q.trim().toLowerCase())) &&
       (!platform || d.platform === platform) &&
+      (!status || d.certStatus === status) &&
+      (!owner || ownership(d) === owner) &&
+      (!ctype || d.certificateType === ctype) &&
+      (!expireFrom || (!!d.notAfter && fmtDate(d.notAfter) >= expireFrom)) &&
+      (!expireTo || (!!d.notAfter && fmtDate(d.notAfter) <= expireTo)) &&
       (!certOnly || dueSoon(d)),
   );
   const pendingRequests = requests.filter((r) => r.state === "pending");
@@ -974,6 +988,29 @@ export default function CertificateAssets() {
       (a, b) => Number(b.id === requestParam) - Number(a.id === requestParam),
     );
   }, [requests, requestParam]);
+  /** 签发申请过滤：搜索（证书名/理由/用户/审批信息）+ 状态 + 申请人 + 平台。 */
+  const filteredRequests = useMemo(
+    () =>
+      linkedRequests.filter((r) => {
+        const ds = r.display_state || r.state;
+        const text = (r.certificate_name + (r.reason ?? "") + (r.vpn_username ?? "") + (r.review_note ?? "")).toLowerCase();
+        return (
+          (!rq || text.includes(rq.trim().toLowerCase())) &&
+          (!rstate || ds === rstate) &&
+          (!ruser || r.user_id === ruser) &&
+          (!rplatform || r.platform === rplatform)
+        );
+      }),
+    [linkedRequests, rq, rstate, ruser, rplatform],
+  );
+  /** 申请人下拉选项：按当前申请数据去重，展示登录名（无账号时回退 user_id）。 */
+  const requestUserOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const r of linkedRequests)
+      if (!seen.has(r.user_id))
+        seen.set(r.user_id, users.find((u) => u.id === r.user_id)?.login ?? r.user_id);
+    return [...seen.entries()].map(([value, label]) => ({ value, label }));
+  }, [linkedRequests, users]);
   const reviewStates = useMemo(() => {
     const map = new Map<string, "pending" | "rejected">();
     const assetById = new Map(certificates.map((d) => [d.id, d]));
@@ -1054,6 +1091,38 @@ export default function CertificateAssets() {
               onChange={setQ}
             />
             <Filter label="全部平台" value={platform} set={setPlatform} options={platforms} />
+            <Filter
+              label="全部状态"
+              value={status}
+              set={setStatus}
+              options={(Object.keys(certStatusMeta) as CertStatus[]).map((k) => ({ value: k, label: certStatusMeta[k].label }))}
+            />
+            <Filter label="全部归属" value={owner} set={setOwner} options={["用户证书", "独立证书"]} />
+            <Filter
+              label="全部类型"
+              value={ctype}
+              set={setCtype}
+              options={[
+                { value: "normal", label: "普通证书" },
+                { value: "temp", label: "临时证书" },
+              ]}
+            />
+            <span className="text-xs text-ink-2">到期</span>
+            <Input
+              aria-label="到期时间下限"
+              className="!w-36"
+              type="date"
+              value={expireFrom}
+              onChange={(e) => setExpireFrom(e.target.value)}
+            />
+            至
+            <Input
+              aria-label="到期时间上限"
+              className="!w-36"
+              type="date"
+              value={expireTo}
+              onChange={(e) => setExpireTo(e.target.value)}
+            />
             {certOnly && (
               <button
                 className="inline-flex h-9 items-center gap-1 rounded-md border border-warn-line bg-warn-soft px-2 text-sm text-warn"
@@ -1068,6 +1137,11 @@ export default function CertificateAssets() {
                 setQ("");
                 setPlatform("");
                 setCertOnly(false);
+                setStatus("");
+                setOwner("");
+                setCtype("");
+                setExpireFrom("");
+                setExpireTo("");
               }}
             >
               重置
@@ -1341,8 +1415,42 @@ export default function CertificateAssets() {
       ) : (
         <Card>
           <CardHeader title="证书签发申请" desc="用户提交的证书申请，审核通过后才能签发" />
+          <FilterBar>
+            <SearchInput
+              className="w-56"
+              placeholder="搜索证书名 / 理由 / 用户 / 审批信息"
+              value={rq}
+              onChange={setRq}
+            />
+            <Filter
+              label="全部状态"
+              value={rstate}
+              set={setRstate}
+              options={[
+                { value: "pending", label: "待审核" },
+                { value: "issuing", label: "签发中" },
+                { value: "approved", label: "已通过" },
+                { value: "completed", label: "已完成" },
+                { value: "issue_failed", label: "签发失败" },
+                { value: "rejected", label: "已拒绝" },
+              ]}
+            />
+            <Filter label="全部申请人" value={ruser} set={setRuser} options={requestUserOptions} />
+            <Filter label="全部平台" value={rplatform} set={setRplatform} options={platforms} />
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setRq("");
+                setRstate("");
+                setRuser("");
+                setRplatform("");
+              }}
+            >
+              重置
+            </Button>
+          </FilterBar>
           <DataTable
-            rows={linkedRequests}
+            rows={filteredRequests}
             rowKey={(r) => r.id}
             rowClassName={(r) => (r.id === requestParam ? "bg-brand-soft/40" : undefined)}
             state={requestsLoading ? "loading" : "ready"}
