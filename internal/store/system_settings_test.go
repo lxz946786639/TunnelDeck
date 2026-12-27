@@ -49,11 +49,11 @@ func TestDefaultSystemSettingsValid(t *testing.T) {
 	if settings.AccountExpiryWarnDays != 3 {
 		t.Fatalf("account warning days = %d, want 3", settings.AccountExpiryWarnDays)
 	}
-	// 异常流量告警默认关闭，阈值沿用迁移 038 的播种值。
-	if settings.TrafficAlertEnabled {
-		t.Fatal("traffic alert must default to disabled")
+	// 异常流量告警默认开启，阈值沿用迁移 038 的播种值。
+	if !settings.TrafficAlertEnabled {
+		t.Fatal("traffic alert must default to enabled")
 	}
-	if settings.TrafficAlertBaselineMultiplier != 3 || settings.TrafficAlertMinRateMbps != 10 || settings.TrafficAlertMaxRateMbps != 0 {
+	if settings.TrafficAlertBaselineMultiplier != 3 || settings.TrafficAlertMinRateMbps != 10 || settings.TrafficAlertMaxRateMbps != 100 {
 		t.Fatalf("unexpected traffic alert defaults: %+v", settings)
 	}
 }

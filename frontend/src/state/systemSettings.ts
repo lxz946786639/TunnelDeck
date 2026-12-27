@@ -25,10 +25,10 @@ export const SYSTEM_SETTINGS_DEFAULTS: ApiSystemSettings = {
   backup_retention_days: 30,
   notification_retention_days: 30,
   registration_enabled: false,
-  traffic_alert_enabled: false,
+  traffic_alert_enabled: true,
   traffic_alert_baseline_multiplier: 3,
   traffic_alert_min_rate_mbps: 10,
-  traffic_alert_max_rate_mbps: 0,
+  traffic_alert_max_rate_mbps: 100,
   updated_at: "",
 };
 

@@ -477,7 +477,7 @@ function Policies() {
             </div>
           </Card>
           <Card>
-            <CardHeader title={<span className="flex items-center gap-2"><Activity size={18} className="text-warn" />异常流量告警</span>} desc="按证书检测流量突增；默认关闭" />
+            <CardHeader title={<span className="flex items-center gap-2"><Activity size={18} className="text-warn" />异常流量告警</span>} desc="按证书检测流量突增；默认开启" />
             <div className="grid gap-4 px-4 py-4 sm:grid-cols-2">
               <Field label="基线倍数" hint="1–1000；当前 5 分钟速率超过证书自身基线的该倍数时告警">
                 <Input inputMode="decimal" value={form.traffic_alert_baseline_multiplier} onChange={(e) => set({ traffic_alert_baseline_multiplier: e.target.value })} />

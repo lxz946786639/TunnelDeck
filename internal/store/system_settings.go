@@ -79,10 +79,10 @@ func DefaultSystemSettings() SystemSettings {
 		BackupRetentionDays:            30,
 		NotificationRetentionDays:      30,
 		RegistrationEnabled:            false,
-		TrafficAlertEnabled:            false,
+		TrafficAlertEnabled:            true,
 		TrafficAlertBaselineMultiplier: 3,
 		TrafficAlertMinRateMbps:        10,
-		TrafficAlertMaxRateMbps:        0,
+		TrafficAlertMaxRateMbps:        100,
 	}
 }
 
