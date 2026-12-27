@@ -47,6 +47,8 @@ $SyncPaths = @(
     $ComposeFile
     'Dockerfile.tunneldeck'
     'Dockerfile.tunneldeck-agent'
+    'Dockerfile.tunneldeck-hostguard'
+    '.dockerignore'
     'go.mod'
     'go.sum'
     'frontend/src'
@@ -60,6 +62,8 @@ $SyncPaths = @(
     'frontend/vitest.config.ts'
     'frontend/playwright.config.ts'
     'frontend/e2e'
+    'frontend/.figma'
+    'frontend/.env.production'
 )
 
 $ExcludePatterns = @('node_modules', '.git', 'dist', '.turbo')
@@ -212,8 +216,34 @@ if (-not $SkipBuild) {
 # -- 3. backup + extract ---------------------------------------------------
 Write-Step 'Remote backup'
 $backupDir = "$RemoteDir/.backup-$stamp"
-Invoke-Remote "set -euo pipefail; mkdir -p $backupDir; cp -a $RemoteDir/migrations $RemoteDir/internal $RemoteDir/cmd $RemoteDir/.env $RemoteDir/$ComposeFile $RemoteDir/Dockerfile.tunneldeck $RemoteDir/Dockerfile.tunneldeck-agent $RemoteDir/frontend $backupDir/; echo backup_done" | Out-Null
-Invoke-Remote "docker exec tunneldeck-postgres pg_dump -U tunneldeck -d tunneldeck -Fc > $backupDir/tunneldeck.dump && docker cp tunneldeck-agent:/var/lib/tunneldeck/pki $backupDir/pki && docker cp tunneldeck-agent:/var/lib/tunneldeck/ccd $backupDir/ccd" | Out-Null
+# 备份只针对"已存在的上一次部署"：全新/清理后的环境没有旧源码、也没有运行中的
+# 容器，此时跳过对应备份项而不是报错。增量更新时旧部署仍在，备份行为不变。
+$backupScript = @'
+#!/bin/bash
+set -euo pipefail
+cd __REMOTE_DIR__
+mkdir -p __BACKUP_DIR__
+# 仅复制存在的源码/配置路径（清理后的全新部署可能只有 .env）
+for p in migrations internal cmd .env __COMPOSE__ Dockerfile.tunneldeck Dockerfile.tunneldeck-agent frontend; do
+  if [ -e "$p" ]; then cp -a "$p" __BACKUP_DIR__/; fi
+done
+# 仅当旧容器仍在运行时才备份数据库与 PKI/CCD
+if docker ps --format '{{.Names}}' | grep -q '^tunneldeck-postgres$'; then
+  docker exec tunneldeck-postgres pg_dump -U tunneldeck -d tunneldeck -Fc > __BACKUP_DIR__/tunneldeck.dump
+fi
+if docker ps --format '{{.Names}}' | grep -q '^tunneldeck-agent$'; then
+  docker cp tunneldeck-agent:/var/lib/tunneldeck/pki __BACKUP_DIR__/pki
+  docker cp tunneldeck-agent:/var/lib/tunneldeck/ccd __BACKUP_DIR__/ccd
+fi
+echo backup_done
+'@
+$backupScript = $backupScript.Replace('__REMOTE_DIR__', $RemoteDir).Replace('__COMPOSE__', $ComposeFile).Replace('__BACKUP_DIR__', $backupDir)
+$backupScriptPath = Join-Path $repoRoot ".build\remote-backup-$stamp.sh"
+Write-LfScript $backupScript $backupScriptPath
+scp $backupScriptPath "${RemoteHost}:/tmp/remote-backup.sh" | Out-Null
+$backupOutput = Invoke-Remote 'bash /tmp/remote-backup.sh'
+Invoke-Remote 'rm -f /tmp/remote-backup.sh' | Out-Null
+Write-Host $backupOutput
 Write-Ok "Backup at $backupDir"
 
 # 备份保留策略：只保留最近 3 份部署备份，自动清理更旧的，避免长期堆积占用磁盘。
@@ -268,9 +298,12 @@ docker compose -f $ComposeFile build $ApiService tunneldeck-agent tunneldeck-ope
 $buildScriptPath = Join-Path $repoRoot ".build\remote-build-$stamp.sh"
 Write-LfScript $buildScript $buildScriptPath
 scp $buildScriptPath "${RemoteHost}:/tmp/remote-build.sh" | Out-Null
-$buildOutput = Invoke-Remote 'bash /tmp/remote-build.sh 2>&1'
+# 构建失败时也要打印远端构建日志，否则 throw 会吞掉错误输出、难以排查。
+$buildOutput = Invoke-Remote 'bash /tmp/remote-build.sh 2>&1' -IgnoreError
+$buildExit = $LASTEXITCODE
 Invoke-Remote 'rm -f /tmp/remote-build.sh' | Out-Null
 Write-Host $buildOutput
+if ($buildExit -ne 0) { throw "docker image build failed (exit=$buildExit)" }
 Write-Ok 'Image built'
 
 # Retire old client identities only after taking DB, PKI and CCD snapshots,
@@ -280,6 +313,11 @@ $retireScript = @'
 #!/bin/bash
 set -euo pipefail
 cd __REMOTE_DIR__
+# 全新/清理后的环境没有运行中的旧 postgres，无需退役旧证书；增量更新时照常执行。
+if ! docker ps --format '{{.Names}}' | grep -q '^tunneldeck-postgres$'; then
+  echo 'no running tunneldeck-postgres (fresh/clean environment); skipping legacy certificate retirement'
+  exit 0
+fi
 version=$(docker exec tunneldeck-postgres psql -U tunneldeck -d tunneldeck -tA -c 'select coalesce(max(version),0) from schema_migrations')
 if [ "$version" -ge 20 ]; then
   echo "migration 020 already applied (schema v$version); skipping legacy certificate retirement"
