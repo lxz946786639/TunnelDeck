@@ -18,6 +18,18 @@ import (
 
 var registrationUsernamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]{1,31}$`)
 
+// registrationStatus is a public endpoint the login/register pages use to
+// decide whether to offer self-service registration. It never leaks other
+// policy values; the register endpoint enforces the same switch server-side.
+func (s *Server) registrationStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeError(w, r, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "请求方法不支持", nil)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]any{"enabled": s.Store.SystemSettingsValue().RegistrationEnabled})
+}
+
 func (s *Server) captcha(w http.ResponseWriter, r *http.Request) {
 	item, err := s.Captcha.Create(time.Now().UTC())
 	if err != nil {
@@ -44,6 +56,10 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	}
 	if !s.Captcha.Verify(input.CaptchaID, input.CaptchaText, time.Now().UTC()) {
 		writeError(w, r, http.StatusBadRequest, "CAPTCHA_INVALID", "验证码错误或已过期，请刷新后重试", nil)
+		return
+	}
+	if !s.Store.SystemSettingsValue().RegistrationEnabled {
+		writeError(w, r, http.StatusForbidden, "REGISTRATION_DISABLED", "注册功能未开放，请联系系统管理员", nil)
 		return
 	}
 	username := strings.TrimSpace(input.Username)

@@ -41,6 +41,7 @@ type SystemSettings struct {
 	ConnectionRetentionDays      int        `json:"connection_retention_days"`
 	BackupRetentionDays          int        `json:"backup_retention_days"`
 	NotificationRetentionDays    int        `json:"notification_retention_days"`
+	RegistrationEnabled          bool       `json:"registration_enabled"`
 	UpdatedBy                    *uuid.UUID `json:"updated_by,omitempty"`
 	UpdatedAt                    time.Time  `json:"updated_at"`
 }
@@ -73,6 +74,7 @@ func DefaultSystemSettings() SystemSettings {
 		ConnectionRetentionDays:      90,
 		BackupRetentionDays:          30,
 		NotificationRetentionDays:    30,
+		RegistrationEnabled:          false,
 	}
 }
 
@@ -318,14 +320,16 @@ func (s *Store) GetSystemSettings(ctx context.Context) (SystemSettings, error) {
 		       session_absolute_minutes, login_limit, login_lock_minutes,
 		       vpn_auth_fail_limit, vpn_auth_lock_minutes,
 		       audit_retention_days, connection_retention_days, backup_retention_days, notification_retention_days,
-		       temp_cert_enabled, temp_cert_allowed_routes, temp_cert_validity_hours, temp_cert_limit_per_user, updated_by, updated_at
+		       temp_cert_enabled, temp_cert_allowed_routes, temp_cert_validity_hours, temp_cert_limit_per_user,
+		       registration_enabled, updated_by, updated_at
 		FROM system_settings WHERE id = true`).Scan(
 		&value.DefaultAccountType, &value.TempAccountDefaultDays, &value.CertificateAssetLimitPerUser,
 		&value.PasswordMinLength, &warnDays, &value.AccountExpiryWarnDays, &value.SessionIdleMinutes,
 		&value.SessionAbsoluteMinutes, &value.LoginLimit, &value.LoginLockMinutes,
 		&value.VpnAuthFailLimit, &value.VpnAuthLockMinutes,
 		&value.AuditRetentionDays, &value.ConnectionRetentionDays, &value.BackupRetentionDays, &value.NotificationRetentionDays,
-		&value.TempCertEnabled, &routesJSON, &value.TempCertValidityHours, &value.TempCertLimitPerUser, &value.UpdatedBy, &value.UpdatedAt,
+		&value.TempCertEnabled, &routesJSON, &value.TempCertValidityHours, &value.TempCertLimitPerUser,
+		&value.RegistrationEnabled, &value.UpdatedBy, &value.UpdatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		value = DefaultSystemSettings()
@@ -456,14 +460,16 @@ func (s *Store) saveSystemSettings(ctx context.Context, input SystemSettings, ac
 	  temp_cert_allowed_routes = $18,
 	  temp_cert_validity_hours = $19,
 	  temp_cert_limit_per_user = $20,
-	  updated_by = $21,
-	  updated_at = $22
+	  registration_enabled = $21,
+	  updated_by = $22,
+	  updated_at = $23
 		WHERE id = true`,
 		input.DefaultAccountType, input.TempAccountDefaultDays, input.CertificateAssetLimitPerUser,
 		input.PasswordMinLength, warnDays, input.AccountExpiryWarnDays, input.SessionIdleMinutes, input.SessionAbsoluteMinutes,
 		input.LoginLimit, input.LoginLockMinutes, input.VpnAuthFailLimit, input.VpnAuthLockMinutes,
 		input.AuditRetentionDays, input.ConnectionRetentionDays, input.BackupRetentionDays, input.NotificationRetentionDays,
-		input.TempCertEnabled, routesJSON, input.TempCertValidityHours, input.TempCertLimitPerUser, updatedBy, input.UpdatedAt)
+		input.TempCertEnabled, routesJSON, input.TempCertValidityHours, input.TempCertLimitPerUser,
+		input.RegistrationEnabled, updatedBy, input.UpdatedAt)
 	if err != nil {
 		return DefaultSystemSettings(), err
 	}

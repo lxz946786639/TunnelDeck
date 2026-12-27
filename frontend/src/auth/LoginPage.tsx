@@ -4,6 +4,7 @@ import { Button, Field, Input, PasswordInput } from "../ds/primitives";
 import { Banner } from "../ds/feedback";
 import { Link, useRouter } from "../lib/router";
 import { useSession } from "../state/session";
+import { fetchRegistrationStatus } from "../api/auth";
 import AuthFrame from "./AuthFrame";
 import { CaptchaField, useCaptcha } from "./CaptchaField";
 
@@ -21,6 +22,15 @@ export default function LoginPage() {
   const [errors, setErrors] = useState<{ name?: string; pwd?: string; captcha?: string; form?: string }>({});
   const [busy, setBusy] = useState(false);
   const captchaState = useCaptcha();
+  // 注册入口由管理员在全局策略中控制；默认隐藏，开启后才展示。
+  const [registrationOpen, setRegistrationOpen] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchRegistrationStatus(controller.signal)
+      .then((res) => setRegistrationOpen(res.enabled))
+      .catch(() => setRegistrationOpen(false));
+    return () => controller.abort();
+  }, []);
 
   const refreshCaptcha = () => {
     setCaptchaText("");
@@ -136,7 +146,9 @@ export default function LoginPage() {
           <CircleHelp size={15} />
           无法登录？请联系管理员
         </span>
-        <Link to="/register" className="font-medium text-brand hover:underline">注册账号</Link>
+        {registrationOpen && (
+          <Link to="/register" className="font-medium text-brand hover:underline">注册账号</Link>
+        )}
       </div>
     </AuthFrame>
   );

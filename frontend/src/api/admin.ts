@@ -292,6 +292,7 @@ export type ApiSystemSettings = {
   connection_retention_days: number;
   backup_retention_days: number;
   notification_retention_days: number;
+  registration_enabled: boolean;
   updated_by?: string;
   updated_at: string;
 };
@@ -331,6 +332,7 @@ export const saveSystemSettings = (settings: ApiSystemSettings) =>
       connection_retention_days: settings.connection_retention_days,
       backup_retention_days: settings.backup_retention_days,
       notification_retention_days: settings.notification_retention_days,
+      registration_enabled: settings.registration_enabled,
     }),
   });
 

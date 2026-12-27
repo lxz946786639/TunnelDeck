@@ -62,6 +62,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /health/live", s.live)
 	mux.HandleFunc("GET /health/ready", s.ready)
 	mux.Handle("GET /api/v1/auth/captcha", http.HandlerFunc(s.captcha))
+	// Public switch state for the auth pages; the register endpoint re-checks it.
+	mux.Handle("GET /api/v1/auth/registration-status", http.HandlerFunc(s.registrationStatus))
 	mux.Handle("/api/v1/auth/register", http.HandlerFunc(s.register))
 	mux.Handle("/api/v1/auth/login", http.HandlerFunc(s.login))
 	// Restricted internal endpoint used by the OpenVPN auth-user-pass-verify script.

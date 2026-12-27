@@ -90,6 +90,33 @@ func TestRegistrationUsernameValidationWithoutCaptchaReuse(t *testing.T) {
 	}
 }
 
+// Registration is closed by default: the public status endpoint reports
+// disabled and the register endpoint refuses even with a valid captcha.
+func TestRegistrationDisabledByDefault(t *testing.T) {
+	s := newTestServer(t)
+	s.Captcha = acceptingCaptcha{}
+
+	statusRec := callHandler(t, s, s.registrationStatus, http.MethodGet, "/api/v1/auth/registration-status", "")
+	if statusRec.Code != http.StatusOK {
+		t.Fatalf("status endpoint=%d, want 200 (body=%s)", statusRec.Code, statusRec.Body.String())
+	}
+	var status struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.Unmarshal(statusRec.Body.Bytes(), &status); err != nil || status.Enabled {
+		t.Fatalf("registration status=%s err=%v, want enabled=false", statusRec.Body.String(), err)
+	}
+
+	rec := callHandler(t, s, s.register, http.MethodPost, "/api/v1/auth/register",
+		`{"username":"alice","password":"secret123","captcha_id":"test-captcha","captcha_text":"12345"}`)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("register status=%d, want 403 (body=%s)", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Code != "REGISTRATION_DISABLED" {
+		t.Fatalf("register code=%q, want REGISTRATION_DISABLED", env.Code)
+	}
+}
+
 func TestUpdateMyProfileRejectsVerificationFieldsWithoutDB(t *testing.T) {
 	s := newTestServer(t)
 	for _, body := range []string{`{"real_name":"张三"}`, `{"verified":true}`, `{"source":"registration"}`} {
@@ -127,6 +154,18 @@ func TestVerificationActionRejectsNonAdminRoleWithoutDB(t *testing.T) {
 func TestRegistrationLoginAndVerificationLifecycleWithDB(t *testing.T) {
 	s, st := userManagementServer(t)
 	s.Captcha = acceptingCaptcha{}
+	// Registration is closed by default; this lifecycle test needs the
+	// admin-facing switch enabled, and must restore the default afterwards.
+	if _, err := st.DB.ExecContext(context.Background(), "UPDATE system_settings SET registration_enabled = true WHERE id = true"); err != nil {
+		t.Fatalf("enable registration: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = st.DB.ExecContext(context.Background(), "UPDATE system_settings SET registration_enabled = false WHERE id = true")
+		_ = st.PrimeSystemSettings(context.Background())
+	})
+	if err := st.PrimeSystemSettings(context.Background()); err != nil {
+		t.Fatalf("prime settings: %v", err)
+	}
 	adminID := insertUser(t, st, "审批管理员", domain.RoleAdmin, domain.AccountActive)
 	admin := domain.User{ID: adminID, Username: "reviewer", Role: domain.RoleAdmin}
 	t.Cleanup(func() {

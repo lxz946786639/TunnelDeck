@@ -182,6 +182,12 @@ Agent、OpenVPN 入口或 Dockerfile 变更必须一并重建对应镜像（`age
 - **用户资料可修改**：管理端用户详情新增「编辑资料」，可修改姓名与备注（`PUT /api/v1/users/{id}`）；门户「个人安全」页允许用户自行修改本人姓名（`PATCH /api/v1/me/profile`，仅姓名，备注/角色/有效期仍由管理员维护），保存后顶部菜单与概览即时更新。
 - 顺带修复：worker 的 operation 注册表缺少 `user_delete`/`user_disable` 定义，导致这两类任务不会被 ValidateType 接受、也不会路由到 Lifecycle 执行器；本次已补全。
 
+## 开放用户注册开关（迁移 037）
+
+- 全局策略「账号策略」新增「开放用户注册」开关，默认关闭。关闭时登录页不展示注册入口，直接访问注册页提示未开放，`POST /api/v1/auth/register` 返回 `403 REGISTRATION_DISABLED`；开启后自助注册立即恢复，保存即生效、无需重启。
+- 新增公开只读接口 `GET /api/v1/auth/registration-status`，登录页与注册页据此决定是否展示注册入口；注册接口仍在服务端二次校验，前端隐藏入口不作为唯一防线。
+- 迁移 `migrations/037_registration_enabled.sql` 为 `system_settings` 增加 `registration_enabled BOOLEAN NOT NULL DEFAULT false`，API 启动时自动应用；已有环境迁移后默认为关闭，需要开放注册时由管理员在全局策略中手动开启。
+
 ## 注意事项
 
 - 227 部署目录是 `/opt/docker-data/TunnelDeck`，源码镜像在 `/tmp/td-src`（GitHub 拉取经常超时，推荐 scp 直接传文件）。

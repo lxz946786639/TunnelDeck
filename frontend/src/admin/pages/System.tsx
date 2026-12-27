@@ -6,6 +6,7 @@ import {
   Button,
   Card,
   CardHeader,
+  Checkbox,
   Field,
   FormActionBar,
   Input,
@@ -109,6 +110,7 @@ const auditDiffKeyLabels: Record<string, string> = {
   vpn_sessions: "VPN 会话",
   source: "来源",
   account_type: "账号类型",
+  registration_enabled: "开放注册",
   platform: "平台",
   version: "版本",
   name: "名称",
@@ -185,6 +187,7 @@ type SettingsFormState = {
   connection_retention_days: string;
   backup_retention_days: string;
   notification_retention_days: string;
+  registration_enabled: boolean;
 };
 
 const int = (x: number) => String(x);
@@ -207,6 +210,7 @@ function formFrom(s: ApiSystemSettings): SettingsFormState {
     connection_retention_days: int(s.connection_retention_days),
     backup_retention_days: int(s.backup_retention_days),
     notification_retention_days: int(s.notification_retention_days),
+    registration_enabled: s.registration_enabled,
   };
 }
 
@@ -228,6 +232,7 @@ function editableKey(s: ApiSystemSettings): string {
     connection_retention_days: s.connection_retention_days,
     backup_retention_days: s.backup_retention_days,
     notification_retention_days: s.notification_retention_days,
+    registration_enabled: s.registration_enabled,
   });
 }
 
@@ -250,6 +255,7 @@ function formToSettings(form: SettingsFormState): ApiSystemSettings {
     connection_retention_days: Number(form.connection_retention_days),
     backup_retention_days: Number(form.backup_retention_days),
     notification_retention_days: Number(form.notification_retention_days),
+    registration_enabled: form.registration_enabled,
     updated_at: "",
   };
 }
@@ -381,6 +387,16 @@ function Policies() {
               <Field label="账号到期提醒（天）" hint="1–3650；有效临时账号剩余有效期不超过该天数时生成告警">
                 <Input inputMode="numeric" value={form.account_expiry_warn_days} onChange={(e) => set({ account_expiry_warn_days: e.target.value })} />
               </Field>
+            </div>
+            <div className="border-t border-line px-4 py-3">
+              <Checkbox
+                checked={form.registration_enabled}
+                onChange={(v) => set({ registration_enabled: v })}
+                label="开放用户注册"
+              />
+              <p className="mt-1 text-xs text-ink-3">
+                默认关闭；开启后登录页展示注册入口，注册接口同时生效。关闭时注册接口拒绝新用户注册。
+              </p>
             </div>
           </Card>
           <Card>

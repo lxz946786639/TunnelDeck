@@ -15,6 +15,10 @@ export async function login(username: string, password: string, captchaId: strin
 export const fetchCaptcha = (signal?: AbortSignal) =>
   apiFetch<import("./types").ApiCaptcha>("/auth/captcha", { signal }, { suppressUnauthorizedEvent: true });
 
+// 是否开放用户注册（系统管理 → 全局策略）。登录/注册页据此决定是否展示注册入口。
+export const fetchRegistrationStatus = (signal?: AbortSignal) =>
+  apiFetch<{ enabled: boolean }>("/auth/registration-status", { signal }, { suppressUnauthorizedEvent: true });
+
 export const register = (username: string, password: string, captchaId: string, captchaText: string) =>
   apiFetch<{ user: import("./types").ApiUser }>("/auth/register", {
     method: "POST",

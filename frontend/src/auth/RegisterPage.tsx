@@ -1,9 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { LockKeyhole, UserRound } from "lucide-react";
 import { Button, Field, Input, PasswordInput } from "../ds/primitives";
 import { Banner } from "../ds/feedback";
 import { Link, useRouter } from "../lib/router";
-import { register } from "../api/auth";
+import { fetchRegistrationStatus, register } from "../api/auth";
 import { ApiClientError } from "../api/client";
 import AuthFrame from "./AuthFrame";
 import { CaptchaField, useCaptcha } from "./CaptchaField";
@@ -11,6 +11,38 @@ import { CaptchaField, useCaptcha } from "./CaptchaField";
 const usernamePattern = /^[A-Za-z][A-Za-z0-9._-]{1,31}$/;
 
 export default function RegisterPage() {
+  // The admin-controlled switch (系统管理 → 全局策略 → 开放用户注册) decides
+  // whether the form is offered at all; the backend re-checks it on submit.
+  const [status, setStatus] = useState<"loading" | "open" | "closed">("loading");
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchRegistrationStatus(controller.signal)
+      .then((res) => setStatus(res.enabled ? "open" : "closed"))
+      .catch(() => setStatus("closed"));
+    return () => controller.abort();
+  }, []);
+
+  if (status === "loading") {
+    return (
+      <AuthFrame tools={<span />} title="用户注册" description="正在检查注册状态…">
+        <p className="py-6 text-center text-sm text-slate-500">正在检查注册状态…</p>
+      </AuthFrame>
+    );
+  }
+  if (status === "closed") {
+    return (
+      <AuthFrame tools={<span />} title="用户注册" description="注册后默认为未认证的临时普通用户">
+        <Banner tone="warn">注册功能未开放，请联系系统管理员在「系统管理 → 全局策略」中开启。</Banner>
+        <p className="mt-6 border-t border-line pt-5 text-center text-sm text-slate-500">
+          <Link to="/login" className="font-medium text-brand hover:underline">返回登录</Link>
+        </p>
+      </AuthFrame>
+    );
+  }
+  return <RegisterForm />;
+}
+
+function RegisterForm() {
   const { navigate } = useRouter();
   const [name, setName] = useState("");
   const [pwd, setPwd] = useState("");

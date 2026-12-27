@@ -24,6 +24,7 @@ export const SYSTEM_SETTINGS_DEFAULTS: ApiSystemSettings = {
   connection_retention_days: 90,
   backup_retention_days: 30,
   notification_retention_days: 30,
+  registration_enabled: false,
   updated_at: "",
 };
 
