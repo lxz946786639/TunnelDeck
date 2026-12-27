@@ -110,9 +110,11 @@ bash scripts/e2e-issue-test.sh
 
 **用户申请与审批**：申请时填写密码方式、有效期、可选固定 VPN IP、访问网段、路由模式和 DNS 等配置。用户原始固定 IP 与访问网段独立保存，审批修改不会覆盖。默认策略已包含申请网段时提示“已覆盖，无需重复添加”，相邻或重叠策略网段按区间并集计算，合并后覆盖完整申请网段也视为已覆盖，全流量模式覆盖所有 IPv4 申请网段；固定 VPN IP 是隧道地址，不写入访问网段且不参与覆盖判断。用户可提交未覆盖网段，管理员审批必须调整策略覆盖或填写例外说明，否则返回 `POLICY_ROUTE_COVERAGE_REQUIRED`；例外说明写入审计。管理员审批可修改证书名、平台、有效期、固定 IP、路由模式、访问网段和 DNS，密码方式与密码内容只读；审批通过后使用审批后的配置创建签发任务，任务创建失败返回 `DEVICE_REQUEST_AUTO_ISSUE_FAILED` 409。
 
-**网络管理**：地址池使用率、全局默认路由/DNS、白名单校验、NAT 链状态、批量应用任务。
+**网络管理**：地址池使用率、全局默认路由/DNS、白名单校验、NAT 链状态（规则链默认 `TunnelDeck`，命名在保存时校验：1–28 位字母数字下划线连字符，禁止 iptables 内建链与 Docker 占用链名）、批量应用任务。
 
-**服务配置**：管理员只能提交结构化的 server.conf 字段。容器内监听端口固定为 `1194`，topology 固定为 `subnet`，重复 CN 固定关闭；页面、API、Agent、profile 生成和环境变量校验都会拒绝其他 topology。页面预检只调用 Agent 校验，不写运行文件。确认应用后，Agent 把渲染结果原子发布到共享卷 `/run/tunneldeck/server.conf.active`，OpenVPN supervisor 通过固定 request/ack 文件向受管 OpenVPN 进程发送 `SIGTERM`，entrypoint 从 active 文件重新启动，management 恢复后才将 revision 标记为 `applied`。所有服务配置应用和回滚都会短暂中断连接，历史中只保留一个 `applied` revision，其余已生效版本标为 `rolled_back`。
+**服务配置**：管理员只能提交结构化的 server.conf 字段。容器内监听端口固定为 `1194`，topology 固定为 `subnet`，重复 CN 固定关闭；页面、API、Agent、profile 生成和环境变量校验都会拒绝其他 topology。表单含「客户端互访」开关（`client-to-client`，默认开启；纯服务端指令，不嵌入 `.ovpn`，开关变更受控重启生效、客户端无需重新下载）；客户端上限未配置时默认 253。页面预检只调用 Agent 校验，不写运行文件。确认应用后，Agent 把渲染结果原子发布到共享卷 `/run/tunneldeck/server.conf.active`，OpenVPN supervisor 通过固定 request/ack 文件向受管 OpenVPN 进程发送 `SIGTERM`，entrypoint 从 active 文件重新启动，management 恢复后才将 revision 标记为 `applied`。所有服务配置应用和回滚都会短暂中断连接，历史中只保留一个 `applied` revision，其余已生效版本标为 `rolled_back`。版本历史中的草稿版本可删除：`DELETE /api/v1/server/config/revisions/{id}` 仅允许删除 `draft` 版本（已应用版本是回滚锚点），仍被排队/运行中应用任务引用的版本拒绝删除，成功写 `server_config.revision_deleted` 审计。
+
+**客户端接入**：生效接入地址为已保存地址，未保存时为运行时 netprobe 探测的宿主机主 IPv4 + 默认端口 1195（`TUNNELDECK_CLIENT_ENDPOINT_PORT` 可调，仅影响默认地址展示），`.ovpn` 按生效地址生成可直接下载。`POST /api/v1/client-endpoint/test` 从服务器侧即时连通性测试（不落库）；`GET/PUT /api/v1/client-endpoint/monitor` 维护可用性监控设置（迁移 036 播种默认行：关闭、60 秒间隔、7 天窗口），巡检任务在领导选举内按间隔运行；门户 `GET /api/v1/me/endpoint-monitor` 为可用性卡片数据源（仅展示、不告警）。
 
 **连接与流量**：活动/历史会话、流量统计、用户会话/流量（portal）、连接事件采集。
 

@@ -182,11 +182,38 @@ Agent、OpenVPN 入口或 Dockerfile 变更必须一并重建对应镜像（`age
 - **用户资料可修改**：管理端用户详情新增「编辑资料」，可修改姓名与备注（`PUT /api/v1/users/{id}`）；门户「个人安全」页允许用户自行修改本人姓名（`PATCH /api/v1/me/profile`，仅姓名，备注/角色/有效期仍由管理员维护），保存后顶部菜单与概览即时更新。
 - 顺带修复：worker 的 operation 注册表缺少 `user_delete`/`user_disable` 定义，导致这两类任务不会被 ValidateType 接受、也不会路由到 Lifecycle 执行器；本次已补全。
 
+## 客户端接入地址探测与可用性监控（迁移 036）
+
+- 新增 `migrations/036_endpoint_monitor.sql`，API 启动时自动应用：`endpoint_monitor_settings` 播种默认行（关闭、每 60 秒探测、统计窗口 7 天），由管理员在「客户端接入」页在线调整。
+- 平台启动后通过 netprobe 采集器探测宿主机主 IPv4（`ip -4 route get` 的源地址），作为**默认**接入地址：未保存接入地址时，生效地址为探测值 + 默认端口 1195（界面标注「默认值，未保存」），`.ovpn` 可直接下载；探测不到或需要公网入口地址时在页面上手动保存。端口用 `TUNNELDECK_CLIENT_ENDPOINT_PORT` 调整（默认 1195，仅影响默认地址展示，不影响任何端口映射）。
+- 「客户端接入」页提供「测试连通性」：从服务器侧即时发起 TCP 连通性测试，结果即时展示、不落库。「可用性监控」开启后由后台任务按配置间隔持续探测（任务在领导选举内运行，多副本安全），门户概览页展示可用性卡片（统计窗口内的可用性百分比，仅展示、不告警）。
+- 主要接口：`GET/PUT /api/v1/client-endpoint/monitor`（监控设置读写）、`POST /api/v1/client-endpoint/test`（即时连通性测试）、`GET /api/v1/me/endpoint-monitor`（门户可用性卡片数据源，任何已登录会话可读，监控未开启时返回 `enabled:false`）。
+
 ## 开放用户注册开关（迁移 037）
 
 - 全局策略「账号策略」新增「开放用户注册」开关，默认关闭。关闭时登录页不展示注册入口，直接访问注册页提示未开放，`POST /api/v1/auth/register` 返回 `403 REGISTRATION_DISABLED`；开启后自助注册立即恢复，保存即生效、无需重启。
 - 新增公开只读接口 `GET /api/v1/auth/registration-status`，登录页与注册页据此决定是否展示注册入口；注册接口仍在服务端二次校验，前端隐藏入口不作为唯一防线。
 - 迁移 `migrations/037_registration_enabled.sql` 为 `system_settings` 增加 `registration_enabled BOOLEAN NOT NULL DEFAULT false`，API 启动时自动应用；已有环境迁移后默认为关闭，需要开放注册时由管理员在全局策略中手动开启。
+
+## 服务配置与网络管理体验修复
+
+- 菜单顺序调整：「服务配置」排在「网络管理」之前，符合先配置服务、再配置网络的使用流程。
+- 路由信息变更（新增、删除、自动发现导入）后同步共享 ConfigStore，「网络管理」页的批准路由范围切回即更新，无需刷新页面；网络管理页进入时也会重新同步一次路由表。
+- NAT 规则链：留空保存自动使用默认链 `TunnelDeck`；前后端按同一规则校验（1–28 位字母、数字、下划线、连字符，禁止与 PREROUTING/POSTROUTING 等 iptables 内建链及 DOCKER/DOCKER-USER 等宿主已占用链名冲突），非法链名在保存时即返回 400 `INVALID_NAT_CHAIN`，不再等到「应用到宿主机」才报错；输入框附安全提示，链名非法时保存按钮禁用。
+- 服务参数表单：客户端上限在服务端从未配置时默认 253（预检/应用时一并写入配置，保证表单展示与实际下发一致）；修复当前生效版本缺失的字段（如从未配置过 max_clients）被误判为「已修改」的问题；辅助提示合并为单行展示，表单行距收紧。
+
+## 服务配置版本历史支持删除草稿版本
+
+- 新增 `DELETE /api/v1/server/config/revisions/{id}`（仅管理员）：仅 `draft` 状态的版本可删除；已应用/回滚版本是「回滚到上一版本」的锚点，不可删除（409 `REVISION_NOT_DELETABLE`，状态守卫在 SQL 内）；仍被排队/运行中应用任务引用的版本返回 409 `OPERATION_IN_PROGRESS`；检查与删除之间的竞态同样按 409 处理；删除成功写 `server_config.revision_deleted` 审计。
+- 「配置版本历史」对话框中草稿行增加删除按钮（复用确认对话框），已应用行无删除入口；若删除的正是当前预检生成的版本，预检条同步失效。
+- 草稿由每次预检产生、是历史堆积的源头，且不会被其他版本的 `previous_id` 引用，硬删不破坏外键；删除顶部草稿后，新版本号仍按 `MAX(version)+1` 生成（仅展示用途）。
+
+## 客户端互访开关（client-to-client，默认开启）
+
+- 服务参数表单新增「客户端互访」开关（对应 OpenVPN `client-to-client` 指令），**默认开启**：当前配置从未设置该指令时表单展示「开启」，下次预检/应用会一并写入默认值并生效；显式关闭后应用时会从 server.conf 移除该指令。
+- 该指令是纯服务端行为，不嵌入客户端 `.ovpn`：开关变更在应用时受控重启生效，已有客户端无需重新下载配置，也不会触发「重新签发」提示。
+- 两份 server.conf 模板（`conf/`、`deploy/conf/`）默认启用该指令，新环境首次播种即为开启；已有环境的共享卷活动配置（`server.conf.active`）不会被模板覆盖，需在页面上「预检 → 应用」一次开启（或手动在活动配置追加指令后重启 OpenVPN）。
+- serverconf 包的解析、校验、渲染均支持该字段，API 与 agent 边界复用同一套校验。
 
 ## 注意事项
 
