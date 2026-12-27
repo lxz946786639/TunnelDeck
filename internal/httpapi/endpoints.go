@@ -770,10 +770,18 @@ func (s *Server) myCertificateRequests(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, http.StatusInternalServerError, "SERVER_ROUTES_FAILED", "服务端路由表读取失败", nil)
 		return
 	}
-	requestedRoutes, err := domain.NormalizeRequestedRoutes(input.RequestedRouteCIDRs, parsePrefixes(defaults.AllowedRoutes), netip.Prefix{})
-	if err != nil {
-		writeError(w, r, http.StatusBadRequest, "POLICY_REQUEST_INVALID", "申请访问网段格式、白名单或冲突校验失败", nil)
-		return
+	// Requested routes only exist for new certificates: they are validated
+	// against the whitelist and persisted. Reissue requests never carry new
+	// route requirements (client-submitted requested_route_cidrs is ignored to
+	// prevent coverage-gate lockout), so validation is skipped for them --
+	// ignoring a field must not turn into rejecting the whole request.
+	var requestedRoutes []string
+	if input.Kind == "new_certificate" {
+		requestedRoutes, err = domain.NormalizeRequestedRoutes(input.RequestedRouteCIDRs, parsePrefixes(defaults.AllowedRoutes), netip.Prefix{})
+		if err != nil {
+			writeError(w, r, http.StatusBadRequest, "POLICY_REQUEST_INVALID", "申请访问网段格式、白名单或冲突校验失败", nil)
+			return
+		}
 	}
 	// User-submitted policy is ignored: routing policy is admin-only. Build the
 	// initial policy snapshot from the current server defaults and the

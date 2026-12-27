@@ -108,8 +108,8 @@ func TestOnboardingProgressAndCompletionWithDB(t *testing.T) {
 	// A recorded successful download flips the progress flag. Anonymous rows
 	// (NULL user_id) never count.
 	packageID := uuid.New()
-	if _, err := st.DB.ExecContext(ctx, `INSERT INTO client_packages(id, platform, name, version, kind, created_by)
-		VALUES ($1, 'windows', 'onboarding-test', '0.0.1', 'package', $2)`, packageID, userID); err != nil {
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO client_packages(id, platform, name, version, kind, state, created_by)
+		VALUES ($1, 'windows', 'onboarding-test', '0.0.1', 'package', 'published', $2)`, packageID, userID); err != nil {
 		t.Fatalf("insert client package: %v", err)
 	}
 	t.Cleanup(func() {

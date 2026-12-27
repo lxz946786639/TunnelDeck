@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -17,6 +18,17 @@ import (
 	"tunneldeck-openvpn/internal/domain"
 	"tunneldeck-openvpn/internal/store"
 )
+
+// alwaysPassCaptcha is a captchaService test double for DB-backed handler
+// tests: those tests exercise the real HTTP login chain (CSRF, session,
+// password check) and must not depend on solving a real captcha image.
+type alwaysPassCaptcha struct{}
+
+func (alwaysPassCaptcha) Create(time.Time) (auth.Captcha, error) {
+	return auth.Captcha{ID: "test-captcha"}, nil
+}
+
+func (alwaysPassCaptcha) Verify(id, answer string, now time.Time) bool { return true }
 
 // newTestServer builds a Server whose Store uses an unparsable DSN so every
 // database call fails fast. Handler-level validation (method, role, CSRF,

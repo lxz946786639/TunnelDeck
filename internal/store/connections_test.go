@@ -245,13 +245,15 @@ func TestActiveSessionsOfExpiredCertificates(t *testing.T) {
 		}
 	}
 
-	// Case 2: renewed certificate (older expired version, newest valid) +
-	// live session -> never matched.
+	// Case 2: renewed certificate (older superseded version, newest valid) +
+	// live session -> never matched. The renewal flow marks the replaced
+	// version 'superseded' (the partial unique index on live CNs excludes
+	// superseded rows, so two versions may share one CN).
 	assetB, versionB, cnB := seedCertFixture(t, db, "renewed-b")
 	oldVersionID := uuid.New()
 	if _, err := db.ExecContext(ctx, `
 		INSERT INTO certificate_versions(id, certificate_id, common_name, serial, fingerprint, state, not_after, issued_at, config_ready)
-		VALUES ($1, $2, $3, $4, '', 'expired', now() - interval '2 hours', now() - interval '1 hour', false)`,
+		VALUES ($1, $2, $3, $4, '', 'superseded', now() - interval '2 hours', now() - interval '1 hour', false)`,
 		oldVersionID, assetB, cnB, "SN-OLD-"+assetB.String()[:8]); err != nil {
 		t.Fatalf("seed old version: %v", err)
 	}

@@ -94,6 +94,17 @@ func TestTempCertificatePortalGuardsWithDB(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = st.DB.ExecContext(context.Background(), "DELETE FROM certificates WHERE id=$1", certID)
 	})
+	// The renew guard resolves the latest issued version first; a real temp
+	// certificate always has one, so seed a valid version to reach the
+	// not-expired conflict instead of a 404.
+	versionID := uuid.New()
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO certificate_versions(id, certificate_id, common_name, serial, fingerprint, state, not_after, issued_at, config_ready, metadata)
+		VALUES ($1, $2, $3, $4, '', 'valid', now() + interval '12 hours', now(), true, '{}'::jsonb)`, versionID, certID, cn, "SN-"+certID.String()[:8]); err != nil {
+		t.Fatalf("insert temp certificate version: %v", err)
+	}
+	t.Cleanup(func() {
+		_, _ = st.DB.ExecContext(context.Background(), "DELETE FROM certificate_versions WHERE certificate_id=$1", certID)
+	})
 
 	cases := []struct {
 		name    string
@@ -173,8 +184,8 @@ func TestTempCertificateCredentialCanBeViewedRepeatedlyWithDB(t *testing.T) {
 	if _, err := st.SetVpnCredentialInitial(ctx, certID, cn, hash, encrypted, "auto"); err != nil {
 		t.Fatalf("seed temp credential: %v", err)
 	}
-	if _, err := st.DB.ExecContext(ctx, `INSERT INTO certificate_requests(id, user_id, certificate_id, kind, certificate_type, certificate_name, platform, reason, state, created_at, updated_at)
-		VALUES ($1, $2, $3, 'quick_temp', 'temp', $4, 'Linux', '临时证书免审批快速申请', 'approved', now(), now())`, requestID, userID, certID, cn); err != nil {
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO certificate_requests(id, user_id, certificate_id, kind, certificate_type, certificate_name, platform, reason, state, created_at)
+		VALUES ($1, $2, $3, 'quick_temp', 'temp', $4, 'Linux', '临时证书免审批快速申请', 'approved', now())`, requestID, userID, certID, cn); err != nil {
 		t.Fatalf("insert quick temp request: %v", err)
 	}
 
@@ -238,8 +249,8 @@ func TestAdminCertificateRequestApprovalGuardsWithDB(t *testing.T) {
 	})
 
 	reqID := uuid.New()
-	if _, err := st.DB.ExecContext(ctx, `INSERT INTO certificate_requests(id, user_id, certificate_id, kind, certificate_type, certificate_name, platform, reason, state, created_at, updated_at)
-		VALUES ($1, $2, $3, 'reissue', 'normal', 'reissue-hack', 'Linux', 'hack', 'pending', now(), now())`, reqID, userID, certID); err != nil {
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO certificate_requests(id, user_id, certificate_id, kind, certificate_type, certificate_name, platform, reason, state, created_at)
+		VALUES ($1, $2, $3, 'reissue', 'normal', 'reissue-hack', 'Linux', 'hack', 'pending', now())`, reqID, userID, certID); err != nil {
 		t.Fatalf("insert reissue request: %v", err)
 	}
 	t.Cleanup(func() {
@@ -259,8 +270,8 @@ func TestAdminCertificateRequestApprovalGuardsWithDB(t *testing.T) {
 	// A normal request with a valid approval body must parse the body once
 	// without EOF; it only fails later because the test store has no Agent.
 	normalReqID := uuid.New()
-	if _, err := st.DB.ExecContext(ctx, `INSERT INTO certificate_requests(id, user_id, kind, certificate_type, certificate_name, platform, reason, state, created_at, updated_at)
-		VALUES ($1, $2, 'new_certificate', 'normal', 'normal-cert', 'Linux', 'work', 'pending', now(), now())`, normalReqID, userID); err != nil {
+	if _, err := st.DB.ExecContext(ctx, `INSERT INTO certificate_requests(id, user_id, kind, certificate_type, certificate_name, platform, reason, state, created_at)
+		VALUES ($1, $2, 'new_certificate', 'normal', 'normal-cert', 'Linux', 'work', 'pending', now())`, normalReqID, userID); err != nil {
 		t.Fatalf("insert normal request: %v", err)
 	}
 	t.Cleanup(func() {

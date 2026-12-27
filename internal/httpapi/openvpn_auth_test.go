@@ -189,7 +189,9 @@ func TestCertificateAssetActionVpnCredentialRoutesWithDB(t *testing.T) {
 	id := uuid.New()
 	// A fresh id has no certificate row; the credential GET must report the
 	// certificate-missing error, never INVALID_ID (mis-route) or bare 404.
-	rec := callHandler(t, s, s.certificateAction, http.MethodGet, "/api/v1/certificates/"+id.String()+"/vpn-credential", "")
+	// vpn-credential is routed by certificateAssetAction (the asset router),
+	// not certificateAction (which only handles renew/rotate/revoke).
+	rec := callHandler(t, s, s.certificateAssetAction, http.MethodGet, "/api/v1/certificates/"+id.String()+"/vpn-credential", "")
 	t.Logf("vpn-credential GET -> %d %s", rec.Code, rec.Body.String())
 	if rec.Code == http.StatusBadRequest {
 		t.Fatalf("mis-routed to uuid parse: %d %s", rec.Code, rec.Body.String())

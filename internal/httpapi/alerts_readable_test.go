@@ -129,6 +129,9 @@ func TestAlertsEndpointReadableFieldsWithDB(t *testing.T) {
 		CSRFSecret:   "test-alerts-secret",
 	}
 	s := NewServer(cfg, st, agentclient.Client{})
+	// The captcha image cannot be solved from a test; swap in a double so the
+	// rest of the login chain (session, CSRF, password) stays real.
+	s.Captcha = alwaysPassCaptcha{}
 	handler := s.Handler()
 	pass := "AlertsTest!227"
 	hash, err := s.Auth.HashPassword(pass)

@@ -40,6 +40,9 @@ func TestCSRFReloadFlowWithDB(t *testing.T) {
 		CSRFSecret:      "test-csrf-secret",
 	}
 	s := NewServer(cfg, st, agentclient.Client{})
+	// The captcha image cannot be solved from a test; swap in a double so the
+	// rest of the login chain (session, CSRF, password) stays real.
+	s.Captcha = alwaysPassCaptcha{}
 	handler := s.Handler()
 
 	// 1. Bootstrap an admin user with a known password.

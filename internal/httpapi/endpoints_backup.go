@@ -283,7 +283,6 @@ func (s *Server) certificateRequestAction(w http.ResponseWriter, r *http.Request
 				"coverage":                domain.CompareRequestedRoutes(request.RequestedRouteCIDRs, request.Policy),
 			})
 		}
-		_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate_request.rejected", "certificate_request", &id, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"state": state, "review_note": reviewNote})
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state": state})
 		return
 	}

@@ -80,7 +80,9 @@ func TestCertificateRequestRejectPersistsReviewNoteWithDB(t *testing.T) {
 		_, _ = st.DB.ExecContext(ctx, "DELETE FROM certificate_requests WHERE id = $1", requestID)
 	})
 
-	rec := callHandler(t, s, s.certificateRequestAction, http.MethodPost, "/api/v1/certificate-requests/"+requestID.String()+"/reject", "{\"review_note\":\"  信息不完整，请补充  \"}")
+	// The review action persists session.User.ID as reviewed_by (FK), so the
+	// actor must be a real user.
+	rec := callHandlerAsUser(t, s, s.certificateRequestAction, userID, http.MethodPost, "/api/v1/certificate-requests/"+requestID.String()+"/reject", "{\"review_note\":\"  信息不完整，请补充  \"}")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("reject status=%d, want 200 (body=%s)", rec.Code, rec.Body.String())
 	}
@@ -128,7 +130,9 @@ func TestCertificateRequestApprovePersistsReviewNoteWithDB(t *testing.T) {
 		_, _ = st.DB.ExecContext(ctx, "DELETE FROM certificate_requests WHERE id = $1", requestID)
 	})
 
-	rec := callHandler(t, s, s.certificateRequestAction, http.MethodPost, "/api/v1/certificate-requests/"+requestID.String()+"/approve", "{\"review_note\":\"  同意签发  \"}")
+	// The review action persists session.User.ID as reviewed_by (FK), so the
+	// actor must be a real user.
+	rec := callHandlerAsUser(t, s, s.certificateRequestAction, userID, http.MethodPost, "/api/v1/certificate-requests/"+requestID.String()+"/approve", "{\"review_note\":\"  同意签发  \"}")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("approve status=%d, want 200 (body=%s)", rec.Code, rec.Body.String())
 	}

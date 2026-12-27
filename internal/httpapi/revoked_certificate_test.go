@@ -250,8 +250,9 @@ func TestRevokedCertificateReissueApprovalAllowedWithDB(t *testing.T) {
 		t.Fatalf("request name=%q, want 重签新名字", submitResp.Request.CertificateName)
 	}
 
-	// Approve as admin: must not be blocked by TARGET_DISABLED.
-	adminRec := callHandler(t, s, s.certificateRequestAction, http.MethodPost, "/api/v1/certificate-requests/"+requestID.String()+"/approve", "{}")
+	// Approve as admin: must not be blocked by TARGET_DISABLED. The approval
+	// persists session.User.ID as reviewed_by (FK), so use a real user.
+	adminRec := callHandlerAsUser(t, s, s.certificateRequestAction, userID, http.MethodPost, "/api/v1/certificate-requests/"+requestID.String()+"/approve", "{}")
 	if adminRec.Code != http.StatusOK {
 		t.Fatalf("approve status=%d, want 200 (body=%s)", adminRec.Code, adminRec.Body.String())
 	}

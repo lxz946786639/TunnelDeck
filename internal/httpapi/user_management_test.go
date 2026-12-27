@@ -130,7 +130,9 @@ func TestDisableUserQueuesCleanupWithDB(t *testing.T) {
 	userID := insertUser(t, st, "普通用户", domain.RoleUser, domain.AccountActive)
 	certID := insertCertificate(t, st, userID, "待吊销证书", "td-dev-disable")
 
-	rec := callHandler(t, s, s.userAction, http.MethodPost, "/api/v1/users/"+userID.String()+"/disable", "")
+	// The disable path persists session.User.ID as operations.created_by (FK),
+	// so the actor must be a real user, not a synthesized session.
+	rec := callHandlerAsUser(t, s, s.userAction, userID, http.MethodPost, "/api/v1/users/"+userID.String()+"/disable", "")
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("disable status=%d, want 202 (body=%s)", rec.Code, rec.Body.String())
 	}
@@ -185,7 +187,9 @@ func TestUpdateMyProfileWithDB(t *testing.T) {
 	ctx := context.Background()
 	userID := insertUser(t, st, "原名", domain.RoleUser, domain.AccountActive)
 
-	rec := callHandler(t, s, s.updateMyProfile, http.MethodPatch, "/api/v1/me/profile", `{"display_name":"新名字"}`)
+	// updateMyProfile updates the row of session.User.ID, so the session must
+	// reference a real user.
+	rec := callHandlerAsUser(t, s, s.updateMyProfile, userID, http.MethodPatch, "/api/v1/me/profile", `{"display_name":"新名字"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("profile status=%d, want 200 (body=%s)", rec.Code, rec.Body.String())
 	}
