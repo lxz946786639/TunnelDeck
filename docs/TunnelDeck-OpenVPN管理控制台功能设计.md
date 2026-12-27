@@ -336,7 +336,7 @@ OpenVPN 容器入口脚本在容器网络命名空间内自动维护虚拟子网
 ### 10.3 日志、操作任务、备份与诊断
 
 - **日志：**管理员按服务、级别、时间和文本筛选 OpenVPN 与代理近期日志；代理通过受限日志缓存/只读路径读取，限制查询范围、分页和行数。日志中脱敏私钥、密码、完整配置、session cookie、密钥材料；普通用户不能查看服务日志。OpenVPN management log cache 可读取的容量和权限须在版本上验证；长留存由宿主现有日志轮转/明确的只读日志卷解决。管理 API 不访问 Docker socket。
-- **服务监控：**展示 OpenVPN 版本/健康、管理接口、管理 API、控制代理、PostgreSQL、最后数据采集时间、磁盘/证书/CRL 基本健康；服务未知与服务停止区分。metrics endpoint 仅供受控监控网络并避免暴露用户敏感 label。
+- **服务监控：**运维页「服务健康」页签在进入页面与点击「重新采集」时实时探测三项核心依赖：OpenVPN（`GET /server/status` 的 management 快照，展示版本、在线会话、PID、运行时长）、控制代理（`agent_health` 预定义检查）与 PostgreSQL（`database_backup_status` 检查中的数据库连通性结果）；结果区分健康 / 异常 / 探测失败 / 探测中，并附探测时间，服务未知与服务停止区分表达。逐项深度检查在「只读诊断」页签执行。metrics endpoint 仅供受控监控网络并避免暴露用户敏感 label。
 - **任务：**证书批处理、配置/网络应用、重启、备份和恢复均返回 operation ID。状态：queued、running、succeeded、failed、rollback_running、manual_recovery_required、cancelled。操作有租约、超时、幂等键、分步骤 checkpoint、尝试计数和审计。进程重启后 worker 扫描到期租约，重新读组件实态，按步骤定义决定安全续作/挂起，禁止盲目重放不可逆步骤。取消只适用于尚未开始或显式定义可中断的步骤。
 - **备份：**纳入 PostgreSQL（含路由策略版本）、Easy-RSA 新 PKI（包括受控密钥）、CCD（含固定 IP、路由/DNS）、OpenVPN/Compose 有效配置、期望网络配置及版本元数据。管理员可生成后保存在应用受限备份目录，或下载加密归档；两种方式均需校验摘要与可读性。私钥/数据库备份必须加密并限制访问。备份自动保留期限由全局策略 `backup_retention_days` 控制（默认 30 天，0 为禁用），异地副本和密钥托管方式待确认。应用页展示备份日期、组件、保存位置和校验结果。
 - **恢复：**支持从应用内备份恢复，及管理员上传/选择已下载的有效备份归档恢复。执行前验证签名/校验摘要、组件清单与版本，随后“停管理变更 → 保护当前状态 → 恢复数据库/PKI/CCD/配置一致版本 → 权限核验 → PKI index 与证书/CRL 对账 → CCD/IP/路由/DNS 对账 → OpenVPN 健康检查 → 恢复流量管理”。服务/Compose 重启可接受短时中断，但具体维护时长、RPO/RTO 尚未设定；恢复仍需二次确认、操作者和备份点。
@@ -387,7 +387,7 @@ API 不提供任意命令、任意 OpenVPN 指令或任意文件 API。代理 RP
 | 临时证书有效期 | `temp_cert_validity_hours` | 1–720 小时，默认 24 | 临时证书快捷申请与到期续期的有效期，不允许单证书自行指定 |
 | 每用户临时证书上限 | `temp_cert_limit_per_user` | 1–20 张，默认 1 | 按用户统计未吊销临时证书数量，与普通证书名额独立；超配额返回 `409 TEMP_CERT_QUOTA_EXCEEDED` |
 | 密码最小长度 | `password_min_length` | 6–128 位，默认 6（安全基线不可低于 6） | `auth.Service.HashPassword`（建号/重置/改密/引导/VPN 凭据哈希）与 `operations.ValidateManualVpnPassword` 及前端各密码表单；门户通过 `GET /me/system-settings` 仅读取这一项 |
-| 证书到期提醒梯度 | `cert_expiry_warn_days` | 1–20 个 1–3650 的整数，去重并降序，默认 `[30,14,7,1]` | `ExpiryWorker` 按每个阈值生成告警（指纹 `cert-expiring:<days>:<cn>`）；`MarkCertificateExpiring` / `ListExpiringCertificates` / `Alerter` 使用最大阈值，旧格式指纹按前缀自动关闭 |
+| 证书到期提醒梯度 | `cert_expiry_warn_days` | 1–20 个 1–3650 的整数，去重并降序，默认 `[30,14,7,1]` | `ExpiryWorker` 按最大阈值（`MarkCertificateExpiring` / `ListExpiringCertificatesDetailed`）扫描 `not_after`，对进入任一提醒窗口的证书生成/合并告警：指纹固定为 `cert-expiring:<cn>`，每个 CN 一条，摘要按当次扫描刷新剩余天数；`Alerter` 只关闭已不再临期（续期/吊销）证书的同类告警，两个 worker 不争夺同一指纹 |
 | 会话空闲时长 | `session_idle_minutes` | 1–1440 分钟，默认 30；不得大于绝对时长 | 新登录会话空闲超时 |
 | 会话绝对时长 | `session_absolute_minutes` | 1–14400 分钟，默认 720 | 新登录会话绝对超时及登录 Cookie `Max-Age`；已有会话沿用签发时的 `absolute_expires_at` |
 | 登录锁定阈值 | `login_limit` | 1–100 次，默认 5 | `auth.Service.Login` 判定锁定，按用户累计失败次数在判定时读取 |
@@ -396,8 +396,6 @@ API 不提供任意命令、任意 OpenVPN 指令或任意文件 API。代理 RP
 | 连接记录保留期限 | `connection_retention_days` | 0=禁用或 1–3650 天，默认 90 | `RetentionWorker` 删除过期 `vpn_sessions`（级联 `connection_events`、`traffic_samples`） |
 | 备份保留期限 | `backup_retention_days` | 0=禁用或 1–3650 天，默认 30 | `RetentionWorker` 删除超期且非 `running` 的 `backup_records` 及 `BackupPath/<id>/` 归档目录 |
 | 通知保留期限 | `notification_retention_days` | 0=禁用或 1–3650 天，默认 30 | `RetentionWorker` 删除 `resolved_at` 超过期限的已处理通知及管理员状态；待处理通知不自动删除 |
-| RPO 目标说明 | `rpo_target` | 文本，最长 120 字符，默认空 | 仅保存与展示，不参与执行逻辑 |
-| RTO 目标说明 | `rto_target` | 文本，最长 120 字符，默认空 | 仅保存与展示，不参与执行逻辑 |
 
 服务端 `validate()` 与迁移 CHECK 约束双重校验；PUT 使用严格 JSON 解码拒绝未知字段，保存成功写审计 `system.settings_updated`（含 old→new diff）并返回最新设置。会话/登录参数不再由 `TUNNELDECK_SESSION_*` / `TUNNELDECK_LOGIN_*` 环境变量提供，数据库为唯一来源（`LoginWindow` 保持不动）。
 
@@ -590,7 +588,7 @@ API 不提供任意命令、任意 OpenVPN 指令或任意文件 API。代理 RP
 6. 已确认管理员可上传客户端安装包或配置外部链接、首期仅提供站内告警；连接历史、流量样本、操作审计等保留期限由全局策略配置并由 `RetentionWorker` 自动执行（默认审计 180 天、连接 90 天、备份 30 天，0 表示禁用清理），异地副本和密钥托管方式待确定。
 7. 已确认需要支持证书签发时选择继承服务端默认、全流量转发或指定网段并可设置受控 DNS，以及地址池和 NAT；具体动态范围/保留段、默认策略、DNS 地址、路由白名单、NAT 出口接口及目的网段待以部署实态和业务策略核定。README 记录的 DNS 与源码/容器实态不一致，不能仅凭“是”选择其中一组。
 8. 已确认采用登录失败限制、异常流量提示及管理员审核新证书/重签申请；证书提醒梯度、登录失败阈值与锁定时长均可在全局策略中调整（默认 30/14/7/1 天、连续失败 5 次锁定 15 分钟），停用/到期立即吊销并断开、恢复时重签，批量吊销/停用无需双人审批。异常流量阈值仍待定。
-9. 已确认服务未正式投入使用，可接受服务/Compose 重启导致的短时中断；备份支持应用内受限保存或下载加密归档。备份保留期默认 30 天且支持自动清理；RPO/RTO 目标说明仅保存与展示，不驱动执行逻辑；异地副本与加密密钥托管仍待确定。
+9. 已确认服务未正式投入使用，可接受服务/Compose 重启导致的短时中断；备份支持应用内受限保存或下载加密归档。备份保留期默认 30 天且支持自动清理；RPO/RTO 目标说明字段已下线（`034_drop_rpo_rto_settings.sql`），目标值本身仍待设定；异地副本与加密密钥托管仍待确定。
 10. 已确认批量吊销/批量停用不要求双人审批；按单管理员授权、逐项结果、二次确认和审计执行。
 11. 阶段 0 须在 OpenVPN 2.7.10 目标镜像和目标客户端平台验证按 CN 的 `redirect-gateway`、路由与 DNS 推送、IPv6 行为及全局推送移除；验证前不开放多策略签发，无法稳定实现的能力按实测结果缩减或明确限制。
 

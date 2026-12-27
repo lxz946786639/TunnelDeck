@@ -215,6 +215,15 @@ Agent、OpenVPN 入口或 Dockerfile 变更必须一并重建对应镜像（`age
 - 两份 server.conf 模板（`conf/`、`deploy/conf/`）默认启用该指令，新环境首次播种即为开启；已有环境的共享卷活动配置（`server.conf.active`）不会被模板覆盖，需在页面上「预检 → 应用」一次开启（或手动在活动配置追加指令后重启 OpenVPN）。
 - serverconf 包的解析、校验、渲染均支持该字段，API 与 agent 边界复用同一套校验。
 
+## 全模块回归 review 修复
+
+- **运维管理「服务健康」页签改为真实探测**：原实现用前端清单数据是否拉取成功来给 OpenVPN / 控制代理 / PostgreSQL 三行打「健康」标签，属误导性展示；「重新采集」按钮也只是重设页签、不触发任何采集。现在进入页签或点击「重新采集」时实时探测：OpenVPN 走 `GET /server/status`（展示版本、在线会话、PID、运行时长），控制代理走 `agent_health` 检查，PostgreSQL 走 `database_backup_status` 检查的数据库连通性结果；状态区分健康 / 异常 / 探测失败 / 探测中并附探测时间。
+- **告警中心确认 / 解决失败现在有反馈**：此前 `ackAlert` / `resolveAlert` 失败时没有任何提示（未处理的 Promise rejection），按钮只是停止转圈；现在失败弹出 toast 说明原因。页脚移除「异常流量阈值：待确认」占位文案（系统中不存在该配置项），改为提示现有阈值可在系统管理 → 全局策略调整。
+- **VPN 连接历史保留期限文案落地**：「连接记录保留期限待确认」替换为全局策略 `connection_retention_days` 的实际值（0 时提示自动清理已禁用）。
+- **工作台卡片单位修正**：「未处理告警」卡片的辅助文字由遗留的「待确认」改为「条」。
+- **导航定义清理**：`admin/nav.ts` 中无人消费的 `desc` / `scope` 字段（含过时的「地址池待核实」文案）删除，导航只保留路径、标签、图标与分组。
+- **健壮性**：可见性轮询封装 `startVisiblePolling` 吞掉任务 rejection，保证轮询循环不中断且不产生未处理 rejection；登出请求失败不再产生未处理 rejection（本地会话仍同步清空）。
+
 ## 注意事项
 
 - 227 部署目录是 `/opt/docker-data/TunnelDeck`，源码镜像在 `/tmp/td-src`（GitHub 拉取经常超时，推荐 scp 直接传文件）。
