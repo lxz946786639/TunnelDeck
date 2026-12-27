@@ -372,4 +372,56 @@ describe("Network page", () => {
     const payload = mocks.saveNetworkDefaults.mock.calls[0][0];
     expect(payload.nat_chain).toBe("TunnelDeck");
   });
+
+  it("guards the host-apply button while the form is dirty", async () => {
+    setup();
+    expect(await screen.findByText("NAT 规则链")).toBeInTheDocument();
+    // 切换「启用 NAT」制造未保存修改（defaults 与 savedDefaults 不一致）
+    fireEvent.click(screen.getByRole("checkbox", { name: "启用 NAT（地址伪装）" }));
+    fireEvent.click(screen.getByRole("button", { name: "应用到宿主机" }));
+    expect(await screen.findByText("存在未保存的修改")).toBeInTheDocument();
+    expect(mocks.applyHostNat).not.toHaveBeenCalled();
+  });
+
+  it("guards the cert-apply button while the form is dirty", async () => {
+    setup();
+    expect(await screen.findByText("NAT 规则链")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "启用 NAT（地址伪装）" }));
+    fireEvent.click(screen.getByRole("button", { name: "应用到证书" }));
+    expect(await screen.findByText("存在未保存的修改")).toBeInTheDocument();
+    expect(mocks.applyNetworkDefaults).not.toHaveBeenCalled();
+  });
+
+  it("guards the probe button while the form is dirty", async () => {
+    setup();
+    expect(await screen.findByText("NAT 规则链")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "启用 NAT（地址伪装）" }));
+    fireEvent.click(screen.getByRole("button", { name: "检测实际状态" }));
+    expect(await screen.findByText("存在未保存的修改")).toBeInTheDocument();
+    expect(mocks.probeHostNat).not.toHaveBeenCalled();
+  });
+
+  it("saves from the guard dialog and closes it without applying", async () => {
+    setup();
+    expect(await screen.findByText("NAT 规则链")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "启用 NAT（地址伪装）" }));
+    fireEvent.click(screen.getByRole("button", { name: "应用到宿主机" }));
+    expect(await screen.findByText("存在未保存的修改")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: /我已了解未保存的修改将丢失/ }));
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() => expect(mocks.saveNetworkDefaults).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(screen.queryByText("存在未保存的修改")).not.toBeInTheDocument(),
+    );
+    // 保存后不自动续跑应用，需用户再点一次
+    expect(mocks.applyHostNat).not.toHaveBeenCalled();
+  });
+
+  it("opens the normal apply confirm when the form is not dirty", async () => {
+    setup();
+    expect(await screen.findByText("NAT 规则链")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "应用到宿主机" }));
+    expect(await screen.findByText("应用 NAT 到宿主机")).toBeInTheDocument();
+    expect(screen.queryByText("存在未保存的修改")).not.toBeInTheDocument();
+  });
 });

@@ -135,6 +135,8 @@ export type ConfirmSpec = {
   /** 要求输入的确认文本，例如目标对象标识 */
   requireText?: string;
   note?: ReactNode;
+  /** 自定义确认勾选文案，默认面向「创建后台任务」的确认场景 */
+  ackLabel?: string;
 };
 
 export function ConfirmDialog({
@@ -236,7 +238,10 @@ export function ConfirmDialog({
         <Checkbox
           checked={ack}
           onChange={setAck}
-          label="我已了解上述影响，并确认提交。提交后将创建后台任务，受理不代表已生效。"
+          label={
+            spec.ackLabel ??
+            "我已了解上述影响，并确认提交。提交后将创建后台任务，受理不代表已生效。"
+          }
         />
       </div>
     </Modal>

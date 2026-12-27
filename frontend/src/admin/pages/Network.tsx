@@ -158,6 +158,7 @@ export default function Network() {
   const [natBusy, setNatBusy] = useState(false);
   const [natError, setNatError] = useState("");
   const [natApplyOpen, setNatApplyOpen] = useState(false);
+  const [guardAction, setGuardAction] = useState<"probe" | "host" | "cert" | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -193,11 +194,11 @@ export default function Network() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const save = async () => {
+  const save = async (): Promise<boolean> => {
     const chainIssue = natChainError(defaults.nat_chain);
     if (chainIssue) {
       setError(`NAT 规则链不合法：${chainIssue}`);
-      return;
+      return false;
     }
     setBusy(true);
     setError("");
@@ -228,8 +229,10 @@ export default function Network() {
         desc: "已签发证书的路由策略在签发时已冻结为快照，不会随本次修改回写；新签发证书将使用新默认值。",
       });
       await load();
+      return true;
     } catch (cause) {
       setError(requestFailureMessage(cause, "网络默认值保存失败"));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -577,7 +580,13 @@ export default function Network() {
                   size="sm"
                   icon={<Radar size={14} />}
                   disabled={natBusy}
-                  onClick={() => void doProbeNat()}
+                  onClick={() => {
+                    if (changed) {
+                      setGuardAction("probe");
+                      return;
+                    }
+                    void doProbeNat();
+                  }}
                 >
                   {natBusy ? "检测中…" : "检测实际状态"}
                 </Button>
@@ -585,14 +594,26 @@ export default function Network() {
                   size="sm"
                   icon={<NetworkIcon size={14} />}
                   disabled={natBusy}
-                  onClick={() => setNatApplyOpen(true)}
+                  onClick={() => {
+                    if (changed) {
+                      setGuardAction("host");
+                      return;
+                    }
+                    setNatApplyOpen(true);
+                  }}
                 >
                   应用到宿主机
                 </Button>
                 <Button
                   size="sm"
                   icon={<NetworkIcon size={14} />}
-                  onClick={() => setApplyOpen(true)}
+                  onClick={() => {
+                    if (changed) {
+                      setGuardAction("cert");
+                      return;
+                    }
+                    setApplyOpen(true);
+                  }}
                 >
                   应用到证书
                 </Button>
@@ -782,6 +803,31 @@ export default function Network() {
         onCancel={() => setNatApplyOpen(false)}
         onConfirm={() => void doApplyNatHost()}
         busy={natBusy}
+      />
+      <ConfirmDialog
+        open={guardAction !== null}
+        spec={{
+          title: "存在未保存的修改",
+          target:
+            guardAction === "host"
+              ? "「应用到宿主机」"
+              : guardAction === "cert"
+                ? "「应用到证书」"
+                : "「检测实际状态」",
+          impact: [
+            "应用 / 检测使用服务端已保存的配置，并会刷新页面。",
+            "未保存的修改将在刷新后丢失。",
+          ],
+          confirmLabel: "保存修改",
+          ackLabel: "我已了解未保存的修改将丢失，先保存后再操作。",
+        }}
+        onCancel={() => setGuardAction(null)}
+        onConfirm={() => {
+          void save().then((ok) => {
+            if (ok) setGuardAction(null);
+          });
+        }}
+        busy={busy}
       />
     </div>
   );
