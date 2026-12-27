@@ -7,20 +7,27 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
-	"tunneldeck-openvpn/internal/agentclient"
 	"tunneldeck-openvpn/internal/openvpn"
 	"tunneldeck-openvpn/internal/store"
 )
+
+// statusAgent is the subset of the agent client the collector consumes.
+// Keeping it an interface lets tests drive collect() with a fake agent.
+type statusAgent interface {
+	ReadStatus(ctx context.Context, requestID string) (any, error)
+	ReadHookEvents(ctx context.Context, requestID string) (any, error)
+}
 
 // Collector polls the agent for OpenVPN status snapshots and persists them.
 // It runs as a background goroutine started by the API process.
 type Collector struct {
 	Store    *store.Store
-	Agent    agentclient.Client
+	Agent    statusAgent
 	Interval time.Duration
 }
 
@@ -55,6 +62,14 @@ func (c *Collector) collect(ctx context.Context) error {
 		return err
 	}
 	for _, session := range snapshot.Sessions {
+		// Skip placeholder entries: OpenVPN reports "UNDEF" (or an empty
+		// common name) for connections that opened TCP but never completed
+		// authentication. They carry no certificate, user or VPN IP and are
+		// probe noise (often from the docker bridge gateway), so they are
+		// not persisted as sessions.
+		if isUnattributedPlaceholder(session.CommonName) {
+			continue
+		}
 		certificateID, certificateVersionID, err := c.certificateIDsForCN(ctx, session.CommonName)
 		if err != nil {
 			return err
@@ -82,14 +97,26 @@ func (c *Collector) collect(ctx context.Context) error {
 	// Reconcile: any active session for this epoch that is no longer present
 	// in the live status has vanished (server restart, missed hook, abrupt
 	// drop). Close it so it stops appearing in the realtime list.
+	// Placeholder sessions were never recorded, so they are excluded here too.
 	present := make([]string, 0, len(snapshot.Sessions))
 	for _, session := range snapshot.Sessions {
+		if isUnattributedPlaceholder(session.CommonName) {
+			continue
+		}
 		present = append(present, itoa(session.CID))
 	}
 	if err := c.Store.EndSessionsNotIn(ctx, snapshot.Epoch, present, "absent_from_status"); err != nil {
 		return err
 	}
 	return nil
+}
+
+// isUnattributedPlaceholder reports whether a CLIENT_LIST common name is
+// OpenVPN's placeholder for an unauthenticated connection. The placeholder
+// is exactly "UNDEF"; an empty name means the same (no identity at all).
+func isUnattributedPlaceholder(commonName string) bool {
+	cn := strings.TrimSpace(commonName)
+	return cn == "" || cn == "UNDEF"
 }
 
 func (c *Collector) certificateIDsForCN(ctx context.Context, cn string) (*uuid.UUID, *uuid.UUID, error) {
