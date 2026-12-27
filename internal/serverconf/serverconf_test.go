@@ -24,6 +24,8 @@ func TestParseRealServerConf(t *testing.T) {
 		"log":          "level3",
 		"status":       "3",
 		"duplicate_cn": false,
+		// 部署模板默认开启客户端互访。
+		"client_to_client": true,
 	}
 	for key, expected := range want {
 		if got := values[key]; got != expected {
@@ -254,6 +256,7 @@ func TestNormalizeValuesRejectsUnsupportedDeploymentSettings(t *testing.T) {
 		{"port": 1195},
 		{"duplicate_cn": true},
 		{"keepalive": "0 60"},
+		{"client_to_client": "yes"},
 		{"server": "10.9.0.5/24"},
 		{"server": "10.9.0.0/255.0.255.0"},
 		{"server": "10.9.0.0/32"},
@@ -265,6 +268,52 @@ func TestNormalizeValuesRejectsUnsupportedDeploymentSettings(t *testing.T) {
 		if _, err := NormalizeValues(values); err == nil {
 			t.Errorf("NormalizeValues(%v) unexpectedly succeeded", values)
 		}
+	}
+}
+
+func TestClientToClientFlagRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+
+	// 指令存在时解析为 true；缺席时键保持缺失（页面按默认开启展示）。
+	path := filepath.Join(dir, "server.conf")
+	if err := os.WriteFile(path, []byte("proto tcp\nport 1194\nclient-to-client\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	values, err := Parse(path)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if values["client_to_client"] != true {
+		t.Errorf("client_to_client = %v, want true", values["client_to_client"])
+	}
+	if err := os.WriteFile(path, []byte("proto tcp\nport 1194\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	values, err = Parse(path)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if _, ok := values["client_to_client"]; ok {
+		t.Errorf("absent client-to-client should stay absent, got %v", values["client_to_client"])
+	}
+
+	// 渲染：true 写入指令，false 移除指令（与 persist-key 同一模式）。
+	rendered, err := RenderFile(path, map[string]any{"client_to_client": true})
+	if err != nil {
+		t.Fatalf("RenderFile(true): %v", err)
+	}
+	if !strings.Contains(string(rendered), "\nclient-to-client\n") {
+		t.Errorf("rendered config missing client-to-client: %s", rendered)
+	}
+	if err := os.WriteFile(path, []byte("proto tcp\nport 1194\nclient-to-client\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rendered, err = RenderFile(path, map[string]any{"client_to_client": false})
+	if err != nil {
+		t.Fatalf("RenderFile(false): %v", err)
+	}
+	if strings.Contains(string(rendered), "client-to-client") {
+		t.Errorf("disabled client-to-client was not removed: %s", rendered)
 	}
 }
 

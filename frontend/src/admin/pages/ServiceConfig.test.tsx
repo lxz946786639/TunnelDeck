@@ -180,6 +180,13 @@ describe("ServiceConfig page", () => {
     expect(screen.getByLabelText("客户端上限")).toHaveValue("253");
   });
 
+  it("defaults client-to-client to enabled when the server has none", async () => {
+    setup();
+    expect(await screen.findByText("服务参数")).toBeInTheDocument();
+    // 当前生效版本未配置 client_to_client，表单应默认展示"开启"。
+    expect(screen.getByLabelText("客户端互访")).toHaveValue("true");
+  });
+
   it("seeds the virtual subnet field from the live status and submits edits", async () => {
     setup();
     expect(await screen.findByText("服务参数")).toBeInTheDocument();

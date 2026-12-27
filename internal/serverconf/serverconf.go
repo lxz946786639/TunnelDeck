@@ -20,7 +20,7 @@ var keepalivePattern = regexp.MustCompile(`^[1-9][0-9]* [1-9][0-9]*$`)
 var supportedKeys = map[string]bool{
 	"protocol": true, "port": true, "cipher": true, "topology": true, "server": true,
 	"keepalive": true, "persist_key": true, "max_clients": true,
-	"log": true, "status": true, "duplicate_cn": true,
+	"log": true, "status": true, "duplicate_cn": true, "client_to_client": true,
 }
 
 // NormalizeValues validates the structured configuration accepted by the UI
@@ -87,6 +87,12 @@ func NormalizeValues(values map[string]any) (map[string]any, error) {
 			flag, ok := value.(bool)
 			if !ok {
 				return nil, fmt.Errorf("persist_key must be boolean")
+			}
+			normalized[key] = flag
+		case "client_to_client":
+			flag, ok := value.(bool)
+			if !ok {
+				return nil, fmt.Errorf("client_to_client must be boolean")
 			}
 			normalized[key] = flag
 		case "duplicate_cn":
@@ -160,7 +166,7 @@ func RenderFile(path string, values map[string]any) ([]byte, error) {
 			seen[configValueKey(key)] = true
 		}
 	}
-	for _, key := range []string{"protocol", "port", "cipher", "topology", "server", "keepalive", "persist_key", "max_clients", "log", "status", "duplicate_cn"} {
+	for _, key := range []string{"protocol", "port", "cipher", "topology", "server", "keepalive", "persist_key", "max_clients", "log", "status", "duplicate_cn", "client_to_client"} {
 		if seen[key] {
 			continue
 		}
@@ -182,7 +188,7 @@ func directiveParts(line string) (string, string, bool) {
 
 func supportedDirective(key string) bool {
 	switch key {
-	case "proto", "port", "cipher", "topology", "server", "keepalive", "persist-key", "max-clients", "verb", "status-version", "duplicate-cn":
+	case "proto", "port", "cipher", "topology", "server", "keepalive", "persist-key", "max-clients", "verb", "status-version", "duplicate-cn", "client-to-client":
 		return true
 	default:
 		return false
@@ -192,7 +198,7 @@ func supportedDirective(key string) bool {
 func configValueKey(key string) string {
 	if valueKey, ok := map[string]string{
 		"proto": "protocol", "max-clients": "max_clients", "persist-key": "persist_key",
-		"verb": "log", "status-version": "status", "duplicate-cn": "duplicate_cn",
+		"verb": "log", "status-version": "status", "duplicate-cn": "duplicate_cn", "client-to-client": "client_to_client",
 	}[key]; ok {
 		return valueKey
 	}
@@ -202,13 +208,13 @@ func configValueKey(key string) string {
 func renderDirective(key string, values map[string]any) (string, bool) {
 	if valueKey, ok := map[string]string{
 		"protocol": "proto", "max_clients": "max-clients", "persist_key": "persist-key",
-		"log": "verb", "status": "status-version", "duplicate_cn": "duplicate-cn",
+		"log": "verb", "status": "status-version", "duplicate_cn": "duplicate-cn", "client_to_client": "client-to-client",
 	}[key]; ok {
 		key = valueKey
 	}
 	valueKey := map[string]string{
 		"proto": "protocol", "max-clients": "max_clients", "persist-key": "persist_key",
-		"verb": "log", "status-version": "status", "duplicate-cn": "duplicate_cn",
+		"verb": "log", "status-version": "status", "duplicate-cn": "duplicate_cn", "client-to-client": "client_to_client",
 	}[key]
 	if valueKey == "" {
 		valueKey = key
@@ -249,6 +255,11 @@ func renderDirective(key string, values map[string]any) (string, bool) {
 	case "duplicate-cn":
 		if value.(bool) {
 			return "duplicate-cn", true
+		}
+		return "", true
+	case "client-to-client":
+		if value.(bool) {
+			return "client-to-client", true
 		}
 		return "", true
 	default:
@@ -348,6 +359,10 @@ func parseFile(path string, includeNetwork bool) (map[string]any, error) {
 			}
 		case "duplicate-cn":
 			values["duplicate_cn"] = true
+		case "client-to-client":
+			// 缺席时保持键缺失（不初始化为 false）：页面按"默认开启"
+			// 展示该开关，只有显式关闭的版本才会携带 false。
+			values["client_to_client"] = true
 		case "dev":
 			if includeNetwork && value != "" {
 				values["dev"] = value

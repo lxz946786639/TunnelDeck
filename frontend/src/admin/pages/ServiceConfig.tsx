@@ -69,6 +69,7 @@ const serviceFields: ServiceField[] = [
   { key: "max_clients", label: "客户端上限", kind: "number", hint: "≥1", restart: true, impact: "限制并发连接数，不影响已有客户端", defaultValue: "253" },
   { key: "log", label: "日志级别", kind: "select", options: ["level0", "level3", "level5"], restart: true, impact: "应用配置时会自动受控重启 OpenVPN" },
   { key: "status", label: "状态版本", kind: "select", options: ["1", "3"], restart: true, impact: "应用配置时会自动受控重启 OpenVPN" },
+  { key: "client_to_client", label: "客户端互访", kind: "bool", hint: "client-to-client", restart: true, defaultValue: "true", impact: "开启后客户端之间可直接通过隧道 IP 互访；应用时受控重启生效，客户端 .ovpn 无需重新下载" },
   { key: "duplicate_cn", label: "重复 CN", kind: "bool", readOnly: true, impact: "系统固定关闭，避免同名证书造成身份混淆" },
 ];
 
