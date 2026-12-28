@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -1380,8 +1381,6 @@ func (s *Server) myCertificateAssetProfile(w http.ResponseWriter, r *http.Reques
 
 	}
 
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.profile_download", "certificate", &id, requestIDFromContext(r.Context()), "portal", "succeeded", map[string]any{"certificate_name": certificate.Name})
-
 	body, err := s.buildClientProfile(r, certificate)
 
 	if errors.Is(err, store.ErrClientEndpointUnconfigured) {
@@ -1394,15 +1393,17 @@ func (s *Server) myCertificateAssetProfile(w http.ResponseWriter, r *http.Reques
 
 	if err != nil {
 
+	s.auditProfileDownload(r, &session.User.ID, "certificate.profile_download", "portal", certificate, "failed", err)
 		writeError(w, r, http.StatusInternalServerError, "PROFILE_BUILD_FAILED", "配置生成失败", nil)
 
 		return
 
 	}
 
+	s.auditProfileDownload(r, &session.User.ID, "certificate.profile_download", "portal", certificate, "succeeded", nil)
 	w.Header().Set("Content-Type", "application/octet-stream")
 
-	w.Header().Set("Content-Disposition", "attachment; filename=\""+certificate.Name+".ovpn\"")
+	w.Header().Set("Content-Disposition", contentDispositionAttachment(certificate.Name+".ovpn"))
 
 	w.Header().Set("Cache-Control", "no-store")
 
@@ -1446,8 +1447,6 @@ func (s *Server) profileDownload(w http.ResponseWriter, r *http.Request) {
 
 	}
 
-	_ = s.Store.InsertAudit(r.Context(), &session.User.ID, "certificate.profile_download_admin", "certificate", &id, requestIDFromContext(r.Context()), "api", "succeeded", map[string]any{"certificate_name": certificate.Name})
-
 	body, err := s.buildClientProfile(r, certificate)
 
 	if errors.Is(err, store.ErrClientEndpointUnconfigured) {
@@ -1460,15 +1459,17 @@ func (s *Server) profileDownload(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil {
 
+	s.auditProfileDownload(r, &session.User.ID, "certificate.profile_download_admin", "api", certificate, "failed", err)
 		writeError(w, r, http.StatusInternalServerError, "PROFILE_BUILD_FAILED", "配置生成失败", nil)
 
 		return
 
 	}
 
+	s.auditProfileDownload(r, &session.User.ID, "certificate.profile_download_admin", "api", certificate, "succeeded", nil)
 	w.Header().Set("Content-Type", "application/octet-stream")
 
-	w.Header().Set("Content-Disposition", "attachment; filename=\""+certificate.Name+".ovpn\"")
+	w.Header().Set("Content-Disposition", contentDispositionAttachment(certificate.Name+".ovpn"))
 
 	w.Header().Set("Cache-Control", "no-store")
 
@@ -1476,6 +1477,20 @@ func (s *Server) profileDownload(w http.ResponseWriter, r *http.Request) {
 
 	_, _ = w.Write(body)
 
+}
+
+// auditProfileDownload records the outcome of a profile download and, on
+// failure, logs the underlying error with the request ID so PROFILE_BUILD_FAILED
+// responses can be diagnosed from server logs. The error text is logged and
+// audited but never returned to the client.
+func (s *Server) auditProfileDownload(r *http.Request, actorID *uuid.UUID, action, source string, certificate domain.CertificateAsset, result string, buildErr error) {
+	details := map[string]any{"certificate_name": certificate.Name}
+	if buildErr != nil {
+		details["error"] = buildErr.Error()
+		log.Printf("profile download failed: request_id=%s source=%s certificate_id=%s certificate=%q cn=%s: %v",
+			requestIDFromContext(r.Context()), source, certificate.ID, certificate.Name, certificate.CurrentCN, buildErr)
+	}
+	_ = s.Store.InsertAudit(r.Context(), actorID, action, "certificate", &certificate.ID, requestIDFromContext(r.Context()), source, result, details)
 }
 
 // buildClientProfile renders the client profile for a config-ready certificate.
@@ -1536,7 +1551,10 @@ func (s *Server) buildClientProfile(r *http.Request, certificate domain.Certific
 		return nil, fmt.Errorf("client material payload is invalid: %w", err)
 	}
 	return profile.Build(profile.Options{
-		CertificateName:  certificate.Name,
+		// Certificate names may contain non-ASCII characters; the profile
+		// layer validates the name as an ASCII filename, so sanitize it here
+		// and fall back to the system-assigned CN.
+		CertificateName:  profile.SanitizeFilename(certificate.Name, certificate.CurrentCN),
 		CommonName:       certificate.CurrentCN,
 		RemoteHost:       remoteHost,
 		RemotePort:       remotePort,

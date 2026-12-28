@@ -202,3 +202,61 @@ func TestNormalizeRemoteHostAndIPv6Rendering(t *testing.T) {
 		t.Fatalf("IPv6 remote was not bracketed: %s", out)
 	}
 }
+
+func TestSanitizeFilename(t *testing.T) {
+	cases := []struct {
+		name, fallback, want string
+	}{
+		{"ikun-temp", "", "ikun-temp"},
+		{"ikun专用", "td-dev-6ade266b", "ikun--"},
+		{"我的 证书 v2.0", "", "v2.0"},
+		{"--abc--", "", "abc--"},
+		{"", "td-dev-abc123", "td-dev-abc123"},
+		{"我的证书", "td-dev-abc123", "td-dev-abc123"},
+		{"", "", "profile"},
+		{"🔥fire", "", "fire"},
+	}
+	for _, tc := range cases {
+		if got := SanitizeFilename(tc.name, tc.fallback); got != tc.want {
+			t.Errorf("SanitizeFilename(%q, %q) = %q, want %q", tc.name, tc.fallback, got, tc.want)
+		}
+	}
+	// Every result must satisfy the Build name rule regardless of input.
+	for _, name := range []string{"ikun专用", "我的证书", "!!!", "", "my cert #1"} {
+		got := SanitizeFilename(name, "fallback名")
+		if !nameRe.MatchString(got) {
+			t.Errorf("SanitizeFilename(%q) = %q does not satisfy name rule", name, got)
+		}
+	}
+	long := strings.Repeat("测a", 100)
+	if got := SanitizeFilename(long, ""); len(got) != 128 || !nameRe.MatchString(got) {
+		t.Errorf("long name sanitized to %q (len %d), want 128 chars matching name rule", got, len(got))
+	}
+}
+
+// TestBuildAcceptsSanitizedNonASCIIName is the regression test for the
+// certificate download failure: certificate names with Chinese characters
+// must build a profile after SanitizeFilename, not fail validation.
+func TestBuildAcceptsSanitizedNonASCIIName(t *testing.T) {
+	opts := Options{
+		CertificateName:  SanitizeFilename("ikun专用", "td-dev-6ade266b"),
+		CommonName:       "td-dev-6ade266b",
+		RemoteHost:       "202.103.219.149",
+		RemotePort:       31167,
+		Protocol:         "tcp",
+		CASuffix:         "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----",
+		ClientCertSuffix: "-----BEGIN CERTIFICATE-----\nYQ==\n-----END CERTIFICATE-----",
+		ClientKeySuffix:  "-----BEGIN PRIVATE KEY-----\nYQ==\n-----END PRIVATE KEY-----",
+		Cipher:           "AES-256-GCM",
+		Topology:         "subnet",
+	}
+	if _, err := Build(opts); err != nil {
+		t.Fatalf("build with sanitized name failed: %v", err)
+	}
+	// Without sanitization the same name must still be rejected, proving the
+	// validation itself was not weakened.
+	opts.CertificateName = "ikun专用"
+	if _, err := Build(opts); err == nil {
+		t.Fatal("expected raw non-ASCII name to be rejected by Build")
+	}
+}

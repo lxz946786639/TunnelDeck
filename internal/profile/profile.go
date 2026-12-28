@@ -53,6 +53,48 @@ var (
 	cipherRe = regexp.MustCompile(`^[A-Z0-9-]{3,32}$`)
 )
 
+// SanitizeFilename converts an arbitrary display name (certificate names may
+// contain non-ASCII characters) into a value that satisfies the profile name
+// rules: ASCII letters, digits, dot, underscore and hyphen, starting with a
+// letter or digit, at most 128 characters. Disallowed characters become
+// hyphens. When name yields no usable characters the sanitized fallback is
+// used; when that is empty too, "profile" is returned.
+func SanitizeFilename(name, fallback string) string {
+	sanitize := func(raw string) string {
+		var b strings.Builder
+		b.Grow(len(raw))
+		for _, r := range raw {
+			switch {
+			case r >= 'A' && r <= 'Z', r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '_', r == '.', r == '-':
+				b.WriteRune(r)
+			default:
+				b.WriteByte('-')
+			}
+		}
+		out := b.String()
+		// The first character must be alphanumeric; strip leading hyphens,
+		// dots and underscores.
+		for len(out) > 0 && !isNameAlnum(out[0]) {
+			out = out[1:]
+		}
+		if len(out) > 128 {
+			out = out[:128]
+		}
+		return out
+	}
+	if v := sanitize(name); v != "" {
+		return v
+	}
+	if v := sanitize(fallback); v != "" {
+		return v
+	}
+	return "profile"
+}
+
+func isNameAlnum(c byte) bool {
+	return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+}
+
 // NormalizeRemoteHost accepts a DNS name, IPv4 address, or IPv6 literal and
 // returns the canonical text stored in the database. Brackets around an IPv6
 // literal are accepted on input and omitted from storage; Build adds them back
