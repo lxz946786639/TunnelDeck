@@ -37,12 +37,14 @@ var (
 	ErrVpnCredentialDisabled = errors.New("vpn credential disabled")
 )
 
-// buildVpnUsername composes the readable VPN username for a certificate:
-//   - user certificate:  "<userLogin>-<certificateName>"  (e.g. linxiuzi-OMEN)
-//   - standalone:    "<certificateName>"             (e.g. PC01)
+// buildVpnUsernameForCertificate composes the readable VPN username for a
+// certificate:
+//   - user-applied certificate: "<userLogin>"          (e.g. linxiuzi)
+//   - standalone:               "<certificateName>"    (e.g. PC01)
+//   - temporary:                "<certificateName>"    (the name already carries the login)
 //
-// CertificateAsset names are free text and are used as-is; only surrounding whitespace
-// is trimmed so the username stays stable and recognizable.
+// CertificateAsset names are free text and are used as-is; only surrounding
+// whitespace is trimmed so the username stays stable and recognizable.
 func buildVpnUsernameForCertificate(certificateType, name, userLogin string) string {
 	if certificateType == "temp" {
 		// Temporary certificate names already contain the owning username and
@@ -50,16 +52,13 @@ func buildVpnUsernameForCertificate(certificateType, name, userLogin string) str
 		// the certificate name instead of duplicating the login prefix.
 		return strings.TrimSpace(name)
 	}
-	return buildVpnUsername(name, userLogin)
-}
-
-func buildVpnUsername(name string, userLogin string) string {
-	name = strings.TrimSpace(name)
-	userLogin = strings.TrimSpace(userLogin)
-	if userLogin == "" {
-		return name
+	if login := strings.TrimSpace(userLogin); login != "" {
+		// User-applied certificates authenticate with the owner's login name
+		// so the VPN username stays short and memorable; the certificate name
+		// is only part of the username for standalone certificates.
+		return login
 	}
-	return userLogin + "-" + name
+	return strings.TrimSpace(name)
 }
 
 // VpnUsernameForCertificateAsset derives the readable VPN username for a certificate and
