@@ -379,7 +379,10 @@ export default function Clients() {
                     maxLength={32}
                   />
                 </Field>
-                <Field label="说明（可选）">
+                <Field
+                  label="说明（可选）"
+                  hint="建议写明架构差异，便于用户区分，如 Apple Silicon (arm64) / Intel (x86_64) / x64"
+                >
                   <Textarea
                     value={editDescription}
                     onChange={(e) => setEditDescription(e.target.value)}
@@ -479,7 +482,10 @@ export default function Clients() {
           <Field label="安装包" required hint="exe / msi / pkg / dmg / zip 等，≤ 512 MiB">
             <Input type="file" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
           </Field>
-          <Field label="说明（可选）">
+          <Field
+            label="说明（可选）"
+            hint="建议写明架构差异，便于用户区分，如 Apple Silicon (arm64) / Intel (x86_64) / x64"
+          >
             <Textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -539,7 +545,10 @@ export default function Clients() {
               placeholder="https://…"
             />
           </Field>
-          <Field label="说明（可选）">
+          <Field
+            label="说明（可选）"
+            hint="建议写明架构或适用场景差异，便于用户区分"
+          >
             <Textarea
               value={linkDescription}
               onChange={(e) => setLinkDescription(e.target.value)}

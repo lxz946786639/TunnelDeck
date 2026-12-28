@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { ChevronDown, Download, ExternalLink, Package } from "lucide-react";
+import { ChevronDown, Download, ExternalLink } from "lucide-react";
 import { Button, Card, CardHeader, Tabs } from "../ds/primitives";
 import { EmptyState } from "../ds/feedback";
+import { GooglePlayLogo, PlatformLogo, platformLogoKey } from "../ds/platformLogos";
 import { Link } from "../lib/router";
 import { fmtDate, requestFailureMessage } from "../lib/format";
 import Contact from "./Contact";
@@ -93,6 +94,49 @@ const faqsBase = [
   },
 ];
 
+// Platform cards keep a fixed reading order (desktop-first platforms lead);
+// unknown platform values each become their own card after the known ones.
+const PLATFORM_ORDER = ["windows", "macos", "ios", "android", "linux", "ios / android"];
+
+const PLATFORM_LABELS: Record<string, string> = {
+  windows: "Windows",
+  macos: "macOS",
+  ios: "iOS",
+  android: "Android",
+  linux: "Linux",
+  "ios / android": "iOS / Android",
+};
+
+type PlatformGroup = { key: string; label: string; summary: string; items: ApiClientPackage[] };
+
+function groupPackagesByPlatform(items: ApiClientPackage[]): PlatformGroup[] {
+  const byKey = new Map<string, ApiClientPackage[]>();
+  const labels = new Map<string, string>();
+  for (const p of items) {
+    const key = platformLogoKey(p.platform) || "unknown";
+    const list = byKey.get(key);
+    if (list) list.push(p);
+    else byKey.set(key, [p]);
+    if (!labels.has(key)) labels.set(key, PLATFORM_LABELS[key] || p.platform.trim() || "其他");
+  }
+  const knownKeys = PLATFORM_ORDER.filter((k) => byKey.has(k));
+  const unknownKeys = [...byKey.keys()]
+    .filter((k) => !PLATFORM_ORDER.includes(k))
+    .sort((a, b) => (labels.get(a) || a).localeCompare(labels.get(b) || b));
+  return [...knownKeys, ...unknownKeys].map((key) => {
+    const group = byKey.get(key) as ApiClientPackage[];
+    // The card subtitle shows the newest published version; store links use
+    // their store name (kept in the version field by admins).
+    const latest = group.reduce((a, b) => ((b.published_at || "") > (a.published_at || "") ? b : a));
+    return {
+      key,
+      label: labels.get(key) as string,
+      summary: latest.kind === "package" ? "v" + latest.version : latest.version,
+      items: group,
+    };
+  });
+}
+
 /**
  * Shared help content (client downloads, install guides, FAQ). Used by the
  * authenticated portal help page and the public pre-login help page. The
@@ -146,58 +190,74 @@ export default function HelpContent({ certLimit }: { certLimit?: number }) {
           <div className="p-4">
             <EmptyState compact title="加载中…" />
           </div>
+        ) : !clients.length ? (
+          <div className="p-4">
+            <EmptyState compact title="暂无已发布客户端" />
+          </div>
         ) : (
-          <ul className="divide-y divide-line">
-            {!clients.length && (
-              <li>
-                <EmptyState compact title="暂无已发布客户端" />
-              </li>
-            )}
-            {clients.map((p) => (
-              <li key={p.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
-                <span className="flex size-9 items-center justify-center rounded-md bg-unk-soft text-ink-2">
-                  {p.kind === "package" ? (
-                    <Package className="size-4" />
-                  ) : (
-                    <ExternalLink className="size-4" />
-                  )}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium">
-                    {p.name} {p.version}
-                  </p>
-                  <p className="text-xs text-ink-3">
-                    {p.platform} · 发布于 {fmtDate(p.published_at)}
-                  </p>
-                  <p className="mt-1 text-sm text-ink-2 break-words">{p.description}</p>
-                  {p.sha256 && (
-                    <p className="mt-1 break-all font-mono text-xs text-ink-2">
-                      SHA-256 · {p.sha256}
-                    </p>
-                  )}
-                  {p.kind === "link" && p.external_url && (
-                    <p className="mt-1 break-all text-xs text-brand">{p.external_url}</p>
-                  )}
-                </div>
-                {p.kind === "package" ? (
-                  <Button
-                    size="sm"
-                    icon={<Download className="size-3.5" />}
-                    disabled={!p.storage_ref}
-                    onClick={() => void downloadPackage(p)}
-                  >
-                    下载
-                  </Button>
-                ) : p.external_url ? (
-                  <a href={p.external_url} target="_blank" rel="noreferrer">
-                    <Button size="sm" icon={<ExternalLink className="size-3.5" />}>
-                      打开链接
-                    </Button>
-                  </a>
-                ) : null}
-              </li>
+          <div className="grid gap-4 p-4 sm:grid-cols-2">
+            {groupPackagesByPlatform(clients).map((group) => (
+              <section
+                key={group.key}
+                className="overflow-hidden rounded-lg border border-line bg-subtle"
+              >
+                <header className="flex items-center gap-3 border-b border-line px-4 py-3">
+                  <PlatformLogo platform={group.label} className="size-9 shrink-0 text-ink-2" />
+                  <div className="min-w-0">
+                    <h3 className="truncate text-sm font-semibold">{group.label}</h3>
+                    <p className="truncate text-xs text-ink-3">{group.summary}</p>
+                  </div>
+                </header>
+                <ul className="divide-y divide-line">
+                  {group.items.map((p) => (
+                    <li key={p.id} className="flex items-center gap-3 px-4 py-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="break-words text-sm">{p.description || p.name}</p>
+                        <p className="mt-0.5 text-xs text-ink-3">
+                          {p.kind === "package" ? "v" + p.version : p.version} · 发布于{" "}
+                          {fmtDate(p.published_at)}
+                        </p>
+                        {p.sha256 && (
+                          <details className="mt-1">
+                            <summary className="cursor-pointer text-xs text-ink-3">
+                              校验 SHA-256
+                            </summary>
+                            <p className="mt-1 break-all font-mono text-xs text-ink-2">
+                              {p.sha256}
+                            </p>
+                          </details>
+                        )}
+                        {p.kind === "link" && p.external_url && (
+                          <p className="mt-1 flex items-center gap-1.5 break-all text-xs text-brand">
+                            {platformLogoKey(p.platform) === "android" && (
+                              <GooglePlayLogo className="size-3.5 shrink-0" />
+                            )}
+                            {p.external_url}
+                          </p>
+                        )}
+                      </div>
+                      {p.kind === "package" ? (
+                        <Button
+                          size="sm"
+                          icon={<Download className="size-3.5" />}
+                          disabled={!p.storage_ref}
+                          onClick={() => void downloadPackage(p)}
+                        >
+                          下载
+                        </Button>
+                      ) : p.external_url ? (
+                        <a href={p.external_url} target="_blank" rel="noreferrer">
+                          <Button size="sm" icon={<ExternalLink className="size-3.5" />}>
+                            打开链接
+                          </Button>
+                        </a>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </section>
             ))}
-          </ul>
+          </div>
         )}
       </Card>
 
