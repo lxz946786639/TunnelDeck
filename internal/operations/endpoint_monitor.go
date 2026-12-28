@@ -26,9 +26,20 @@ type EndpointMonitor struct {
 	// Check runs one probe; nil defaults to endpointcheck.Check with the
 	// default dial/hold timings.
 	Check func(ctx context.Context, host string, port int) endpointcheck.Result
+	// SettingsFunc overrides settings loading; nil reads from the database.
+	// Injectable so tests can drive Run() through interval changes without
+	// waiting for database-constrained tick intervals.
+	SettingsFunc func(ctx context.Context) (store.EndpointMonitorSettings, error)
 	// IdlePollInterval bounds how long the worker sleeps while monitoring is
 	// disabled or no endpoint exists; defaults to 15s.
 	IdlePollInterval time.Duration
+}
+
+func (m *EndpointMonitor) loadSettings(ctx context.Context) (store.EndpointMonitorSettings, error) {
+	if m.SettingsFunc != nil {
+		return m.SettingsFunc(ctx)
+	}
+	return m.Store.GetEndpointMonitorSettings(ctx)
 }
 
 func (m *EndpointMonitor) Run(ctx context.Context) {
@@ -40,7 +51,7 @@ func (m *EndpointMonitor) Run(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		settings, err := m.Store.GetEndpointMonitorSettings(ctx)
+		settings, err := m.loadSettings(ctx)
 		if err != nil {
 			log.Printf("endpoint monitor: settings read failed: %v", err)
 			if !sleepCtx(ctx, m.idlePollInterval()) {
@@ -56,6 +67,7 @@ func (m *EndpointMonitor) Run(ctx context.Context) {
 		}
 		interval := time.Duration(settings.IntervalSeconds) * time.Second
 		ticker := time.NewTicker(interval)
+	tickLoop:
 		for {
 			select {
 			case <-ctx.Done():
@@ -67,16 +79,18 @@ func (m *EndpointMonitor) Run(ctx context.Context) {
 					log.Printf("endpoint monitor: %v", err)
 				}
 				// Recreate the ticker when the interval changed while enabled.
+				// A labeled break is required: an unlabeled break inside a
+				// select case only exits the select, which would strand the
+				// loop waiting on the stopped ticker forever.
 				if updated.Enabled && updated.IntervalSeconds != settings.IntervalSeconds {
-					ticker.Stop()
-					break
+					break tickLoop
 				}
 				if !updated.Enabled {
-					ticker.Stop()
-					break
+					break tickLoop
 				}
 			}
 		}
+		ticker.Stop()
 	}
 }
 
@@ -87,7 +101,7 @@ func (m *EndpointMonitor) RunOnce(ctx context.Context) (store.EndpointMonitorSet
 	if m == nil || m.Store == nil {
 		return settings, errors.New("endpoint monitor is not configured")
 	}
-	settings, err := m.Store.GetEndpointMonitorSettings(ctx)
+	settings, err := m.loadSettings(ctx)
 	if err != nil {
 		return settings, err
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -175,4 +176,70 @@ func TestEndpointMonitorRunOnceNoEndpointIdles(t *testing.T) {
 	if count != 0 {
 		t.Fatalf("checks recorded without endpoint: %d", count)
 	}
+}
+
+func waitForCondition(t *testing.T, timeout time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("condition not met within %s", timeout)
+}
+
+// TestEndpointMonitorRunRecreatesTickerAfterIntervalChange is the regression
+// test for a silent-stall bug in Run(): when the monitoring interval changed
+// between the outer settings snapshot and RunOnce's reload, the tick loop
+// stopped its ticker and broke — but an unlabeled break inside a select case
+// only exits the select, so the loop fell back into waiting on the stopped
+// ticker and the monitor never probed again (observed on 227: interval
+// changed 60s -> 600s in the console, probes stopped permanently).
+func TestEndpointMonitorRunRecreatesTickerAfterIntervalChange(t *testing.T) {
+	st := newEndpointMonitorTestStore(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+
+	var (
+		mu       sync.Mutex
+		interval = 1
+		probes   int
+	)
+	monitor := &EndpointMonitor{
+		Store: st,
+		SettingsFunc: func(ctx context.Context) (store.EndpointMonitorSettings, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return store.EndpointMonitorSettings{Enabled: true, IntervalSeconds: interval, WindowDays: 7}, nil
+		},
+		ResolveEndpoint: func(ctx context.Context) (string, int, error) {
+			return "198.51.100.9", 1195, nil
+		},
+		Check: func(ctx context.Context, host string, port int) endpointcheck.Result {
+			mu.Lock()
+			defer mu.Unlock()
+			probes++
+			return endpointcheck.Result{OK: true, LatencyMS: 1, CheckedAt: time.Now().UTC()}
+		},
+	}
+	go monitor.Run(ctx)
+
+	probeCount := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return probes
+	}
+	// First tick at the 1s interval proves the worker is ticking.
+	waitForCondition(t, 5*time.Second, func() bool { return probeCount() >= 1 })
+	// Change the interval mid-run. The tick loop must recreate its ticker at
+	// the new interval and keep probing instead of stranding itself on the
+	// stopped ticker.
+	mu.Lock()
+	interval = 2
+	mu.Unlock()
+	// With the bug the worker stops here; with the fix it probes again at the
+	// new (2s) interval. Generous slack for scheduling jitter.
+	waitForCondition(t, 10*time.Second, func() bool { return probeCount() >= 3 })
 }
